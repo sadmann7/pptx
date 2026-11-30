@@ -2,10 +2,12 @@
  * Open-and-render benchmark page, driven by scripts/bench/run.ts against a
  * production build.
  *
- * `__bench(url)` loads a deck the way `PresentationStore.load` does (lazy
- * media, lazy slides, first slide materialized) and times each stage.
- * `__benchOpen(url)` and `__benchShow(index)` render one slide at a time at
- * native size for the pixel comparison.
+ * `__bench(url)` reads and builds a deck with the options
+ * `PresentationStore.load` passes (lazy media, lazy slides, first slide
+ * materialized) and times each stage. Embedded fonts are left out, as
+ * font-perf.spec.ts measures them, so decks that embed fonts render in
+ * fallback faces. `__benchOpen(url)` and `__benchShow(index)` render one slide
+ * at a time at native size for the pixel comparison.
  */
 import type { PresentationData, SlideHandle } from "@diceui/pptx-core";
 import {

@@ -42,6 +42,10 @@ function arg(name: string): string | undefined {
 }
 
 const runs = Number(arg("runs") ?? 7);
+if (!Number.isInteger(runs) || runs < 1) {
+  console.error("--runs takes a whole number of at least 1");
+  process.exit(2);
+}
 const decks = (arg("decks")?.split(",") ?? [...BENCH_DECKS]).filter(Boolean);
 const shotsDir = arg("shots");
 const outFile = arg("out");
@@ -53,7 +57,7 @@ const distDir = arg("dist");
 
 const METRICS = [
   ["unzipMs", "unzip"],
-  ["parseMs", "XML parse"],
+  ["parseMs", "XML parse (whole run)"],
   ["modelMs", "model build"],
   ["firstRenderMs", "first render"],
   ["firstSlideMs", "open → first slide"],
@@ -173,9 +177,9 @@ async function main(): Promise<void> {
   }
 
   if (!distDir) await buildHarness();
-  if (saveBuildDir) {
+  if (saveBuildDir && resolve(saveBuildDir) !== resolve(distDir ?? DIST)) {
     rmSync(saveBuildDir, { recursive: true, force: true });
-    cpSync(DIST, saveBuildDir, { recursive: true });
+    cpSync(distDir ?? DIST, saveBuildDir, { recursive: true });
   }
 
   const server = await serve(distDir ?? DIST);

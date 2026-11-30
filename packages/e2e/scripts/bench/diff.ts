@@ -30,11 +30,37 @@ async function raw(path: string) {
   return { data, width: info.width, height: info.height };
 }
 
+function deckDirs(dir: string): string[] {
+  if (!existsSync(dir)) {
+    console.error(`${dir} doesn't exist`);
+    process.exit(2);
+  }
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+}
+
 let failed = false;
-for (const deck of readdirSync(before).sort()) {
+const beforeDecks = deckDirs(before);
+for (const deck of deckDirs(after)) {
+  if (!existsSync(join(before, deck))) {
+    console.log(`${deck}: missing before`);
+    failed = true;
+  }
+}
+for (const deck of beforeDecks) {
   const slides = readdirSync(join(before, deck))
     .filter((file) => file.endsWith(".png"))
     .sort();
+  for (const file of existsSync(join(after, deck))
+    ? readdirSync(join(after, deck))
+    : []) {
+    if (file.endsWith(".png") && !slides.includes(file)) {
+      console.log(`${deck}/${file}: missing before`);
+      failed = true;
+    }
+  }
   let identical = 0;
   let worst = { file: "", pixels: 0 };
   for (const file of slides) {
