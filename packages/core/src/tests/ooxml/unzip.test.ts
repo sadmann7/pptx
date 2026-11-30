@@ -191,3 +191,28 @@ describe("readPptx native unzip against hostile headers", () => {
     expect(jszip.file("ppt/slides/slide9.xml")).not.toBeNull();
   });
 });
+
+describe("readPptx native unzip edge entries", () => {
+  it("keeps a Unix-made file whose mode bits look like a directory", async () => {
+    const bytes = new Uint8Array(await deck("DEFLATE"));
+    const view = new DataView(bytes.buffer);
+    const central = centralDirectoryOffset(bytes);
+    for (let offset = central; offset < bytes.byteLength - 46; offset++) {
+      if (view.getUint32(offset, true) !== 0x02014b50) continue;
+      view.setUint8(offset + 5, 3);
+      view.setUint32(offset + 38, 0o140644 << 16, true);
+    }
+    const files = await readPptx(bytes.buffer);
+    expect(files.slides.has("ppt/slides/slide1.xml")).toBe(true);
+    expect(files.presentation).not.toBe("");
+  });
+
+  it("reads an entry that declares no data as empty", async () => {
+    const zip = await JSZip.loadAsync(await deck("DEFLATE"));
+    zip.file("ppt/fonts/empty.fntdata", new Uint8Array(0));
+    const files = await readPptx(
+      await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }),
+    );
+    expect(files.fonts.get("ppt/fonts/empty.fntdata")?.byteLength).toBe(0);
+  });
+});

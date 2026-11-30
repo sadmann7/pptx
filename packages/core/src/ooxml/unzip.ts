@@ -120,7 +120,6 @@ export function readZipDirectory(
     ) {
       return undefined;
     }
-    const isMadeByUnix = view.getUint8(offset + 5) === 3;
     const flags = view.getUint16(offset + 8, true);
     const method = view.getUint16(offset + 10, true);
     const compressedSize = view.getUint32(offset + 20, true);
@@ -158,11 +157,8 @@ export function readZipDirectory(
     );
     entries.push({
       name: resolveEntryName(rawName),
-      // JSZip's tests: the DOS directory bit, a Unix directory mode, or a trailing slash.
-      isDir:
-        (externalAttributes & 0x10) !== 0 ||
-        (isMadeByUnix && ((externalAttributes >>> 16) & 0x4000) !== 0) ||
-        rawName.endsWith("/"),
+      // JSZip's test: the DOS directory bit whatever the host, or a trailing slash.
+      isDir: (externalAttributes & 0x10) !== 0 || rawName.endsWith("/"),
       method,
       compressedSize,
       uncompressedSize,
@@ -188,8 +184,11 @@ function sizeMismatch(name: string): Error {
   return new Error(`Corrupted zip: ${name} doesn't match its declared size.`);
 }
 
-// Stops at the declared size, like JSZip's check, so a lying header can't
-// slip past the read limits.
+const INPUT_SLICE_BYTES = 16 * 1024;
+
+// Stops at the declared size, like JSZip's check, so a lying header can't slip
+// past the read limits. The input goes in slices with backpressure because
+// Chromium inflates a whole write before the first read returns.
 async function inflateRaw(
   data: Uint8Array,
   name: string,
@@ -197,9 +196,24 @@ async function inflateRaw(
 ): Promise<Uint8Array> {
   const stream = new DecompressionStream("deflate-raw");
   const writer = stream.writable.getWriter();
-  // The reader reports a corrupt stream; these would only repeat it.
-  writer.write(data as Uint8Array<ArrayBuffer>).catch(() => undefined);
-  writer.close().catch(() => undefined);
+  const pump = (async () => {
+    for (
+      let offset = 0;
+      offset < data.byteLength;
+      offset += INPUT_SLICE_BYTES
+    ) {
+      await writer.ready;
+      await writer.write(
+        data.subarray(
+          offset,
+          offset + INPUT_SLICE_BYTES,
+        ) as Uint8Array<ArrayBuffer>,
+      );
+    }
+    await writer.close();
+  })();
+  // The reader reports a corrupt or cancelled stream; this would only repeat it.
+  pump.catch(() => undefined);
 
   const reader = stream.readable.getReader();
   const chunks: Uint8Array[] = [];
@@ -247,6 +261,8 @@ export async function inflateZipEntry(
     throw new Error(`Corrupted zip: ${entry.name} runs past the archive.`);
   }
 
+  // JSZip reads any entry that declares no data as empty, without inflating it.
+  if (entry.uncompressedSize === 0) return new Uint8Array(0);
   const data = bytes.subarray(start, end);
   if (entry.method === 0) {
     if (data.byteLength !== entry.uncompressedSize) {
