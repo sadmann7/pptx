@@ -55,7 +55,10 @@ generated decks in headless Chromium against a production build of
 with charts. It reports unzip, XML parse, model build, first render, time to
 the first slide, time to every slide, and retained heap, each the median of
 `--runs` fresh pages (7 by default). `--out` saves the numbers and `--compare`
-prints a before and after table against a saved run. `--profile <dir>` writes
+prints a before and after table against a saved run. The machine's load moves
+those numbers between runs, so for a before and after, save the baseline build
+with `--save-build <dir>` and measure the change with `--against <dir>`, which
+alternates the two builds run by run. `--profile <dir>` writes
 an unminified CPU profile per deck and prints the functions with the most self
 time.
 

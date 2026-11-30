@@ -3,20 +3,26 @@
  * production build of harness/bench.html:
  *
  *   pnpm bench [--runs 7] [--decks small,text-heavy] [--out result.json]
- *              [--compare baseline.json] [--shots dir]
+ *              [--compare baseline.json] [--save-build dir] [--against dir]
+ *              [--dist dir] [--shots dir] [--profile dir]
  *
  * Each run gets a fresh page, and every number is the median across runs.
- * `--shots` instead screenshots every slide of every deck at native size, for
- * `pnpm bench:diff` to compare two builds pixel by pixel.
+ * `--save-build` keeps a copy of the build, and `--against` runs that saved
+ * build and this one alternately, so load from anything else on the machine
+ * lands on both sides of the comparison. `--dist` measures a saved build
+ * instead of building. `--shots` screenshots every slide of every deck at
+ * native size, for `pnpm bench:diff` to compare two builds pixel by pixel.
  */
-import { chromium, type Page } from "@playwright/test";
+import { type Browser, chromium, type Page } from "@playwright/test";
 import {
+  cpSync,
   createReadStream,
   existsSync,
   mkdirSync,
+  readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
-import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -41,6 +47,9 @@ const shotsDir = arg("shots");
 const outFile = arg("out");
 const compareFile = arg("compare");
 const profileDir = arg("profile");
+const saveBuildDir = arg("save-build");
+const againstDir = arg("against");
+const distDir = arg("dist");
 
 const METRICS = [
   ["unzipMs", "unzip"],
@@ -55,6 +64,7 @@ const METRICS = [
 type MetricKey = (typeof METRICS)[number][0];
 type DeckResult = Record<MetricKey, number> & { slides: number };
 type Results = Record<string, DeckResult>;
+type Sample = BenchResult & { heapMb: number };
 
 const MIME: Record<string, string> = {
   ".html": "text/html",
@@ -64,10 +74,10 @@ const MIME: Record<string, string> = {
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 };
 
-function serve(): Promise<Server> {
+function serve(dist: string): Promise<Server> {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url ?? "/").split("?")[0]);
-    const root = url.startsWith("/decks/") ? BENCH_DECKS_DIR : DIST;
+    const root = url.startsWith("/decks/") ? BENCH_DECKS_DIR : resolve(dist);
     const relative = url.startsWith("/decks/")
       ? url.slice("/decks/".length)
       : url === "/"
@@ -162,6 +172,30 @@ async function main(): Promise<void> {
     await generateBenchDecks();
   }
 
+  if (!distDir) await buildHarness();
+  if (saveBuildDir) {
+    rmSync(saveBuildDir, { recursive: true, force: true });
+    cpSync(DIST, saveBuildDir, { recursive: true });
+  }
+
+  const server = await serve(distDir ?? DIST);
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const againstServer = againstDir ? await serve(againstDir) : undefined;
+  const againstOrigin = againstServer
+    ? `http://127.0.0.1:${(againstServer.address() as AddressInfo).port}`
+    : undefined;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    await measure(browser, origin, againstOrigin);
+  } finally {
+    await browser.close();
+    server.close();
+    againstServer?.close();
+  }
+}
+
+async function buildHarness(): Promise<void> {
   await build({
     root: join(E2E, "harness"),
     configFile: false,
@@ -189,105 +223,138 @@ async function main(): Promise<void> {
       rollupOptions: { input: join(E2E, "harness", "bench.html") },
     },
   });
+}
 
-  const server = await serve();
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const browser = await chromium.launch({ headless: true });
+async function sample(
+  browser: Browser,
+  origin: string,
+  deck: string,
+): Promise<Sample> {
+  const context = await browser.newContext({
+    viewport: { width: 1400, height: 900 },
+  });
+  const page = await context.newPage();
+  await page.goto(`${origin}/`);
+  const result = await page.evaluate(
+    (url) => window.__bench!(url),
+    `/decks/${deck}.pptx`,
+  );
+  const heap = await heapMb(page);
+  await context.close();
+  return { ...result, heapMb: heap };
+}
 
-  try {
-    if (shotsDir) {
-      for (const deck of decks) {
-        const dir = join(shotsDir, deck);
-        mkdirSync(dir, { recursive: true });
-        const page = await browser.newPage({
-          viewport: { width: 1400, height: 900 },
-        });
-        const warnings = new Set<string>();
-        page.on("console", (message) => {
-          if (message.type() === "warning" || message.type() === "error") {
-            warnings.add(message.text());
-          }
-        });
-        page.on("pageerror", (error) => warnings.add(String(error)));
-        await page.goto(`${origin}/`);
-        const { slides } = await page.evaluate(
-          (url) => window.__benchOpen!(url),
-          `/decks/${deck}.pptx`,
-        );
-        for (let index = 0; index < slides; index++) {
-          await page.evaluate((i) => window.__benchShow!(i), index);
-          await page.locator("#bench-stage").screenshot({
-            path: join(dir, `${String(index + 1).padStart(3, "0")}.png`),
-          });
-        }
-        await page.close();
-        console.log(`${deck}: ${slides} slides → ${dir}`);
-        for (const warning of warnings) console.log(`  ${warning}`);
-      }
-      return;
-    }
+function summarize(samples: Sample[]): DeckResult {
+  const summary = { slides: samples[0].slides } as DeckResult;
+  for (const [key] of METRICS) {
+    summary[key] = median(samples.map((entry) => entry[key]));
+  }
+  return summary;
+}
 
-    if (profileDir) {
-      mkdirSync(profileDir, { recursive: true });
-      for (const deck of decks) {
-        const page = await browser.newPage({
-          viewport: { width: 1400, height: 900 },
-        });
-        await page.goto(`${origin}/`);
-        const cdp = await page.context().newCDPSession(page);
-        await cdp.send("Profiler.enable");
-        await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
-        await cdp.send("Profiler.start");
-        await page.evaluate(
-          (url) => window.__bench!(url),
-          `/decks/${deck}.pptx`,
-        );
-        const { profile } = await cdp.send("Profiler.stop");
-        writeFileSync(
-          join(profileDir, `${deck}.cpuprofile`),
-          JSON.stringify(profile),
-        );
-        printHotspots(deck, profile);
-        await page.close();
-      }
-      return;
-    }
+function readResults(file: string): Results {
+  const saved = JSON.parse(readFileSync(file, "utf8")) as
+    | Results
+    | { after: Results };
+  return "after" in saved ? (saved.after as Results) : (saved as Results);
+}
 
-    const results: Results = {};
+async function measure(
+  browser: Browser,
+  origin: string,
+  againstOrigin: string | undefined,
+): Promise<void> {
+  if (shotsDir) {
     for (const deck of decks) {
-      const samples: (BenchResult & { heapMb: number })[] = [];
-      for (let run = 0; run < runs; run++) {
-        const context = await browser.newContext({
-          viewport: { width: 1400, height: 900 },
-        });
-        const page = await context.newPage();
-        await page.goto(`${origin}/`);
-        const result = await page.evaluate(
-          (url) => window.__bench!(url),
-          `/decks/${deck}.pptx`,
-        );
-        samples.push({ ...result, heapMb: await heapMb(page) });
-        await context.close();
-      }
-      const summary = { slides: samples[0].slides } as DeckResult;
-      for (const [key] of METRICS) {
-        summary[key] = median(samples.map((sample) => sample[key]));
-      }
-      results[deck] = summary;
-      console.log(
-        `${deck}: ${METRICS.map(([key, label]) => `${label} ${format(key, summary[key])}`).join(", ")}`,
+      const dir = join(shotsDir, deck);
+      mkdirSync(dir, { recursive: true });
+      const page = await browser.newPage({
+        viewport: { width: 1400, height: 900 },
+      });
+      const warnings = new Set<string>();
+      page.on("console", (message) => {
+        if (message.type() === "warning" || message.type() === "error") {
+          warnings.add(message.text());
+        }
+      });
+      page.on("pageerror", (error) => warnings.add(String(error)));
+      await page.goto(`${origin}/`);
+      const { slides } = await page.evaluate(
+        (url) => window.__benchOpen!(url),
+        `/decks/${deck}.pptx`,
       );
+      for (let index = 0; index < slides; index++) {
+        await page.evaluate((i) => window.__benchShow!(i), index);
+        await page.locator("#bench-stage").screenshot({
+          path: join(dir, `${String(index + 1).padStart(3, "0")}.png`),
+        });
+      }
+      await page.close();
+      console.log(`${deck}: ${slides} slides → ${dir}`);
+      for (const warning of warnings) console.log(`  ${warning}`);
     }
+    return;
+  }
 
-    const baseline = compareFile
-      ? (JSON.parse(readFileSync(compareFile, "utf8")) as Results)
+  if (profileDir) {
+    mkdirSync(profileDir, { recursive: true });
+    for (const deck of decks) {
+      const page = await browser.newPage({
+        viewport: { width: 1400, height: 900 },
+      });
+      await page.goto(`${origin}/`);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Profiler.enable");
+      await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
+      await cdp.send("Profiler.start");
+      await page.evaluate((url) => window.__bench!(url), `/decks/${deck}.pptx`);
+      const { profile } = await cdp.send("Profiler.stop");
+      writeFileSync(
+        join(profileDir, `${deck}.cpuprofile`),
+        JSON.stringify(profile),
+      );
+      printHotspots(deck, profile);
+      await page.close();
+    }
+    return;
+  }
+
+  const results: Results = {};
+  const before: Results = {};
+  for (const deck of decks) {
+    const samples: Sample[] = [];
+    const beforeSamples: Sample[] = [];
+    for (let run = 0; run < runs; run++) {
+      if (againstOrigin) {
+        beforeSamples.push(await sample(browser, againstOrigin, deck));
+      }
+      samples.push(await sample(browser, origin, deck));
+    }
+    results[deck] = summarize(samples);
+    if (againstOrigin) before[deck] = summarize(beforeSamples);
+    console.log(
+      `${deck}: ${METRICS.map(([key, label]) => `${label} ${format(key, results[deck][key])}`).join(", ")}`,
+    );
+  }
+
+  const baseline = againstOrigin
+    ? before
+    : compareFile
+      ? readResults(compareFile)
       : undefined;
-    console.log(`\nMedian of ${runs} runs, milliseconds unless noted.\n`);
-    console.log(table(results, baseline));
-    if (outFile) writeFileSync(outFile, JSON.stringify(results, null, 2));
-  } finally {
-    await browser.close();
-    server.close();
+  console.log(
+    `\nMedian of ${runs} runs${againstOrigin ? `, alternating with ${againstDir}` : ""}, milliseconds unless noted.\n`,
+  );
+  console.log(table(results, baseline));
+  if (outFile) {
+    writeFileSync(
+      outFile,
+      JSON.stringify(
+        againstOrigin ? { before, after: results } : results,
+        null,
+        2,
+      ),
+    );
   }
 }
 
