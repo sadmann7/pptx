@@ -139,10 +139,7 @@ function readNativeArchive(buffer: ArrayBuffer): Archive | undefined {
 
   const entries = new Map<string, ArchiveEntry>();
   for (const entry of directory) {
-    if (entry.isDir) {
-      entries.delete(entry.name);
-      continue;
-    }
+    if (entry.isDir) continue;
     // A repeated name keeps the first one's position and the last one's data, like JSZip.
     entries.set(entry.name, {
       path: entry.name,

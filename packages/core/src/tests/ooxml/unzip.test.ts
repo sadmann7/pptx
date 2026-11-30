@@ -131,3 +131,63 @@ describe("readPptx native unzip", () => {
     await expect(readPptx(notZip)).rejects.toThrow(/zip/i);
   });
 });
+
+function replaceAll(bytes: Uint8Array, from: string, to: string): void {
+  const a = new TextEncoder().encode(from);
+  const b = new TextEncoder().encode(to);
+  expect(b.byteLength).toBe(a.byteLength);
+  let found = 0;
+  for (let i = 0; i <= bytes.byteLength - a.byteLength; i++) {
+    if (a.every((byte, j) => bytes[i + j] === byte)) {
+      bytes.set(b, i);
+      found++;
+    }
+  }
+  expect(found).toBeGreaterThan(0);
+}
+
+describe("readPptx native unzip against hostile headers", () => {
+  it("rejects an entry that inflates past its declared size", async () => {
+    const zip = await JSZip.loadAsync(await deck("DEFLATE"));
+    zip.file("ppt/media/big.png", new Uint8Array(200_000));
+    const bytes = new Uint8Array(
+      await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }),
+    );
+    const entry = readZipDirectory(bytes)!.find(
+      (candidate) => candidate.name === "ppt/media/big.png",
+    )!;
+    const view = new DataView(bytes.buffer);
+    const central = centralDirectoryOffset(bytes);
+    for (let offset = central; offset < bytes.byteLength - 46; offset++) {
+      if (
+        view.getUint32(offset, true) === 0x02014b50 &&
+        view.getUint32(offset + 42, true) === entry.localHeaderOffset
+      ) {
+        view.setUint32(offset + 24, 100, true);
+      }
+    }
+    view.setUint32(entry.localHeaderOffset + 22, 100, true);
+
+    await expect(
+      readPptx(bytes.buffer, { limits: { maxMediaBytes: 1_000 } }),
+    ).rejects.toThrow(/declared size/);
+  });
+
+  it("names entries the way JSZip does, dropping `./` and empty segments", async () => {
+    const zip = await JSZip.loadAsync(await deck("DEFLATE"));
+    zip.file("ppt/media/xxdot.png", fakePngBytes(8));
+    zip.file("ppt/slideXX/slide9.xml", BOM_SLIDE);
+    const bytes = new Uint8Array(
+      await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }),
+    );
+    replaceAll(bytes, "ppt/media/xxdot.png", "./ppt/media/dot.png");
+    replaceAll(bytes, "ppt/slideXX/slide9.xml", "ppt/slides//slide9.xml");
+
+    const files = await readPptx(bytes.buffer);
+    expect(files.media.has("ppt/media/dot.png")).toBe(true);
+    expect(files.slides.has("ppt/slides/slide9.xml")).toBe(true);
+    const jszip = await JSZip.loadAsync(bytes.buffer);
+    expect(jszip.file("ppt/media/dot.png")).not.toBeNull();
+    expect(jszip.file("ppt/slides/slide9.xml")).not.toBeNull();
+  });
+});

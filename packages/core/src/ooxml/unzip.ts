@@ -27,8 +27,38 @@ export function decodeUtf8(bytes: Uint8Array): string {
   return utf8Decoder.decode(bytes);
 }
 
+let hasNativeInflate: boolean | undefined;
+
+// Some runtimes ship DecompressionStream without the "deflate-raw" format.
 export function getHasNativeInflate(): boolean {
-  return typeof DecompressionStream === "function";
+  if (hasNativeInflate === undefined) {
+    try {
+      new DecompressionStream("deflate-raw");
+      hasNativeInflate = true;
+    } catch {
+      hasNativeInflate = false;
+    }
+  }
+  return hasNativeInflate;
+}
+
+// JSZip's `utils.resolve`, which names every entry it loads: drops `.` and
+// empty segments and resolves `..`, so `./ppt//a.xml` is `ppt/a.xml`.
+function resolveEntryName(name: string): string {
+  const parts = name.split("/");
+  const result: string[] = [];
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index];
+    if (
+      part === "." ||
+      (part === "" && index !== 0 && index !== parts.length - 1)
+    ) {
+      continue;
+    }
+    if (part === "..") result.pop();
+    else result.push(part);
+  }
+  return result.join("/");
 }
 
 function findEndOfCentralDirectory(view: DataView): number {
@@ -90,6 +120,7 @@ export function readZipDirectory(
     ) {
       return undefined;
     }
+    const isMadeByUnix = view.getUint8(offset + 5) === 3;
     const flags = view.getUint16(offset + 8, true);
     const method = view.getUint16(offset + 10, true);
     const compressedSize = view.getUint32(offset + 20, true);
@@ -122,11 +153,16 @@ export function readZipDirectory(
       return undefined;
     }
 
-    const name = decodeUtf8(bytes.subarray(nameStart, nameStart + nameLength));
+    const rawName = decodeUtf8(
+      bytes.subarray(nameStart, nameStart + nameLength),
+    );
     entries.push({
-      name,
-      // Same test as JSZip: the DOS directory bit whatever the host, or a trailing slash.
-      isDir: (externalAttributes & 0x10) !== 0 || name.endsWith("/"),
+      name: resolveEntryName(rawName),
+      // JSZip's tests: the DOS directory bit, a Unix directory mode, or a trailing slash.
+      isDir:
+        (externalAttributes & 0x10) !== 0 ||
+        (isMadeByUnix && ((externalAttributes >>> 16) & 0x4000) !== 0) ||
+        rawName.endsWith("/"),
       method,
       compressedSize,
       uncompressedSize,
@@ -148,7 +184,17 @@ function concat(chunks: Uint8Array[], total: number): Uint8Array {
   return out;
 }
 
-async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
+function sizeMismatch(name: string): Error {
+  return new Error(`Corrupted zip: ${name} doesn't match its declared size.`);
+}
+
+// Stops at the declared size, like JSZip's check, so a lying header can't
+// slip past the read limits.
+async function inflateRaw(
+  data: Uint8Array,
+  name: string,
+  expectedSize: number,
+): Promise<Uint8Array> {
   const stream = new DecompressionStream("deflate-raw");
   const writer = stream.writable.getWriter();
   // The reader reports a corrupt stream; these would only repeat it.
@@ -159,11 +205,23 @@ async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    total += value.byteLength;
+    let result: ReadableStreamReadResult<Uint8Array>;
+    try {
+      result = await reader.read();
+    } catch (error) {
+      throw new Error(`Corrupted zip: can't inflate ${name}.`, {
+        cause: error,
+      });
+    }
+    if (result.done) break;
+    total += result.value.byteLength;
+    if (total > expectedSize) {
+      reader.cancel().catch(() => undefined);
+      throw sizeMismatch(name);
+    }
+    chunks.push(result.value);
   }
+  if (total !== expectedSize) throw sizeMismatch(name);
   return concat(chunks, total);
 }
 
@@ -190,6 +248,11 @@ export async function inflateZipEntry(
   }
 
   const data = bytes.subarray(start, end);
-  if (entry.method === 0) return data.slice();
-  return inflateRaw(data);
+  if (entry.method === 0) {
+    if (data.byteLength !== entry.uncompressedSize) {
+      throw sizeMismatch(entry.name);
+    }
+    return data.slice();
+  }
+  return inflateRaw(data, entry.name, entry.uncompressedSize);
 }
