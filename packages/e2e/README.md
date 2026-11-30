@@ -49,6 +49,28 @@ the core decode fixtures) because every deck committed here embeds plain EOT,
 where decoding is a header strip. Point it at a real deck instead with
 `FONT_PERF_DECK=decks/whatever.pptx`, which measures the deck as it is.
 
+`pnpm bench` (also from the repo root) times opening and rendering five
+generated decks in headless Chromium against a production build of
+`harness/bench.html`: small, text-heavy, image-heavy, 300 slides, and shapes
+with charts. It reports unzip, model build, first render, time to the first
+slide, time to every slide, retained heap, and the XML parsing done across the
+whole run (slides parse lazily, so most of it falls inside rendering). Every
+number is the median of `--runs` fresh pages (7 by default). `--out` saves
+the numbers and `--compare` prints a before and after table against a saved
+run. The machine's load moves
+those numbers between runs, so for a before and after, save the baseline build
+with `--save-build <dir>` and measure the change with `--against <dir>`, which
+alternates the two builds run by run. `--profile <dir>` writes
+an unminified CPU profile per deck and prints the functions with the most self
+time. Embedded fonts are left out, since `font-perf` measures them, so decks
+that embed fonts render in fallback faces.
+
+A speedup must not change the output: `pnpm bench --shots <dir>` screenshots
+every slide of every deck, and `pnpm bench:diff <before> <after>` compares two
+such directories pixel by pixel and exits non-zero on any difference. The decks
+are written to the gitignored `recordings/bench/decks/` by
+`scripts/bench/decks.ts` from the fixtures here, so none is committed.
+
 The docs editor is profiled with `pnpm profile:editor` against a production
 docs build; see the header of `scripts/profile.ts` for the setup. `pnpm a11y`
 runs axe over the docs playground and editing page against a docs dev server.

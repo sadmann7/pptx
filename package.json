@@ -11,6 +11,7 @@
     "dev:web": "turbo -F web dev",
     "build": "turbo build",
     "test": "turbo test",
+    "bench": "pnpm -F @diceui/pptx-e2e bench",
     "lint": "oxlint .",
     "lint:fix": "oxlint --fix .",
     "typecheck": "turbo typecheck",
