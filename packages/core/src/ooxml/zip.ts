@@ -1,9 +1,14 @@
-﻿import type { JSZipObject } from "jszip";
-import JSZip from "jszip";
+﻿import JSZip from "jszip";
 
 import type { MediaResolver, ResolvedMedia } from "../media/resolve";
 import { resolveMediaPathCandidates } from "../media/resolve";
 import { decodeZipPath, PptxPackage } from "./package";
+import {
+  decodeUtf8,
+  getHasNativeInflate,
+  inflateZipEntry,
+  readZipDirectory,
+} from "./unzip";
 
 export interface PptxFiles {
   contentTypes: string;
@@ -100,7 +105,7 @@ function setPathMapEntry<T>(map: Map<string, T>, path: string, value: T): void {
   }
 }
 
-function readUncompressedSize(file: JSZipObject): number | undefined {
+function readUncompressedSize(file: JSZip.JSZipObject): number | undefined {
   const data = (file as unknown as { _data?: { uncompressedSize?: number } })
     ._data;
   const size = data?.uncompressedSize;
@@ -109,6 +114,63 @@ function readUncompressedSize(file: JSZipObject): number | undefined {
 
 function textByteLength(text: string): number {
   return new TextEncoder().encode(text).byteLength;
+}
+
+interface ArchiveEntry {
+  path: string;
+  // The size the zip directory declares, which the decoded size is checked against.
+  declaredSize?: number;
+  readBytes(): Promise<Uint8Array>;
+  // `byteLength` is the decoded size in bytes, computed only when asked.
+  readText(): Promise<{ text: string; byteLength: () => number }>;
+}
+
+interface Archive {
+  entries: ArchiveEntry[];
+  // JSZip parses lazily, so this costs a directory read and no inflating.
+  loadJsZip: () => Promise<JSZip>;
+}
+
+function readNativeArchive(buffer: ArrayBuffer): Archive | undefined {
+  if (!getHasNativeInflate()) return undefined;
+  const bytes = new Uint8Array(buffer);
+  const directory = readZipDirectory(bytes);
+  if (!directory) return undefined;
+
+  const entries = new Map<string, ArchiveEntry>();
+  for (const entry of directory) {
+    if (entry.isDir) continue;
+    // A repeated name keeps the first one's position and the last one's data, like JSZip.
+    entries.set(entry.name, {
+      path: entry.name,
+      declaredSize: entry.uncompressedSize,
+      readBytes: () => inflateZipEntry(bytes, entry),
+      readText: async () => {
+        const data = await inflateZipEntry(bytes, entry);
+        return { text: decodeUtf8(data), byteLength: () => data.byteLength };
+      },
+    });
+  }
+  return {
+    entries: [...entries.values()],
+    loadJsZip: () => JSZip.loadAsync(buffer),
+  };
+}
+
+async function readJsZipArchive(buffer: ArrayBuffer): Promise<Archive> {
+  const zip = await JSZip.loadAsync(buffer);
+  const entries = Object.entries(zip.files)
+    .filter(([, file]) => !file.dir)
+    .map(([path, file]): ArchiveEntry => ({
+      path,
+      declaredSize: readUncompressedSize(file),
+      readBytes: () => file.async("uint8array"),
+      readText: async () => {
+        const text = await file.async("string");
+        return { text, byteLength: () => textByteLength(text) };
+      },
+    }));
+  return { entries, loadJsZip: async () => zip };
 }
 
 interface PptxReadLimitState {
@@ -122,7 +184,7 @@ interface PptxReadLimitState {
 
 interface LazyMediaEntry {
   path: string;
-  file: JSZipObject;
+  file: ArchiveEntry;
 }
 
 class ZipLazyMediaResolver implements MediaResolver {
@@ -193,9 +255,15 @@ class ZipLazyMediaResolver implements MediaResolver {
 
 function validateDecodedEntrySize(
   path: string,
-  size: number,
+  getSize: () => number,
   state: PptxReadLimitState,
 ): void {
+  const isKnownSize = state.knownSizeByPath.has(path);
+  if (isKnownSize && state.limits.maxEntryUncompressedBytes === undefined) {
+    return;
+  }
+
+  const size = getSize();
   if (
     state.limits.maxEntryUncompressedBytes !== undefined &&
     size > state.limits.maxEntryUncompressedBytes
@@ -205,7 +273,7 @@ function validateDecodedEntrySize(
     );
   }
 
-  if (state.knownSizeByPath.has(path)) return;
+  if (isKnownSize) return;
 
   state.unknownTotalBytes += size;
   const totalBytes = state.knownTotalBytes + state.unknownTotalBytes;
@@ -234,27 +302,27 @@ function validateDecodedEntrySize(
 
 async function readZipTextEntry(
   path: string,
-  file: JSZipObject,
+  file: ArchiveEntry,
   state: PptxReadLimitState,
 ): Promise<string> {
-  const text = await file.async("string");
-  validateDecodedEntrySize(path, textByteLength(text), state);
+  const { text, byteLength } = await file.readText();
+  validateDecodedEntrySize(path, byteLength, state);
   return text;
 }
 
 async function readZipBinaryEntry(
   path: string,
-  file: JSZipObject,
+  file: ArchiveEntry,
   state: PptxReadLimitState,
 ): Promise<Uint8Array> {
-  const bytes = await file.async("uint8array");
-  validateDecodedEntrySize(path, bytes.byteLength, state);
+  const bytes = await file.readBytes();
+  validateDecodedEntrySize(path, () => bytes.byteLength, state);
   return bytes;
 }
 
 async function countUncategorizedEntryIfNeeded(
   path: string,
-  file: JSZipObject,
+  file: ArchiveEntry,
   state: PptxReadLimitState,
 ): Promise<void> {
   if (state.knownSizeByPath.has(path)) return;
@@ -265,8 +333,8 @@ async function countUncategorizedEntryIfNeeded(
     return;
   }
 
-  const bytes = await file.async("uint8array");
-  validateDecodedEntrySize(path, bytes.byteLength, state);
+  const bytes = await file.readBytes();
+  validateDecodedEntrySize(path, () => bytes.byteLength, state);
 }
 
 async function mapWithConcurrency<T>(
@@ -317,8 +385,8 @@ async function readPptxInternal(
     );
   }
 
-  const zip = await JSZip.loadAsync(buffer);
-  const entries = Object.entries(zip.files).filter(([, file]) => !file.dir);
+  const archive = readNativeArchive(buffer) ?? (await readJsZipArchive(buffer));
+  const entries = archive.entries;
 
   if (limits.maxEntries !== undefined && entries.length > limits.maxEntries) {
     throwZipLimitExceeded(
@@ -330,9 +398,9 @@ async function readPptxInternal(
   let knownTotalBytes = 0;
   let knownMediaBytes = 0;
 
-  for (const [rawPath, file] of entries) {
-    const normalizedPath = rawPath.replace(/\\/g, "/");
-    const size = readUncompressedSize(file);
+  for (const file of entries) {
+    const normalizedPath = file.path.replace(/\\/g, "/");
+    const size = file.declaredSize;
     if (size === undefined) continue;
 
     knownSizeByPath.set(normalizedPath, size);
@@ -406,9 +474,9 @@ async function readPptxInternal(
     options.onProgress?.(entriesDone, entries.length);
   };
 
-  await mapWithConcurrency(entries, maxConcurrency, async ([path, file]) => {
+  await mapWithConcurrency(entries, maxConcurrency, async (file) => {
     try {
-      await categorizeEntry(path, file);
+      await categorizeEntry(file.path, file);
     } finally {
       reportEntryDone();
     }
@@ -416,7 +484,7 @@ async function readPptxInternal(
 
   async function categorizeEntry(
     path: string,
-    file: JSZipObject,
+    file: ArchiveEntry,
   ): Promise<void> {
     const normalizedPath = path.replace(/\\/g, "/");
 
@@ -627,7 +695,7 @@ async function readPptxInternal(
   }
 
   if (options.keepSourcePackage) {
-    result.sourcePackage = new PptxPackage(zip);
+    result.sourcePackage = new PptxPackage(await archive.loadJsZip());
   }
 
   return result;
