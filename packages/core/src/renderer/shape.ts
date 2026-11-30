@@ -27,6 +27,7 @@ import { emuToPx } from "../ooxml/unit";
 import { SafeXmlNode } from "../ooxml/xml";
 import { applyTint, hexToRgb, rgbToHex } from "../utils/color";
 import { isAllowedExternalMediaUrl, isAllowedExternalUrl } from "../utils/url";
+import { AutofitJob, runAutofitJobs, scheduleAutofitJob } from "./autofit";
 import { RenderContext } from "./context";
 import { PPTX_ATTRS } from "./dom-attributes";
 import { cssFontFamilyStack, resolveThemeFontStack } from "./font";
@@ -2809,201 +2810,232 @@ export function renderShape(
 
         let waitForReattach = (): void => undefined;
 
-        const applyDynamicAutofit = () => {
-          // Measuring relocates the wrapper, which is only safe while it has no parent.
-          // A deferred pass may find its slide detached for minutes (an off-screen
-          // thumbnail keeps its DOM), where relocating would delete the shape for good
-          // and measuring in place reads zero, so it waits for the slide to come back.
-          if (!wrapper.isConnected && wrapper.parentNode) {
-            waitForReattach();
-            return;
-          }
+        let wasConnected = false;
+        let savedWrapperVisibility = "";
+        let measurementRoot: HTMLElement = document.body;
+        let savedJC = "";
+        let savedWhiteSpace = "";
+        let containerW = 0;
+        let containerH = 0;
+        let wrappedContentH = 0;
+        let contentW = 0;
+        let contentH = 0;
+        let wrappedWidthFits = false;
+        let wrappedHeightFits = false;
+        let hasToleratedVerticalMetricOverhang: boolean | undefined = false;
+        let hasIgnoredImplicitSingleLineVerticalOverflow = false;
+        let shouldMeasureUnwrappedWidth: boolean | undefined = false;
+        let measuredUnwrappedWidth = false;
 
-          textContainer.style.transform = baseTransform;
-          textContainer.style.transformOrigin = baseTransformOrigin;
-          textContainer.style.width = baseWidth;
-          textContainer.style.height = baseHeight;
-          textContainer.style.whiteSpace = baseWhiteSpace;
-          textContainer.style.overflowY = baseOverflowY;
+        const autofit: AutofitJob = {
+          prepare: () => {
+            // Measuring relocates the wrapper, which is only safe while it has no parent.
+            // A deferred pass may find its slide detached for minutes (an off-screen
+            // thumbnail keeps its DOM), where relocating would delete the shape for good
+            // and measuring in place reads zero, so it waits for the slide to come back.
+            if (!wrapper.isConnected && wrapper.parentNode) {
+              waitForReattach();
+              return false;
+            }
 
-          const wasConnected = wrapper.isConnected;
-          const savedWrapperVisibility = wrapper.style.visibility;
-          const measurementRoot = ctx.measurementRoot?.isConnected
-            ? ctx.measurementRoot
-            : document.body;
-          if (!wasConnected) {
-            wrapper.style.visibility = "hidden";
-            measurementRoot.appendChild(wrapper);
-          }
+            textContainer.style.transform = baseTransform;
+            textContainer.style.transformOrigin = baseTransformOrigin;
+            textContainer.style.width = baseWidth;
+            textContainer.style.height = baseHeight;
+            textContainer.style.whiteSpace = baseWhiteSpace;
+            textContainer.style.overflowY = baseOverflowY;
 
-          // flex-end would push overflow upward and hide it from scrollHeight.
-          const savedJC = textContainer.style.justifyContent;
-          const savedWhiteSpace = textContainer.style.whiteSpace;
-          textContainer.style.justifyContent = "flex-start";
-          const containerW = textContainer.clientWidth;
-          const containerH = textContainer.clientHeight;
-          const wrappedContentH = textContainer.scrollHeight;
-          const wrappedContentW = textContainer.scrollWidth;
-          let contentW = wrappedContentW;
-          let contentH = wrappedContentH;
-          const wrappedWidthFits =
-            containerW > 0 &&
-            wrappedContentW <= containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX;
-          const wrappedHeightTolerance = isSingleLineSpAutoFit
-            ? SINGLE_PARAGRAPH_WRAPPED_AUTOFIT_HEIGHT_TOLERANCE
-            : WRAPPED_AUTOFIT_HEIGHT_TOLERANCE;
-          const wrappedHeightFits =
-            containerH > 0 &&
-            (wrappedContentH <= containerH ||
-              (!spAutoFitAllowsVerticalOverflow &&
-                wrappedWidthFits &&
-                wrappedContentH <= containerH * wrappedHeightTolerance));
-          const wrappedFits =
-            containerW > 0 &&
-            containerH > 0 &&
-            wrappedWidthFits &&
-            wrappedHeightFits;
-          const hasToleratedVerticalMetricOverhang =
-            hasSpAutoFit &&
-            !hasNormAutofit &&
-            !spAutoFitAllowsVerticalOverflow &&
-            wrappedWidthFits &&
-            wrappedHeightFits &&
-            wrappedContentH > containerH &&
-            containerH > 0;
-          const hasIgnoredImplicitSingleLineVerticalOverflow =
-            usesImplicitSingleLineFit &&
-            wrappedWidthFits &&
-            wrappedContentH > containerH &&
-            containerH > 0;
-          const shouldMeasureUnwrappedWidth =
-            !isVerticalText &&
-            !spAutoFitAllowsHorizontalOverflow &&
-            !wrappedFits &&
-            (!wrappedWidthFits ||
-              !wrappedHeightFits ||
-              isSingleLineSpAutoFit ||
-              usesImplicitSingleLineFit ||
-              usesNoAutofitSingleLineTitleFit);
-          let measuredUnwrappedWidth = false;
-          if (shouldMeasureUnwrappedWidth) {
+            wasConnected = wrapper.isConnected;
+            savedWrapperVisibility = wrapper.style.visibility;
+            measurementRoot = ctx.measurementRoot?.isConnected
+              ? ctx.measurementRoot
+              : document.body;
+            if (!wasConnected) {
+              wrapper.style.visibility = "hidden";
+              measurementRoot.appendChild(wrapper);
+            }
+
+            // flex-end would push overflow upward and hide it from scrollHeight.
+            savedJC = textContainer.style.justifyContent;
+            savedWhiteSpace = textContainer.style.whiteSpace;
+            textContainer.style.justifyContent = "flex-start";
+            return true;
+          },
+          measureWrapped: () => {
+            containerW = textContainer.clientWidth;
+            containerH = textContainer.clientHeight;
+            wrappedContentH = textContainer.scrollHeight;
+            const wrappedContentW = textContainer.scrollWidth;
+            contentW = wrappedContentW;
+            contentH = wrappedContentH;
+            wrappedWidthFits =
+              containerW > 0 &&
+              wrappedContentW <=
+                containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX;
+            const wrappedHeightTolerance = isSingleLineSpAutoFit
+              ? SINGLE_PARAGRAPH_WRAPPED_AUTOFIT_HEIGHT_TOLERANCE
+              : WRAPPED_AUTOFIT_HEIGHT_TOLERANCE;
+            wrappedHeightFits =
+              containerH > 0 &&
+              (wrappedContentH <= containerH ||
+                (!spAutoFitAllowsVerticalOverflow &&
+                  wrappedWidthFits &&
+                  wrappedContentH <= containerH * wrappedHeightTolerance));
+            const wrappedFits =
+              containerW > 0 &&
+              containerH > 0 &&
+              wrappedWidthFits &&
+              wrappedHeightFits;
+            hasToleratedVerticalMetricOverhang =
+              hasSpAutoFit &&
+              !hasNormAutofit &&
+              !spAutoFitAllowsVerticalOverflow &&
+              wrappedWidthFits &&
+              wrappedHeightFits &&
+              wrappedContentH > containerH &&
+              containerH > 0;
+            hasIgnoredImplicitSingleLineVerticalOverflow =
+              usesImplicitSingleLineFit &&
+              wrappedWidthFits &&
+              wrappedContentH > containerH &&
+              containerH > 0;
+            shouldMeasureUnwrappedWidth =
+              !isVerticalText &&
+              !spAutoFitAllowsHorizontalOverflow &&
+              !wrappedFits &&
+              (!wrappedWidthFits ||
+                !wrappedHeightFits ||
+                isSingleLineSpAutoFit ||
+                usesImplicitSingleLineFit ||
+                usesNoAutofitSingleLineTitleFit);
+            measuredUnwrappedWidth = false;
+          },
+          prepareUnwrapped: () => {
+            if (!shouldMeasureUnwrappedWidth) return false;
             textContainer.style.whiteSpace = "nowrap";
+            return true;
+          },
+          measureUnwrapped: () => {
             contentW = textContainer.scrollWidth;
             contentH = textContainer.scrollHeight;
             measuredUnwrappedWidth = true;
-            textContainer.style.whiteSpace = savedWhiteSpace;
-          }
-          textContainer.style.justifyContent = savedJC;
-          if (!wasConnected) {
-            if (wrapper.parentNode === measurementRoot) {
-              measurementRoot.removeChild(wrapper);
+          },
+          apply: () => {
+            if (measuredUnwrappedWidth) {
+              textContainer.style.whiteSpace = savedWhiteSpace;
             }
-            wrapper.style.visibility = savedWrapperVisibility;
-          }
-          let scale = 1;
-          const fitWidthOnly =
-            usesNoAutofitSingleLineTitleFit || usesImplicitSingleLineFit;
-          const usesUnwrappedNoScaleFit =
-            hasSpAutoFit &&
-            !hasNormAutofit &&
-            textWrap !== "none" &&
-            measuredUnwrappedWidth &&
-            !wrappedHeightFits &&
-            contentW <= containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX &&
-            contentH <= containerH;
-          if (usesUnwrappedNoScaleFit) {
-            textContainer.style.whiteSpace = "nowrap";
-          }
-          if (
-            !spAutoFitAllowsHorizontalOverflow &&
-            contentW > containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX &&
-            containerW > 0
-          ) {
-            const widthScale = containerW / contentW;
-            const canFitWrappedLinesByWidth =
+            textContainer.style.justifyContent = savedJC;
+            if (!wasConnected) {
+              if (wrapper.parentNode === measurementRoot) {
+                measurementRoot.removeChild(wrapper);
+              }
+              wrapper.style.visibility = savedWrapperVisibility;
+            }
+            let scale = 1;
+            const fitWidthOnly =
+              usesNoAutofitSingleLineTitleFit || usesImplicitSingleLineFit;
+            const usesUnwrappedNoScaleFit =
               hasSpAutoFit &&
               !hasNormAutofit &&
-              !wrappedHeightFits &&
-              contentH <= containerH &&
-              widthScale >= SP_AUTOFIT_UNWRAPPED_WIDTH_SCALE_FLOOR;
-            const usesSingleLineSpAutoFitWidthFit =
-              hasSpAutoFit &&
-              !hasNormAutofit &&
-              isSingleLineSpAutoFit &&
-              (textWrap === undefined ||
-                textWrap === "none" ||
-                hasCenteredParagraphs);
-            const canUseUnwrappedWidthScale =
-              !hasSpAutoFit ||
-              hasNormAutofit ||
-              canFitWrappedLinesByWidth ||
-              usesSingleLineSpAutoFitWidthFit ||
-              usesImplicitSingleLineFit ||
-              usesNoAutofitSingleLineTitleFit;
-            const implicitFitScaleTooAggressive =
-              usesImplicitSingleLineFit &&
               textWrap !== "none" &&
-              widthScale < IMPLICIT_SINGLE_LINE_METRIC_SCALE_FLOOR;
+              measuredUnwrappedWidth &&
+              !wrappedHeightFits &&
+              contentW <= containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX &&
+              contentH <= containerH;
+            if (usesUnwrappedNoScaleFit) {
+              textContainer.style.whiteSpace = "nowrap";
+            }
             if (
-              canUseUnwrappedWidthScale &&
-              !implicitFitScaleTooAggressive &&
-              (!usesNoAutofitSingleLineTitleFit ||
-                widthScale >= NO_AUTOFIT_TITLE_METRIC_SCALE_FLOOR)
+              !spAutoFitAllowsHorizontalOverflow &&
+              contentW > containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX &&
+              containerW > 0
             ) {
-              scale = Math.min(scale, widthScale);
+              const widthScale = containerW / contentW;
+              const canFitWrappedLinesByWidth =
+                hasSpAutoFit &&
+                !hasNormAutofit &&
+                !wrappedHeightFits &&
+                contentH <= containerH &&
+                widthScale >= SP_AUTOFIT_UNWRAPPED_WIDTH_SCALE_FLOOR;
+              const usesSingleLineSpAutoFitWidthFit =
+                hasSpAutoFit &&
+                !hasNormAutofit &&
+                isSingleLineSpAutoFit &&
+                (textWrap === undefined ||
+                  textWrap === "none" ||
+                  hasCenteredParagraphs);
+              const canUseUnwrappedWidthScale =
+                !hasSpAutoFit ||
+                hasNormAutofit ||
+                canFitWrappedLinesByWidth ||
+                usesSingleLineSpAutoFitWidthFit ||
+                usesImplicitSingleLineFit ||
+                usesNoAutofitSingleLineTitleFit;
+              const implicitFitScaleTooAggressive =
+                usesImplicitSingleLineFit &&
+                textWrap !== "none" &&
+                widthScale < IMPLICIT_SINGLE_LINE_METRIC_SCALE_FLOOR;
+              if (
+                canUseUnwrappedWidthScale &&
+                !implicitFitScaleTooAggressive &&
+                (!usesNoAutofitSingleLineTitleFit ||
+                  widthScale >= NO_AUTOFIT_TITLE_METRIC_SCALE_FLOOR)
+              ) {
+                scale = Math.min(scale, widthScale);
+              }
             }
-          }
-          const usesUnwrappedWidthFit =
-            hasSpAutoFit &&
-            !hasNormAutofit &&
-            scale < 1 &&
-            contentH <= containerH &&
-            !wrappedHeightFits;
-          if (usesUnwrappedWidthFit) {
-            textContainer.style.whiteSpace = "nowrap";
-          }
-          if (
-            !fitWidthOnly &&
-            !usesUnwrappedNoScaleFit &&
-            !usesUnwrappedWidthFit &&
-            !spAutoFitAllowsVerticalOverflow &&
-            !wrappedHeightFits &&
-            contentH > containerH &&
-            containerH > 0
-          ) {
-            scale = Math.min(scale, containerH / contentH);
-          }
-          if (
-            !fitWidthOnly &&
-            !usesUnwrappedNoScaleFit &&
-            !usesUnwrappedWidthFit &&
-            !spAutoFitAllowsVerticalOverflow &&
-            scale === 1 &&
-            !wrappedHeightFits &&
-            wrappedContentH > containerH &&
-            containerH > 0
-          ) {
-            scale = containerH / wrappedContentH;
-          }
-          if (scale < 1) {
-            if (!textContainer.style.transform) {
-              textContainer.style.transformOrigin = "top left";
+            const usesUnwrappedWidthFit =
+              hasSpAutoFit &&
+              !hasNormAutofit &&
+              scale < 1 &&
+              contentH <= containerH &&
+              !wrappedHeightFits;
+            if (usesUnwrappedWidthFit) {
+              textContainer.style.whiteSpace = "nowrap";
             }
-            appendTransform(textContainer, `scale(${scale})`);
-            textContainer.style.width = expandCssLengthForScale(
-              baseWidth,
-              scale,
-            );
-            textContainer.style.height = expandCssLengthForScale(
-              baseHeight,
-              scale,
-            );
-          } else if (
-            hasToleratedVerticalMetricOverhang ||
-            hasIgnoredImplicitSingleLineVerticalOverflow
-          ) {
-            textContainer.style.overflowY = "visible";
-          }
+            if (
+              !fitWidthOnly &&
+              !usesUnwrappedNoScaleFit &&
+              !usesUnwrappedWidthFit &&
+              !spAutoFitAllowsVerticalOverflow &&
+              !wrappedHeightFits &&
+              contentH > containerH &&
+              containerH > 0
+            ) {
+              scale = Math.min(scale, containerH / contentH);
+            }
+            if (
+              !fitWidthOnly &&
+              !usesUnwrappedNoScaleFit &&
+              !usesUnwrappedWidthFit &&
+              !spAutoFitAllowsVerticalOverflow &&
+              scale === 1 &&
+              !wrappedHeightFits &&
+              wrappedContentH > containerH &&
+              containerH > 0
+            ) {
+              scale = containerH / wrappedContentH;
+            }
+            if (scale < 1) {
+              if (!textContainer.style.transform) {
+                textContainer.style.transformOrigin = "top left";
+              }
+              appendTransform(textContainer, `scale(${scale})`);
+              textContainer.style.width = expandCssLengthForScale(
+                baseWidth,
+                scale,
+              );
+              textContainer.style.height = expandCssLengthForScale(
+                baseHeight,
+                scale,
+              );
+            } else if (
+              hasToleratedVerticalMetricOverhang ||
+              hasIgnoredImplicitSingleLineVerticalOverflow
+            ) {
+              textContainer.style.overflowY = "visible";
+            }
+          },
         };
 
         // A detached wrapper reports a 0x0 box, so a non-zero one means it is
@@ -3024,27 +3056,21 @@ export function renderShape(
             // Disconnect first: the pass writes styles, so re-entering through
             // the observer would loop.
             stopWaitingForReattach();
-            applyDynamicAutofit();
+            runAutofitJobs([autofit]);
           });
           reattachObserver.observe(wrapper);
           ctx.cleanups?.push(stopWaitingForReattach);
         };
 
-        const scheduleDynamicAutofit = () => {
-          if (typeof requestAnimationFrame === "function") {
-            requestAnimationFrame(() =>
-              requestAnimationFrame(applyDynamicAutofit),
-            );
-          } else {
-            setTimeout(applyDynamicAutofit, 0);
-          }
-        };
-
-        applyDynamicAutofit();
-        scheduleDynamicAutofit();
+        if (ctx.autofitJobs) {
+          ctx.autofitJobs.push(autofit);
+        } else {
+          runAutofitJobs([autofit]);
+        }
+        scheduleAutofitJob(autofit);
         if (document.fonts?.status === "loading" && document.fonts.ready) {
           void document.fonts.ready
-            .then(() => scheduleDynamicAutofit())
+            .then(() => scheduleAutofitJob(autofit))
             .catch(() => {
               // Autofit already ran with the fallback fonts, so there is nothing to redo.
             });

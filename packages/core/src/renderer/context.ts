@@ -7,6 +7,7 @@ import { PresentationData } from "../model/presentation";
 import { SlideData } from "../model/slide";
 import { ThemeData } from "../model/theme";
 import { SafeXmlNode } from "../ooxml/xml";
+import type { AutofitJob } from "./autofit";
 
 export interface RenderContext {
   presentation: PresentationData;
@@ -28,6 +29,8 @@ export interface RenderContext {
   groupFillNode?: SafeXmlNode;
   // Connected root for text measurement while slide nodes are still detached.
   measurementRoot?: HTMLElement;
+  // Collects text autofit passes to measure together once every node is mounted.
+  autofitJobs?: AutofitJob[];
   skipPlaceholderChildren?: boolean;
   placeholderPrompts?: boolean;
   onNavigate?: (target: { slideIndex?: number; url?: string }) => void;
