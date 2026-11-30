@@ -2870,7 +2870,8 @@ export function renderShape(
             contentH = wrappedContentH;
             wrappedWidthFits =
               containerW > 0 &&
-              wrappedContentW <= containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX;
+              wrappedContentW <=
+                containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX;
             const wrappedHeightTolerance = isSingleLineSpAutoFit
               ? SINGLE_PARAGRAPH_WRAPPED_AUTOFIT_HEIGHT_TOLERANCE
               : WRAPPED_AUTOFIT_HEIGHT_TOLERANCE;
