@@ -11,12 +11,35 @@ export interface AutofitJob {
   apply(): void;
 }
 
+// A job that throws drops out of the later phases without stopping the others,
+// as a failing box used to fail alone.
+function runPhase(
+  jobs: readonly AutofitJob[],
+  phase: (job: AutofitJob) => boolean | void,
+): AutofitJob[] {
+  const kept: AutofitJob[] = [];
+  for (const job of jobs) {
+    try {
+      if (phase(job) !== false) kept.push(job);
+    } catch {
+      // The box keeps the size it rendered with.
+    }
+  }
+  return kept;
+}
+
 export function runAutofitJobs(jobs: readonly AutofitJob[]): void {
-  const prepared = jobs.filter((job) => job.prepare());
-  for (const job of prepared) job.measureWrapped();
-  const unwrapped = prepared.filter((job) => job.prepareUnwrapped());
-  for (const job of unwrapped) job.measureUnwrapped();
-  for (const job of prepared) job.apply();
+  const prepared = runPhase(jobs, (job) => job.prepare());
+  const measured = runPhase(prepared, (job) => job.measureWrapped());
+  const unwrapped = runPhase(measured, (job) => job.prepareUnwrapped());
+  const failedUnwrapped = new Set(unwrapped);
+  for (const job of runPhase(unwrapped, (job) => job.measureUnwrapped())) {
+    failedUnwrapped.delete(job);
+  }
+  runPhase(
+    measured.filter((job) => !failedUnwrapped.has(job)),
+    (job) => job.apply(),
+  );
 }
 
 let openBatch: Set<AutofitJob> | null = null;

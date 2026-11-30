@@ -107,3 +107,18 @@ describe("scheduleAutofitJob", () => {
     expect(log.at(-1)).toBe("late.apply");
   });
 });
+
+describe("runAutofitJobs failures", () => {
+  it("keeps measuring the other boxes when one throws", () => {
+    const log: string[] = [];
+    const failing = recordingJob("failing", log);
+    failing.measureWrapped = () => {
+      throw new Error("layout failed");
+    };
+    expect(() =>
+      runAutofitJobs([failing, recordingJob("ok", log)]),
+    ).not.toThrow();
+    expect(log).toContain("ok.apply");
+    expect(log).not.toContain("failing.apply");
+  });
+});
