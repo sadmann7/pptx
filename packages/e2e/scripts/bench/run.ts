@@ -325,10 +325,14 @@ async function measure(
     const samples: Sample[] = [];
     const beforeSamples: Sample[] = [];
     for (let run = 0; run < runs; run++) {
-      if (againstOrigin) {
+      // Alternating which build goes first keeps warm-up out of the ratio.
+      if (againstOrigin && run % 2 === 0) {
         beforeSamples.push(await sample(browser, againstOrigin, deck));
       }
       samples.push(await sample(browser, origin, deck));
+      if (againstOrigin && run % 2 === 1) {
+        beforeSamples.push(await sample(browser, againstOrigin, deck));
+      }
     }
     results[deck] = summarize(samples);
     if (againstOrigin) before[deck] = summarize(beforeSamples);
