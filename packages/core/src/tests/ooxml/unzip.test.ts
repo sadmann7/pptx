@@ -207,12 +207,29 @@ describe("readPptx native unzip edge entries", () => {
     expect(files.presentation).not.toBe("");
   });
 
-  it("reads an entry that declares no data as empty", async () => {
+  it("reads a deflated entry that declares no data as empty", async () => {
     const zip = await JSZip.loadAsync(await deck("DEFLATE"));
     zip.file("ppt/fonts/empty.fntdata", new Uint8Array(0));
-    const files = await readPptx(
+    const bytes = new Uint8Array(
       await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }),
     );
+    const entry = readZipDirectory(bytes)!.find(
+      (candidate) => candidate.name === "ppt/fonts/empty.fntdata",
+    )!;
+    // JSZip stores an empty file; other writers deflate it to nothing.
+    const view = new DataView(bytes.buffer);
+    const central = centralDirectoryOffset(bytes);
+    for (let offset = central; offset < bytes.byteLength - 46; offset++) {
+      if (
+        view.getUint32(offset, true) === 0x02014b50 &&
+        view.getUint32(offset + 42, true) === entry.localHeaderOffset
+      ) {
+        view.setUint16(offset + 10, 8, true);
+      }
+    }
+    view.setUint16(entry.localHeaderOffset + 8, 8, true);
+
+    const files = await readPptx(bytes.buffer);
     expect(files.fonts.get("ppt/fonts/empty.fntdata")?.byteLength).toBe(0);
   });
 });
