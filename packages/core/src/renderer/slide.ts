@@ -13,6 +13,7 @@ import { materializeSlide, PresentationData } from "../model/presentation";
 import { SlideData } from "../model/slide";
 import type { RelEntry } from "../ooxml/rel";
 import { SafeXmlNode } from "../ooxml/xml";
+import { type AutofitJob, runAutofitJobs } from "./autofit";
 import { renderBackground } from "./background";
 import { loadECharts, renderChart } from "./chart";
 import { createRenderContext, RenderContext } from "./context";
@@ -388,6 +389,8 @@ export function renderSlide(
   resetTypography(container);
 
   ctx.measurementRoot = container;
+  const autofitJobs: AutofitJob[] = [];
+  ctx.autofitJobs = autofitJobs;
   const restoreMeasurementMount = temporarilyConnectForMeasurement(container);
 
   try {
@@ -458,7 +461,11 @@ export function renderSlide(
       }
     }
   } finally {
-    restoreMeasurementMount();
+    try {
+      runAutofitJobs(autofitJobs);
+    } finally {
+      restoreMeasurementMount();
+    }
   }
 
   let disposed = false;
