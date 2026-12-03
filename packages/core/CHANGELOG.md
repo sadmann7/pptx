@@ -1,5 +1,13 @@
 # @diceui/pptx-core
 
+## 0.5.1
+
+### Patch Changes
+
+- 01173b5: `renderSlide` measures every autofit text box on a slide in one layout pass instead of one per box.
+- 1723337: ECharts loads in the background once a deck with charts renders, so decks without charts no longer download it.
+- 3bb2bd2: Decks unzip with the browser's native `DecompressionStream`, so `readPptx` is 3 to 6 times faster. Browsers without it, and archives it doesn't cover such as zip64, still go through JSZip.
+
 ## 0.5.0
 
 ### Minor Changes
