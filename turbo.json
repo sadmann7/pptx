@@ -1,47 +1,61 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
+  "agentGuidance": true,
   "tasks": {
     "generate:content": {
+      "description": "Generates the docs content collections with Fumadocs",
       "dependsOn": ["^build"],
       "outputs": [".source/**"]
     },
     "build": {
+      "description": "Bundles each package with tsdown",
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "docs#build": {
+      "description": "Builds the docs site for production",
       "dependsOn": ["^build", "docs#generate:content"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [".next/**", "!.next/cache/**"]
     },
     "transit": {
+      "description": "Has no script; lets a task depend on its dependencies' source without building them",
       "dependsOn": ["^transit"]
     },
-    "//#lint": {},
+    "//#lint": {
+      "description": "Lints the whole repo with oxlint"
+    },
     "//#lint:fix": {
+      "description": "Lints the whole repo with oxlint and applies fixes",
       "cache": false
     },
     "test": {
+      "description": "Runs each package's Vitest suite and the Playwright end-to-end tests",
       "dependsOn": ["^build"],
       "outputs": []
     },
     "typecheck": {
+      "description": "Type-checks each package",
       "dependsOn": ["transit"],
       "outputs": []
     },
     "docs#typecheck": {
+      "description": "Generates Next.js route types and type-checks the docs site",
       "dependsOn": ["transit", "docs#generate:content"]
     },
     "check": {
+      "description": "Lints the repo and type-checks every package",
       "dependsOn": ["//#lint", "typecheck"]
     },
     "dev": {
+      "description": "Starts each app's dev server, such as Remotion Studio for the video",
       "cache": false,
       "persistent": true
     },
     "docs#dev": {
+      "description": "Starts the docs dev server",
       "dependsOn": ["^build", "docs#generate:content"],
       "cache": false,
       "persistent": true
