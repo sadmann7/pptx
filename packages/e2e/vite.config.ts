@@ -80,7 +80,13 @@ export default defineConfig({
       // (incl. node_modules/.vite prebundled deps); "../../core" covers the
       // @diceui/pptx-core sources the workspace alias resolves to. The slide
       // editor page renders the docs playground's editor and its UI package.
-      allow: ["..", "../../core", "../../react", "../../ui", "../../../apps/docs"],
+      allow: [
+        "..",
+        "../../core",
+        "../../react",
+        "../../ui",
+        "../../../apps/docs",
+      ],
     },
   },
 });

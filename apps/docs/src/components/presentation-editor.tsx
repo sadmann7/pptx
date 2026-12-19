@@ -1641,16 +1641,18 @@ function useSlideActions(store: PresentationStore): SlideActions {
   return React.useMemo(() => {
     // Slide order once every queued move lands. Each move's index is computed when
     // the key is pressed, so a press during an earlier move has to start from here.
-    let pendingOrder: string[] | null = null;
-    let pendingMoves = 0;
+    const pending: { order: string[] | null; moves: number } = {
+      order: null,
+      moves: 0,
+    };
 
     function getSlideCount() {
       return store.getState().presentation?.slides.length ?? 0;
     }
 
     function getSlideIndex(slideId: string) {
-      return pendingOrder
-        ? pendingOrder.indexOf(slideId)
+      return pending.order
+        ? pending.order.indexOf(slideId)
         : store.getSlideIndex(slideId);
     }
 
@@ -1680,17 +1682,17 @@ function useSlideActions(store: PresentationStore): SlideActions {
       async move(slideId, to) {
         const toIndex = targetIndex(slideId, to);
         const order =
-          pendingOrder ??
-          (store.getState().presentation?.slides.map((slide) => slide.id) ??
-            []);
-        pendingOrder = order.filter((id) => id !== slideId);
-        pendingOrder.splice(toIndex, 0, slideId);
-        pendingMoves += 1;
+          pending.order ??
+          store.getState().presentation?.slides.map((slide) => slide.id) ??
+          [];
+        pending.order = order.filter((id) => id !== slideId);
+        pending.order.splice(toIndex, 0, slideId);
+        pending.moves += 1;
         try {
           await store.edit({ type: "moveSlide", slideId, toIndex });
         } finally {
-          pendingMoves -= 1;
-          if (pendingMoves === 0) pendingOrder = null;
+          pending.moves -= 1;
+          if (pending.moves === 0) pending.order = null;
         }
         focusThumbnail(slideId);
       },

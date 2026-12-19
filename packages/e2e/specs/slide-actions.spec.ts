@@ -81,7 +81,10 @@ test.describe("slide move shortcuts", () => {
     await page.keyboard.up("Control");
     await page.evaluate(() => window.__editsSettled!());
     expect(
-      await page.evaluate((id) => window.__editStore!.getSlideIndex(id), slideId),
+      await page.evaluate(
+        (id) => window.__editStore!.getSlideIndex(id),
+        slideId,
+      ),
     ).toBe(3);
   });
 });

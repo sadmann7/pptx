@@ -989,7 +989,9 @@ export function createStore(): Store {
   async function applyQueuedEdit(op: EditOperation): Promise<EditResult> {
     const { presentation, status } = state;
     if (presentation && status === "loading") {
-      throw new Error("PresentationStore.edit: another presentation is loading.");
+      throw new Error(
+        "PresentationStore.edit: another presentation is loading.",
+      );
     }
     if (!presentation || status !== "ready") {
       throw new Error("PresentationStore.edit: no presentation is loaded.");

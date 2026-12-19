@@ -21,7 +21,7 @@ function trackEdits(store: PresentationStore): void {
   const edit = store.edit;
   store.edit = (op) => {
     const run = edit(op);
-    const settled = run.then(
+    const settled: Promise<boolean> = run.then(
       () => pending.delete(settled),
       () => pending.delete(settled),
     );
