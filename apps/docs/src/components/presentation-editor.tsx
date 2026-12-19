@@ -323,9 +323,9 @@ export function PresentationEditor({
       openedFileRef.current = false;
       // Without a deck the editor shows `store.error`; with one, the deck stays on screen.
       if (getIsAbortError(error) || store.getState().status !== "ready") return;
-      toast.error(
-        `Couldn't open ${file.name}: ${error instanceof Error ? error.message : "unknown error"}`,
-      );
+      toast.error(`Couldn't open ${file.name}`, {
+        description: "The file may be damaged or not a .pptx presentation.",
+      });
     }
   }
 
@@ -359,7 +359,7 @@ export function PresentationEditor({
             initialFocus={takeOpenedFileFocus}
           />
           <PresentationContent>
-            <PresentationLoading className="bg-background/80" />
+            <PresentationLoading className="bg-background/80 text-foreground" />
             <PresentationError />
             <EditorEmpty fileInputId={fileInputId} />
             <CanvasContextMenu store={store}>
@@ -931,7 +931,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
           <ToolbarIconButton
             label="Undo"
             shortcut={["mod", "Z"]}
-            disabled={!canUndo}
+            disabled={!canUndo || status === "loading"}
             onClick={() => undo()}
           >
             <Undo2Icon />
@@ -939,7 +939,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
           <ToolbarIconButton
             label="Redo"
             shortcut={["mod", "shift", "Z"]}
-            disabled={!canRedo}
+            disabled={!canRedo || status === "loading"}
             onClick={() => run(redo)}
           >
             <Redo2Icon />
