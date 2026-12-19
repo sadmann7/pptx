@@ -275,7 +275,13 @@ const COMMON_FONTS = [
 const PPTX_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
+function getIsAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
 function onEditError(error: unknown) {
+  // Opening another deck drops edits still running on the last one.
+  if (getIsAbortError(error)) return;
   toast.error(error instanceof Error ? error.message : "Edit failed");
 }
 
@@ -313,9 +319,13 @@ export function PresentationEditor({
     openedFileRef.current = true;
     try {
       await store.load(file, { defaultSlideIndex: 0, readOnly: false });
-    } catch {
+    } catch (error) {
       openedFileRef.current = false;
-      // `load()` already wrote the failure to `store.error`, which the editor shows.
+      // Without a deck the editor shows `store.error`; with one, the deck stays on screen.
+      if (getIsAbortError(error) || store.getState().status !== "ready") return;
+      toast.error(
+        `Couldn't open ${file.name}: ${error instanceof Error ? error.message : "unknown error"}`,
+      );
     }
   }
 
@@ -1629,13 +1639,24 @@ function useSlideActions(store: PresentationStore): SlideActions {
   const canRemove = (presentation?.slides.length ?? 0) > 1;
 
   return React.useMemo(() => {
+    // Slide order once every queued move lands. Each move's index is computed when
+    // the key is pressed, so a press during an earlier move has to start from here.
+    let pendingOrder: string[] | null = null;
+    let pendingMoves = 0;
+
     function getSlideCount() {
       return store.getState().presentation?.slides.length ?? 0;
     }
 
+    function getSlideIndex(slideId: string) {
+      return pendingOrder
+        ? pendingOrder.indexOf(slideId)
+        : store.getSlideIndex(slideId);
+    }
+
     function targetIndex(slideId: string, to: SlideMove) {
-      if (to === "up") return store.getSlideIndex(slideId) - 1;
-      if (to === "down") return store.getSlideIndex(slideId) + 1;
+      if (to === "up") return getSlideIndex(slideId) - 1;
+      if (to === "down") return getSlideIndex(slideId) + 1;
       return to === "start" ? 0 : getSlideCount() - 1;
     }
 
@@ -1657,11 +1678,20 @@ function useSlideActions(store: PresentationStore): SlideActions {
         if (activeSlideId) focusThumbnail(activeSlideId);
       },
       async move(slideId, to) {
-        await store.edit({
-          type: "moveSlide",
-          slideId,
-          toIndex: targetIndex(slideId, to),
-        });
+        const toIndex = targetIndex(slideId, to);
+        const order =
+          pendingOrder ??
+          (store.getState().presentation?.slides.map((slide) => slide.id) ??
+            []);
+        pendingOrder = order.filter((id) => id !== slideId);
+        pendingOrder.splice(toIndex, 0, slideId);
+        pendingMoves += 1;
+        try {
+          await store.edit({ type: "moveSlide", slideId, toIndex });
+        } finally {
+          pendingMoves -= 1;
+          if (pendingMoves === 0) pendingOrder = null;
+        }
         focusThumbnail(slideId);
       },
       async setLayout(slideId, layoutId) {
@@ -1672,7 +1702,7 @@ function useSlideActions(store: PresentationStore): SlideActions {
         return (
           index >= 0 &&
           index < getSlideCount() &&
-          index !== store.getSlideIndex(slideId)
+          index !== getSlideIndex(slideId)
         );
       },
       canRemove,

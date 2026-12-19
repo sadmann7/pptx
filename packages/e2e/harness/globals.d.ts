@@ -29,6 +29,7 @@ declare global {
     __getStructure?: () => SerializedPresentation;
     __editingReady?: boolean;
     __editStore?: PresentationStore;
+    __editsSettled?: () => Promise<void>;
     __thumbnailsReady?: boolean;
     // Rendering and mounting are timed apart because the list pays both and they
     // cost about the same on a detailed slide.

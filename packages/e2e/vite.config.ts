@@ -78,8 +78,9 @@ export default defineConfig({
     fs: {
       // Paths are relative to the "harness" root. ".." covers this package
       // (incl. node_modules/.vite prebundled deps); "../../core" covers the
-      // @diceui/pptx-core sources the workspace alias resolves to.
-      allow: ["..", "../../core"],
+      // @diceui/pptx-core sources the workspace alias resolves to. The slide
+      // editor page renders the docs playground's editor and its UI package.
+      allow: ["..", "../../core", "../../react", "../../ui", "../../../apps/docs"],
     },
   },
 });

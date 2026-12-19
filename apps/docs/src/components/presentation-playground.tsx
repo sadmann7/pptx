@@ -34,6 +34,14 @@ export function PresentationPlayground({
   const params = React.use(searchParams);
   const layout = getPlaygroundLayout(params.layout);
 
+  React.useEffect(() => {
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      if (store.isDirty()) event.preventDefault();
+    }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [store]);
+
   return (
     <div className="mx-auto flex w-full max-w-(--fd-layout-width) flex-col p-4">
       <PresentationEditor

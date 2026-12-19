@@ -40,6 +40,7 @@ export interface SidePadding {
 export type AutoFitPadding = number | Partial<SidePadding>;
 
 interface HistoryEntry {
+  id: number;
   op: EditOperation;
   result: EditResult;
   activeSlideId: string | null;
@@ -52,7 +53,7 @@ export type PreviewInput = ArrayBuffer | Uint8Array | Blob | File;
  * Lifecycle status of the presentation viewer.
  *
  * - `"idle"`: no file loaded yet (initial state, or after `reset()`).
- * - `"loading"`: parsing is in progress.
+ * - `"loading"`: parsing is in progress; a deck already loaded stays until the new one is ready.
  * - `"ready"`: a presentation is loaded and slides are available.
  * - `"error"`: parsing failed; inspect `PresentationState.error`.
  */
@@ -90,7 +91,10 @@ export interface StoreState {
   /** Parse progress from `0` to `100` while `status` is `"loading"`. */
   progress: number;
 
-  /** Error produced by the last failed `load()` call, or `null`. */
+  /**
+   * Error produced by the last failed `load()` call, or `null`. A failed load keeps the
+   * deck already loaded, so `status` can be `"ready"` while this is set.
+   */
   error: Error | null;
 
   /**
@@ -219,7 +223,9 @@ export interface Store {
 
   /**
    * Parses and displays a presentation file, resolving with its `PresentationData`.
-   * Rejects with an `"AbortError"` `DOMException`, safe to ignore, when a newer `load()` supersedes it.
+   * The current deck and its edit history stay until the new file has parsed, and a failed
+   * load keeps them. Rejects with an `"AbortError"` `DOMException`, safe to ignore, when a
+   * newer `load()` supersedes it.
    *
    * ```ts
    * try {
@@ -397,7 +403,7 @@ export interface Store {
 
   /**
    * Returns `true` when the deck has edits not yet written by `save()`; undoing back to
-   * the last save clears it.
+   * the last save clears it. It keeps reporting the current deck while another one loads.
    *
    * ```ts
    * window.addEventListener("beforeunload", (event) => {
@@ -407,7 +413,10 @@ export interface Store {
    */
   isDirty: () => boolean;
 
-  /** Serializes the presentation, edits included, to a .pptx archive; requires `{ readOnly: false }`. */
+  /**
+   * Serializes the presentation to a .pptx archive, after any edit still in flight;
+   * requires `{ readOnly: false }`.
+   */
   save: (options?: PptxSaveOptions) => Promise<Uint8Array>;
 
   /** Returns a slide's render revision, bumped whenever an edit, undo, or redo affects it. */
@@ -465,6 +474,8 @@ export function createStore(): Store {
     zoomChange: new Set(),
   };
   let loadGeneration = 0;
+  // Bumped whenever the deck in `state` is replaced, so work started on an older deck can tell.
+  let deckGeneration = 0;
   let embeddedFonts: EmbeddedFontsHandle | undefined;
 
   // Zoom is written from several paths, so each records its reason here for `emitStateEvents`.
@@ -474,8 +485,9 @@ export function createStore(): Store {
 
   let undoStack: HistoryEntry[] = [];
   let redoStack: HistoryEntry[] = [];
-  // Undo depth at the last save; `-1` means the save point is unreachable.
-  let savedUndoDepth = 0;
+  let nextHistoryEntryId = 1;
+  // Id of the undo entry on top at the last save, `0` for an empty stack.
+  let savedEntryId = 0;
   let slideRevisionById = new Map<string, number>();
   let slideContentRevisionById = new Map<string, number>();
 
@@ -600,23 +612,11 @@ export function createStore(): Store {
   ): Promise<PresentationData> {
     loadGeneration += 1;
     const gen = loadGeneration;
-    // Captured before the state is cleared below: the transient drop to
-    // `null` while loading is not a slide change worth reporting.
-    const previousSlideId = state.activeSlideId;
-    const previousHistory = historySnapshot();
+    let loadedFonts: EmbeddedFontsHandle | undefined;
 
-    embeddedFonts?.dispose();
-    embeddedFonts = undefined;
-    clearEditHistory();
-    zoomChangeReason = "load";
-    // `isAutoFit` describes the viewport, which outlives the deck.
-    replaceState({
-      ...DEFAULT_STORE_STATE,
-      isAutoFit: state.isAutoFit,
-      status: "loading",
-      progress: 0,
-    });
-    emitHistoryChange(previousHistory);
+    // The current deck and its history stay until the new one is ready, so a slow
+    // or failed load can't take unsaved work with it.
+    setState({ status: "loading", progress: 0, error: null });
 
     // The budget grows once font bytes are known, so progress only ever moves forward.
     const inputBytes = Math.max(
@@ -700,19 +700,27 @@ export function createStore(): Store {
         const priorityTypefaces = findPriorityTypefaces(presentation, [
           startSlideXml,
         ]);
-        embeddedFonts = loadEmbeddedFonts(presentation, {
+        loadedFonts = loadEmbeddedFonts(presentation, {
           priorityTypefaces,
           onProgress: (done, total) => {
             workDone = fontBaseUnits + fontUnits * (done / total);
             reportProgress();
           },
         });
-        await embeddedFonts.complete;
+        await loadedFonts.complete;
         if (gen !== loadGeneration) throw ABORT_ERROR;
       }
 
+      const previousSlideId = state.activeSlideId;
+      const previousHistory = historySnapshot();
+      embeddedFonts?.dispose();
+      embeddedFonts = loadedFonts;
+      loadedFonts = undefined;
+      clearEditHistory();
+
       const defaultZoom = options?.defaultZoom;
       zoomChangeReason = "load";
+      // `isAutoFit` describes the viewport, which outlives the deck.
       replaceState({
         status: "ready",
         presentation,
@@ -727,15 +735,21 @@ export function createStore(): Store {
         revision: 0,
       });
       emitSlideChange(previousSlideId, "load");
+      emitHistoryChange(previousHistory);
 
       return presentation;
     } catch (error) {
+      loadedFonts?.dispose();
       if (error instanceof DOMException && error.name === "AbortError")
         throw error;
       if (gen !== loadGeneration) throw ABORT_ERROR;
       const typedError =
         error instanceof Error ? error : new Error(String(error));
-      setState({ status: "error", error: typedError });
+      setState(
+        state.presentation
+          ? { status: "ready", progress: 100, error: typedError }
+          : { status: "error", error: typedError },
+      );
       throw typedError;
     }
   }
@@ -865,15 +879,22 @@ export function createStore(): Store {
   }
 
   function clearEditHistory(): void {
+    deckGeneration += 1;
     undoStack = [];
     redoStack = [];
-    savedUndoDepth = 0;
+    savedEntryId = 0;
     slideRevisionById = new Map();
     slideContentRevisionById = new Map();
   }
 
+  function topHistoryEntryId(): number {
+    return undoStack.at(-1)?.id ?? 0;
+  }
+
+  // Redo keeps an entry's id, and a new edit never reuses one, so undoing past the
+  // save point and editing leaves the deck dirty until that edit is undone.
   function isDirty(): boolean {
-    return undoStack.length !== savedUndoDepth;
+    return topHistoryEntryId() !== savedEntryId;
   }
 
   function getSlideRevision(slideId: string): number {
@@ -967,15 +988,15 @@ export function createStore(): Store {
       );
     }
 
-    const previousHistory = historySnapshot();
+    const generation = deckGeneration;
     const prevActiveIndex = getActiveSlideIndex();
     const activeSlideId = state.activeSlideId;
     const result = await applyEdit(presentation, op);
+    // The edit changed a deck that has since been replaced.
+    if (generation !== deckGeneration) throw ABORT_ERROR;
 
-    // A new edit below the save point discards the path back to it.
-    if (savedUndoDepth > undoStack.length) savedUndoDepth = -1;
-
-    undoStack.push({ op, result, activeSlideId });
+    const previousHistory = historySnapshot();
+    undoStack.push({ id: nextHistoryEntryId++, op, result, activeSlideId });
     redoStack = [];
     commitEdit(
       result.affectedSlideIds,
@@ -1024,19 +1045,18 @@ export function createStore(): Store {
   }
 
   async function applyQueuedRedo(): Promise<boolean> {
-    const previousHistory = historySnapshot();
     const entry = redoStack.pop();
     if (!entry) return false;
     const { presentation } = state;
     if (!presentation) return false;
 
+    const generation = deckGeneration;
     const prevActiveIndex = getActiveSlideIndex();
     const result = await applyEdit(presentation, entry.op);
-    undoStack.push({
-      op: entry.op,
-      result,
-      activeSlideId: entry.activeSlideId,
-    });
+    if (generation !== deckGeneration) throw ABORT_ERROR;
+
+    const previousHistory = historySnapshot();
+    undoStack.push({ ...entry, result });
     commitEdit(
       result.affectedSlideIds,
       prevActiveIndex,
@@ -1057,6 +1077,7 @@ export function createStore(): Store {
   }
 
   async function save(options?: PptxSaveOptions): Promise<Uint8Array> {
+    await editQueue;
     const { presentation } = state;
     if (!presentation) {
       throw new Error("PresentationStore.save: no presentation is loaded.");
@@ -1066,10 +1087,16 @@ export function createStore(): Store {
         "PresentationStore.save: presentation was loaded read-only; pass { readOnly: false } to load().",
       );
     }
-    const previousHistory = historySnapshot();
+    // `writePptx` reads every part before its first await, so the bytes match the
+    // history as it is now, not when the archive is done.
+    const generation = deckGeneration;
+    const savePoint = topHistoryEntryId();
     const bytes = await writePptx(presentation, options);
-    savedUndoDepth = undoStack.length;
-    emitHistoryChange(previousHistory);
+    if (generation === deckGeneration) {
+      const previousHistory = historySnapshot();
+      savedEntryId = savePoint;
+      emitHistoryChange(previousHistory);
+    }
     return bytes;
   }
 
