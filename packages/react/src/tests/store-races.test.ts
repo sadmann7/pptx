@@ -155,6 +155,25 @@ describe("opening a deck while an edit on the last one runs", () => {
     expect(store.getState().revision).toBe(0);
   });
 
+  it("drops edits still queued behind it instead of applying them to the new deck", async () => {
+    const store = await editableStore();
+    const first = store.edit({ type: "addSlide" }).catch(() => {});
+    const second = store.edit({ type: "addSlide" });
+    const undoing = store.undo();
+    await letQueuedEditStart();
+    await store.load(otherDeck, { readOnly: false, embedFonts: false });
+    await first;
+
+    await expect(second).rejects.toMatchObject({ name: "AbortError" });
+    await expect(undoing).rejects.toMatchObject({ name: "AbortError" });
+    expect(store.getState().presentation!.slides).toHaveLength(2);
+    expect(history(store)).toEqual({
+      canUndo: false,
+      canRedo: false,
+      isDirty: false,
+    });
+  });
+
   it("leaves nothing for undo to revert on the new deck", async () => {
     const store = await editableStore();
     const adding = store.edit({ type: "addSlide" }).catch(() => {});
@@ -293,6 +312,17 @@ describe("exporting while editing", () => {
     expect(store.isDirty()).toBe(true);
     await store.redo();
     expect(store.isDirty()).toBe(false);
+  });
+
+  it("drops an export asked for before another deck opened", async () => {
+    const store = await editableStore();
+    const editing = store.edit({ type: "addSlide" }).catch(() => {});
+    const exporting = store.save();
+    await letQueuedEditStart();
+    store.reset();
+    await editing;
+
+    await expect(exporting).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("doesn't mark a deck opened during the export as saved", async () => {

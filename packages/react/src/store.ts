@@ -974,8 +974,12 @@ export function createStore(): Store {
   // Edits rewrite shared parts like relationships across awaits, so they run one at a time.
   let editQueue: Promise<unknown> = Promise.resolve();
 
+  // A task asked for on one deck is dropped if another deck has replaced it by the time it runs.
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const run = editQueue.then(task, task);
+    const generation = deckGeneration;
+    const runTask = () =>
+      generation === deckGeneration ? task() : Promise.reject(ABORT_ERROR);
+    const run = editQueue.then(runTask, runTask);
     editQueue = run.catch(() => {
       // A failed edit rejects its own caller; the queue only needs to keep going.
     });
@@ -1091,7 +1095,9 @@ export function createStore(): Store {
   }
 
   async function save(options?: PptxSaveOptions): Promise<Uint8Array> {
+    const generation = deckGeneration;
     await editQueue;
+    if (generation !== deckGeneration) throw ABORT_ERROR;
     const { presentation } = state;
     if (!presentation) {
       throw new Error("PresentationStore.save: no presentation is loaded.");
@@ -1103,7 +1109,6 @@ export function createStore(): Store {
     }
     // `writePptx` reads every part before its first await, so the bytes match the
     // history as it is now, not when the archive is done.
-    const generation = deckGeneration;
     const savePoint = topHistoryEntryId();
     const bytes = await writePptx(presentation, options);
     if (generation === deckGeneration) {
