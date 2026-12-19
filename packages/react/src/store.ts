@@ -55,7 +55,7 @@ export type PreviewInput = ArrayBuffer | Uint8Array | Blob | File;
  * - `"idle"`: no file loaded yet (initial state, or after `reset()`).
  * - `"loading"`: parsing is in progress; a deck already loaded stays until the new one is ready.
  * - `"ready"`: a presentation is loaded and slides are available.
- * - `"error"`: parsing failed; inspect `PresentationState.error`.
+ * - `"error"`: parsing failed with no deck to keep; inspect `PresentationState.error`.
  */
 export type PresentationStatus = "idle" | "loading" | "ready" | "error";
 
@@ -477,6 +477,8 @@ export function createStore(): Store {
   // Bumped whenever the deck in `state` is replaced, so work started on an older deck can tell.
   let deckGeneration = 0;
   let embeddedFonts: EmbeddedFontsHandle | undefined;
+  // Fonts of a load still in flight, disposed as soon as another load or a reset supersedes it.
+  let loadingFonts: EmbeddedFontsHandle | undefined;
 
   // Zoom is written from several paths, so each records its reason here for `emitStateEvents`.
   let zoomChangeReason: ZoomChangeReason = "zoom";
@@ -612,7 +614,8 @@ export function createStore(): Store {
   ): Promise<PresentationData> {
     loadGeneration += 1;
     const gen = loadGeneration;
-    let loadedFonts: EmbeddedFontsHandle | undefined;
+    loadingFonts?.dispose();
+    loadingFonts = undefined;
 
     // The current deck and its history stay until the new one is ready, so a slow
     // or failed load can't take unsaved work with it.
@@ -700,22 +703,23 @@ export function createStore(): Store {
         const priorityTypefaces = findPriorityTypefaces(presentation, [
           startSlideXml,
         ]);
-        loadedFonts = loadEmbeddedFonts(presentation, {
+        const fonts = loadEmbeddedFonts(presentation, {
           priorityTypefaces,
           onProgress: (done, total) => {
             workDone = fontBaseUnits + fontUnits * (done / total);
             reportProgress();
           },
         });
-        await loadedFonts.complete;
+        loadingFonts = fonts;
+        await fonts.complete;
         if (gen !== loadGeneration) throw ABORT_ERROR;
       }
 
       const previousSlideId = state.activeSlideId;
       const previousHistory = historySnapshot();
       embeddedFonts?.dispose();
-      embeddedFonts = loadedFonts;
-      loadedFonts = undefined;
+      embeddedFonts = loadingFonts;
+      loadingFonts = undefined;
       clearEditHistory();
 
       const defaultZoom = options?.defaultZoom;
@@ -739,7 +743,10 @@ export function createStore(): Store {
 
       return presentation;
     } catch (error) {
-      loadedFonts?.dispose();
+      if (gen === loadGeneration) {
+        loadingFonts?.dispose();
+        loadingFonts = undefined;
+      }
       if (error instanceof DOMException && error.name === "AbortError")
         throw error;
       if (gen !== loadGeneration) throw ABORT_ERROR;
@@ -871,6 +878,8 @@ export function createStore(): Store {
     const previousHistory = historySnapshot();
     embeddedFonts?.dispose();
     embeddedFonts = undefined;
+    loadingFonts?.dispose();
+    loadingFonts = undefined;
     clearEditHistory();
     zoomChangeReason = "reset";
     replaceState({ ...DEFAULT_STORE_STATE, isAutoFit: state.isAutoFit });
@@ -891,8 +900,8 @@ export function createStore(): Store {
     return undoStack.at(-1)?.id ?? 0;
   }
 
-  // Redo keeps an entry's id, and a new edit never reuses one, so undoing past the
-  // save point and editing leaves the deck dirty until that edit is undone.
+  // Redo keeps an entry's id and a new edit never reuses one, so once an edit replaces
+  // the saved entry, no undo or redo makes the deck clean again.
   function isDirty(): boolean {
     return topHistoryEntryId() !== savedEntryId;
   }

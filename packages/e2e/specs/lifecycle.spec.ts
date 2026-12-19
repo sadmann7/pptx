@@ -83,5 +83,18 @@ for (const { store, label } of STORES) {
       await page.evaluate(() => window.__unmountViewer?.());
       await page.waitForFunction(() => document.fonts.size === 0);
     });
+
+    test("unmounting the viewer mid-load stops its fonts at once", async ({
+      page,
+    }) => {
+      await mountViewer(page, FONT_DECK, store);
+      await page.waitForFunction(() => document.fonts.size > 0);
+
+      const size = await page.evaluate(() => {
+        window.__unmountViewer?.();
+        return document.fonts.size;
+      });
+      expect(size).toBe(0);
+    });
   });
 }
