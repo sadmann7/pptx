@@ -338,7 +338,7 @@ Renders its children only while the presentation is in the `"loading"` state.
 
 ## Error
 
-Renders its children only when the presentation fails to parse.
+Renders its children only when the presentation fails to parse and no deck was loaded before. A failed load keeps the deck already on screen, with `status` back at `"ready"`, so report that failure from `onError` or the rejected `store.load()`.
 
 ```tsx
 <Presentation.Error>

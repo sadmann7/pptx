@@ -233,11 +233,6 @@ export const ThumbnailList = React.forwardRef<
 ) {
   const store = useStoreContext(THUMBNAIL_LIST_NAME);
   const presentation = useStoreSelector(store, (s) => s.presentation, null);
-  const status = useStoreSelector(
-    store,
-    (s) => s.status,
-    DEFAULT_STORE_STATE.status,
-  );
   // Slides are added, removed and moved in place, so the revision is what reports it.
   useStoreSelector(store, (s) => s.revision, DEFAULT_STORE_STATE.revision);
 
@@ -467,7 +462,8 @@ export const ThumbnailList = React.forwardRef<
     [hasDefaultItems, presentation, slideOrder],
   );
 
-  if (status !== "ready" || !presentation) return null;
+  // A deck stays on screen while another loads, and its thumbnails with it.
+  if (!presentation) return null;
 
   const total = presentation.slides.length;
   const activeIndex = activeSlideId ? store.getSlideIndex(activeSlideId) : -1;

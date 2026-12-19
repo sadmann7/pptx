@@ -275,7 +275,13 @@ const COMMON_FONTS = [
 const PPTX_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
+function getIsAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
 function onEditError(error: unknown) {
+  // Opening another deck drops edits still running on the last one.
+  if (getIsAbortError(error)) return;
   toast.error(error instanceof Error ? error.message : "Edit failed");
 }
 
@@ -313,9 +319,13 @@ export function PresentationEditor({
     openedFileRef.current = true;
     try {
       await store.load(file, { defaultSlideIndex: 0, readOnly: false });
-    } catch {
+    } catch (error) {
       openedFileRef.current = false;
-      // `load()` already wrote the failure to `store.error`, which the editor shows.
+      // Without a deck the editor shows `store.error`; with one, the deck stays on screen.
+      if (getIsAbortError(error) || store.getState().status !== "ready") return;
+      toast.error(`Couldn't open ${file.name}`, {
+        description: "The file may be damaged or not a .pptx presentation.",
+      });
     }
   }
 
@@ -349,7 +359,7 @@ export function PresentationEditor({
             initialFocus={takeOpenedFileFocus}
           />
           <PresentationContent>
-            <PresentationLoading />
+            <PresentationLoading className="bg-background/80 text-foreground" />
             <PresentationError />
             <EditorEmpty fileInputId={fileInputId} />
             <CanvasContextMenu store={store}>
@@ -921,7 +931,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
           <ToolbarIconButton
             label="Undo"
             shortcut={["mod", "Z"]}
-            disabled={!canUndo}
+            disabled={!canUndo || status === "loading"}
             onClick={() => undo()}
           >
             <Undo2Icon />
@@ -929,7 +939,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
           <ToolbarIconButton
             label="Redo"
             shortcut={["mod", "shift", "Z"]}
-            disabled={!canRedo}
+            disabled={!canRedo || status === "loading"}
             onClick={() => run(redo)}
           >
             <Redo2Icon />
@@ -1629,13 +1639,26 @@ function useSlideActions(store: PresentationStore): SlideActions {
   const canRemove = (presentation?.slides.length ?? 0) > 1;
 
   return React.useMemo(() => {
+    // Slide order once every queued move lands. Each move's index is computed when
+    // the key is pressed, so a press during an earlier move has to start from here.
+    const pending: { order: string[] | null; moves: number } = {
+      order: null,
+      moves: 0,
+    };
+
     function getSlideCount() {
       return store.getState().presentation?.slides.length ?? 0;
     }
 
+    function getSlideIndex(slideId: string) {
+      return pending.order
+        ? pending.order.indexOf(slideId)
+        : store.getSlideIndex(slideId);
+    }
+
     function targetIndex(slideId: string, to: SlideMove) {
-      if (to === "up") return store.getSlideIndex(slideId) - 1;
-      if (to === "down") return store.getSlideIndex(slideId) + 1;
+      if (to === "up") return getSlideIndex(slideId) - 1;
+      if (to === "down") return getSlideIndex(slideId) + 1;
       return to === "start" ? 0 : getSlideCount() - 1;
     }
 
@@ -1657,11 +1680,20 @@ function useSlideActions(store: PresentationStore): SlideActions {
         if (activeSlideId) focusThumbnail(activeSlideId);
       },
       async move(slideId, to) {
-        await store.edit({
-          type: "moveSlide",
-          slideId,
-          toIndex: targetIndex(slideId, to),
-        });
+        const toIndex = targetIndex(slideId, to);
+        const order =
+          pending.order ??
+          store.getState().presentation?.slides.map((slide) => slide.id) ??
+          [];
+        pending.order = order.filter((id) => id !== slideId);
+        pending.order.splice(toIndex, 0, slideId);
+        pending.moves += 1;
+        try {
+          await store.edit({ type: "moveSlide", slideId, toIndex });
+        } finally {
+          pending.moves -= 1;
+          if (pending.moves === 0) pending.order = null;
+        }
         focusThumbnail(slideId);
       },
       async setLayout(slideId, layoutId) {
@@ -1672,7 +1704,7 @@ function useSlideActions(store: PresentationStore): SlideActions {
         return (
           index >= 0 &&
           index < getSlideCount() &&
-          index !== store.getSlideIndex(slideId)
+          index !== getSlideIndex(slideId)
         );
       },
       canRemove,
