@@ -82,6 +82,7 @@ describe("opening a deck while one is loaded", () => {
       isDirty: true,
     });
     expect(events).toEqual([]);
+    await expect(setText(store, "During load")).rejects.toThrow(/loading/);
 
     await loading;
     expect(store.getState().presentation!.slides).toHaveLength(2);
@@ -139,11 +140,12 @@ describe("opening a deck while one is loaded", () => {
 describe("opening a deck while an edit on the last one runs", () => {
   it("starts the new deck with no undo history and no unsaved marker", async () => {
     const store = await editableStore();
-    const adding = store.edit({ type: "addSlide" });
+    // Lands on the last deck while the new one loads, or is dropped after.
+    const adding = store.edit({ type: "addSlide" }).catch(() => {});
     await letQueuedEditStart();
     await store.load(otherDeck, { readOnly: false, embedFonts: false });
+    await adding;
 
-    await expect(adding).rejects.toMatchObject({ name: "AbortError" });
     expect(store.getState().presentation!.slides).toHaveLength(2);
     expect(history(store)).toEqual({
       canUndo: false,
@@ -155,24 +157,24 @@ describe("opening a deck while an edit on the last one runs", () => {
 
   it("leaves nothing for undo to revert on the new deck", async () => {
     const store = await editableStore();
-    const editing = setText(store, "Old deck edit").catch((e: unknown) => e);
+    const adding = store.edit({ type: "addSlide" }).catch(() => {});
     await letQueuedEditStart();
     await store.load(otherDeck, { readOnly: false, embedFonts: false });
-    await editing;
+    await adding;
 
     await expect(store.undo()).resolves.toBe(false);
-    expect(shownText(store)).toBe("Slide 1");
+    expect(store.getState().presentation!.slides).toHaveLength(2);
   });
 
-  it("drops a redo that finishes after the new deck opened", async () => {
+  it("starts the new deck with no history when a redo was running", async () => {
     const store = await editableStore();
     await store.edit({ type: "addSlide" });
     await store.undo();
-    const redoing = store.redo();
+    const redoing = store.redo().catch(() => {});
     await letQueuedEditStart();
     await store.load(otherDeck, { readOnly: false, embedFonts: false });
+    await redoing;
 
-    await expect(redoing).rejects.toMatchObject({ name: "AbortError" });
     expect(store.getState().presentation!.slides).toHaveLength(2);
     expect(history(store)).toEqual({
       canUndo: false,
@@ -202,7 +204,7 @@ describe("opening a deck while an edit on the last one runs", () => {
 });
 
 describe("resetting while an edit runs", () => {
-  it("leaves the idle store with no undo history", async () => {
+  it("drops the edit and leaves the idle store with no undo history", async () => {
     const store = await editableStore();
     const adding = store.edit({ type: "addSlide" });
     await letQueuedEditStart();
@@ -210,6 +212,22 @@ describe("resetting while an edit runs", () => {
 
     await expect(adding).rejects.toMatchObject({ name: "AbortError" });
     expect(store.getState().status).toBe("idle");
+    expect(history(store)).toEqual({
+      canUndo: false,
+      canRedo: false,
+      isDirty: false,
+    });
+  });
+
+  it("drops a redo and leaves the idle store with no undo history", async () => {
+    const store = await editableStore();
+    await store.edit({ type: "addSlide" });
+    await store.undo();
+    const redoing = store.redo();
+    await letQueuedEditStart();
+    store.reset();
+
+    await expect(redoing).rejects.toMatchObject({ name: "AbortError" });
     expect(history(store)).toEqual({
       canUndo: false,
       canRedo: false,

@@ -25,6 +25,24 @@ describe("Presentation.ThumbnailList", () => {
     expect(options[0].getAttribute("aria-selected")).toBe("false");
   });
 
+  it("keeps the deck's thumbnails while another file loads and after it fails", async () => {
+    const store = await loadedStore();
+    withStore(store, <Presentation.ThumbnailList />);
+
+    let loading!: Promise<unknown>;
+    act(() => {
+      loading = store
+        .load(new TextEncoder().encode("not a zip").buffer)
+        .catch(() => {});
+    });
+    expect(store.getState().status).toBe("loading");
+    expect(screen.getAllByRole("option")).toHaveLength(FIXTURE_SLIDE_COUNT);
+
+    await act(() => loading);
+    expect(store.getState().status).toBe("ready");
+    expect(screen.getAllByRole("option")).toHaveLength(FIXTURE_SLIDE_COUNT);
+  });
+
   it("lets onSelect veto navigation, from focus as well as click", async () => {
     const store = await loadedStore();
     const selected: string[] = [];

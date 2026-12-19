@@ -359,7 +359,7 @@ export function PresentationEditor({
             initialFocus={takeOpenedFileFocus}
           />
           <PresentationContent>
-            <PresentationLoading />
+            <PresentationLoading className="bg-background/80" />
             <PresentationError />
             <EditorEmpty fileInputId={fileInputId} />
             <CanvasContextMenu store={store}>
