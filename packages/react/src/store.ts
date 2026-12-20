@@ -705,6 +705,8 @@ export function createStore(): Store {
         ]);
         const fonts = loadEmbeddedFonts(presentation, {
           priorityTypefaces,
+          // Decks share family names, so these would restyle the one still on screen.
+          autoRegister: false,
           onProgress: (done, total) => {
             workDone = fontBaseUnits + fontUnits * (done / total);
             reportProgress();
@@ -718,6 +720,7 @@ export function createStore(): Store {
       const previousSlideId = state.activeSlideId;
       const previousHistory = historySnapshot();
       embeddedFonts?.dispose();
+      loadingFonts?.register();
       embeddedFonts = loadingFonts;
       loadingFonts = undefined;
       clearEditHistory();

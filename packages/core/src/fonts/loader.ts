@@ -40,6 +40,8 @@ export interface EmbeddedFontsHandle {
   ready: Promise<void>;
   /** Resolves when every embedded font has been registered (or skipped). */
   complete: Promise<void>;
+  /** Adds the fonts to the document when `autoRegister` is `false`. */
+  register(): void;
   dispose(): void;
 }
 
@@ -66,6 +68,13 @@ export interface LoadEmbeddedFontsOptions {
    * decode in the background after them.
    */
   priorityTypefaces?: ReadonlySet<string>;
+  /**
+   * When `false`, fonts decode and load without affecting the page until the handle's
+   * `register()` is called.
+   *
+   * @default true
+   */
+  autoRegister?: boolean;
   /**
    * Called after each font part is registered or skipped, with `total` counting the deck's
    * unique font parts.
@@ -186,6 +195,7 @@ export function loadEmbeddedFonts(
   const noop: EmbeddedFontsHandle = {
     ready: Promise.resolve(),
     complete: Promise.resolve(),
+    register() {},
     dispose() {},
   };
 
@@ -252,7 +262,8 @@ export function loadEmbeddedFonts(
   );
   let pendingPriority = jobs.filter((job) => isPriorityPath(job.path)).length;
 
-  const registered: FontFace[] = [];
+  const faces: FontFace[] = [];
+  let isRegistered = options?.autoRegister !== false;
   let disposed = false;
   const isDisposed = () => disposed;
 
@@ -288,8 +299,8 @@ export function loadEmbeddedFonts(
           });
           await face.load();
           if (disposed) return;
-          document.fonts.add(face);
-          registered.push(face);
+          if (isRegistered) document.fonts.add(face);
+          faces.push(face);
         } catch (error) {
           rejected.push(task.typeface);
           rejection ??= error instanceof Error ? error.message : String(error);
@@ -369,13 +380,18 @@ export function loadEmbeddedFonts(
   return {
     ready,
     complete,
+    register() {
+      if (disposed) return;
+      isRegistered = true;
+      for (const face of faces) document.fonts.add(face);
+    },
     dispose() {
       disposed = true;
       resolveReady();
-      for (const face of registered) {
+      for (const face of faces) {
         document.fonts.delete(face);
       }
-      registered.length = 0;
+      faces.length = 0;
     },
   };
 }

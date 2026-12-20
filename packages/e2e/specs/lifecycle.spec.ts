@@ -74,27 +74,62 @@ for (const { store, label } of STORES) {
       expect(await page.evaluate(() => document.fonts.size)).toBe(0);
     });
 
-    test("unmounting the viewer mid-load removes the fonts it registered", async ({
+    test("unmounting the viewer mid-load leaves none of its fonts behind", async ({
       page,
     }) => {
       await mountViewer(page, FONT_DECK, store);
-      await page.waitForFunction(() => document.fonts.size > 0);
-
       await page.evaluate(() => window.__unmountViewer?.());
-      await page.waitForFunction(() => document.fonts.size === 0);
-    });
 
-    test("unmounting the viewer mid-load stops its fonts at once", async ({
-      page,
-    }) => {
+      // Outlasts the abandoned load, so fonts it added late would still be there.
       await mountViewer(page, FONT_DECK, store);
-      await page.waitForFunction(() => document.fonts.size > 0);
-
-      const size = await page.evaluate(() => {
-        window.__unmountViewer?.();
-        return document.fonts.size;
-      });
-      expect(size).toBe(0);
+      await waitForLoad(page);
+      await page.evaluate(() => window.__unmountViewer?.());
+      expect(await page.evaluate(() => document.fonts.size)).toBe(0);
     });
   });
 }
+
+test("a deck keeps its own fonts while another one that shares a family loads", async ({
+  page,
+}) => {
+  await page.goto("/editing.html?file=basic.pptx");
+  await page.waitForFunction(() => window.__editingReady === true);
+
+  const result = await page.evaluate(async () => {
+    const store = window.__editStore!;
+    // Both embed JetBrains Mono, with different glyphs.
+    const [first, second] = await Promise.all(
+      [
+        "make-something-strange-creative-mode.pptx",
+        "pocket-machines-sakura-chroma.pptx",
+      ].map((name) => fetch(`/${name}`).then((file) => file.arrayBuffer())),
+    );
+    await store.load(first);
+    await document.fonts.ready;
+
+    const getFaces = () => [...document.fonts];
+    const own = getFaces();
+    const families = new Set(own.map((face) => face.family));
+    // Small fonts register after the last progress update, so this watches each one.
+    const addedBesideOwn: string[] = [];
+    const add = document.fonts.add.bind(document.fonts);
+    document.fonts.add = (face) => {
+      if (own.some((ownFace) => document.fonts.has(ownFace)))
+        addedBesideOwn.push(face.family);
+      return add(face);
+    };
+    await store.load(second);
+
+    const current = getFaces();
+    return {
+      addedBesideOwn,
+      shared: current.some((face) => families.has(face.family)),
+      replaced:
+        current.length > 0 && !current.some((face) => own.includes(face)),
+    };
+  });
+
+  expect(result.addedBesideOwn).toEqual([]);
+  expect(result.shared).toBe(true);
+  expect(result.replaced).toBe(true);
+});
