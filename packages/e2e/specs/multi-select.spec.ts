@@ -205,7 +205,8 @@ test("Select multiple toggles shapes by tap, and Done clears them", async ({
   await expect(actions.filter({ hasText: "Delete" })).toBeDisabled();
   await expect(actions.filter({ hasText: "Duplicate" })).toBeDisabled();
 
-  await page.touchscreen.tap(first.x, first.y);
+  const [again] = await refind(page, [first]);
+  await page.touchscreen.tap(again.x, again.y);
   await expect(getBar(page)).toContainText("1 selected");
   await actions.filter({ hasText: "Done" }).tap();
   await expect(getBar(page)).toBeHidden();
