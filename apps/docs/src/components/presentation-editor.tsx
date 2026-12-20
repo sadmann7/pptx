@@ -2118,7 +2118,14 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
     <ContextMenu
       // A long press can open the menu without a `contextmenu` event, or with
       // one and then again from the menu's own timer.
-      onOpenChange={(open, { event }) => {
+      onOpenChange={(open, { event, cancel }) => {
+        // A slow drag also counts as a long press until the finger is well away.
+        const isDragging =
+          mode === "move" || (isMultiSelect && mode === "marquee");
+        if (open && isDragging) {
+          cancel();
+          return;
+        }
         const wasOpen = isOpenRef.current;
         isOpenRef.current = open;
         if (!open || wasOpen) return;

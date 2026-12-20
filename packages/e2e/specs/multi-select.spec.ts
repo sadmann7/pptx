@@ -549,6 +549,31 @@ test.describe("fingers", () => {
     await expect.poll(() => getPositions(page)).toEqual(before);
   });
 
+  // Browsers fire `contextmenu` for a hold that has drifted enough to start a drag.
+  test("a slow drag of the selection opens no menu", async ({ page }) => {
+    const client = await page.context().newCDPSession(page);
+    const overlay = await open(page);
+    const before = await getPositions(page);
+    const [first] = await enter(page, overlay);
+
+    await touch(client, "touchStart", [first]);
+    await touch(client, "touchMove", [{ x: first.x + 8, y: first.y + 8 }]);
+    await expect(overlay).toHaveAttribute("data-mode", "move");
+    await overlay.dispatchEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: first.x + 8,
+      clientY: first.y + 8,
+    });
+    await touch(client, "touchMove", [{ x: first.x + 40, y: first.y + 40 }]);
+    await touch(client, "touchEnd", []);
+    await expect
+      .poll(async () => (await getPositions(page))[first.id].x)
+      .toBeGreaterThan(before[first.id].x);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(getBar(page)).toContainText("1 selected");
+  });
+
   test("two fingers scroll the slide and change nothing", async ({ page }) => {
     const client = await page.context().newCDPSession(page);
     const overlay = await open(page);
