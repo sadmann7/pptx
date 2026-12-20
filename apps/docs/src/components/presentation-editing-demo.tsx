@@ -34,6 +34,7 @@ export function PresentationEditingDemo() {
   return (
     <PresentationEditor
       store={store}
+      opensOnLoad
       className="not-prose h-[36rem] rounded-lg"
     />
   );
