@@ -291,6 +291,7 @@ interface PresentationEditorProps {
   header?: React.ReactNode;
   toolbar?: boolean;
   floatingToolbar?: boolean;
+  opensOnLoad?: boolean;
   children?: React.ReactNode;
 }
 
@@ -300,6 +301,7 @@ export function PresentationEditor({
   header,
   toolbar = true,
   floatingToolbar = false,
+  opensOnLoad = false,
   children,
 }: PresentationEditorProps) {
   const fileInputId = React.useId();
@@ -354,6 +356,7 @@ export function PresentationEditor({
           />
         )}
         <Presentation className="min-h-0 flex-1">
+          {opensOnLoad && <ThumbnailListPlaceholder />}
           <SortableThumbnailList
             store={store}
             initialFocus={takeOpenedFileFocus}
@@ -364,7 +367,7 @@ export function PresentationEditor({
             <EditorEmpty fileInputId={fileInputId} />
             <CanvasContextMenu store={store}>
               <PresentationViewport autoFit autoFitPadding={12} scrollZoom>
-                <PresentationSlide>
+                <PresentationSlide className="empty:hidden!">
                   <PresentationSelection undoRedoShortcuts />
                 </PresentationSlide>
               </PresentationViewport>
@@ -375,6 +378,20 @@ export function PresentationEditor({
         {children}
       </PresentationProvider>
     </div>
+  );
+}
+
+// The thumbnail list renders nothing without a deck. Below `md` it overlays the
+// slide, so only wider screens need its width held.
+function ThumbnailListPlaceholder() {
+  const { presentation } = usePresentation();
+  if (presentation) return null;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="w-40 shrink-0 border-r bg-background max-md:hidden"
+    />
   );
 }
 

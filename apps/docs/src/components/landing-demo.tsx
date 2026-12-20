@@ -69,7 +69,7 @@ export function DemoDeckEditor({
   const store = useDemoDeck();
 
   return (
-    <PresentationEditor store={store} className={className}>
+    <PresentationEditor store={store} className={className} opensOnLoad>
       {defaultSelectedNodeName && (
         <DefaultSelection nodeName={defaultSelectedNodeName} />
       )}
