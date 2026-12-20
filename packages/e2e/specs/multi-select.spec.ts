@@ -483,6 +483,45 @@ test.describe("fingers", () => {
     });
   }
 
+  test("lifting the finger that opened the menu presses no item under it", async ({
+    page,
+  }) => {
+    const client = await page.context().newCDPSession(page);
+    await page.addInitScript(() => {
+      window.addEventListener(
+        "contextmenu",
+        (event) => event.stopImmediatePropagation(),
+        true,
+      );
+    });
+    const overlay = await open(page);
+    // Too small for the menu to fit beside the finger.
+    await page.setViewportSize({ width: 200, height: 300 });
+    await overlay.evaluate((element) =>
+      element.scrollIntoView({ block: "center" }),
+    );
+    const before = await getPositions(page);
+    const menu = page.getByRole("menu", { name: "Shape" });
+    const shape = (await findShapes(page)).at(-1)!;
+    const finger = { x: 100, y: shape.y };
+
+    await touch(client, "touchStart", [finger]);
+    await expect(menu).toBeVisible();
+    const hasItemUnderFinger = () =>
+      page.evaluate(
+        ({ x, y }) =>
+          document.elementFromPoint(x, y)?.closest("[role=menuitem]") != null,
+        finger,
+      );
+    await expect.poll(hasItemUnderFinger).toBe(true);
+    await touch(client, "touchEnd", []);
+
+    // The next tap still presses an item.
+    await menu.getByRole("menuitem", { name: "Select multiple" }).tap();
+    await expect(getBar(page)).toContainText("1 selected");
+    expect(await getPositions(page)).toEqual(before);
+  });
+
   test("a drag from empty space or an unselected shape adds what its box encloses", async ({
     page,
   }) => {

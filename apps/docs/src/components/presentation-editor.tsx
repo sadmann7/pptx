@@ -2026,7 +2026,7 @@ function MultiSelectBar() {
 
   const isEmpty = nodes.length === 0;
   const buttonClassName =
-    "any-pointer-coarse:h-11 any-pointer-coarse:min-w-11 any-pointer-coarse:px-3 any-pointer-coarse:text-sm";
+    "any-pointer-coarse:h-11 any-pointer-coarse:min-w-11 any-pointer-coarse:px-2 sm:any-pointer-coarse:px-3 any-pointer-coarse:text-sm";
 
   function run(action: () => Promise<unknown>) {
     action().catch(onEditError);
@@ -2044,7 +2044,7 @@ function MultiSelectBar() {
         />
       }
     >
-      <span className="mr-auto truncate pl-2 text-sm tabular-nums">
+      <span className="mr-auto truncate pl-2 text-sm tabular-nums max-[22rem]:pl-1 max-[22rem]:text-xs">
         {`${nodes.length} selected`}
       </span>
       <ToolbarButton
@@ -2060,7 +2060,14 @@ function MultiSelectBar() {
         disabled={isEmpty}
         onClick={() => run(remove)}
         render={
-          <Button variant="destructive" size="sm" className={buttonClassName} />
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              buttonClassName,
+              "text-destructive hover:text-destructive",
+            )}
+          />
         }
       >
         Delete
@@ -2073,6 +2080,22 @@ function MultiSelectBar() {
       </ToolbarButton>
     </PresentationControls>
   );
+}
+
+// The menu can shift under the holding finger to fit the screen, and lifting
+// it would then click the item there.
+function ignoreLift(target: EventTarget | null) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  target?.addEventListener(
+    "touchend",
+    (event) => {
+      event.preventDefault();
+      controller.abort();
+    },
+    { signal, passive: false },
+  );
+  target?.addEventListener("touchcancel", () => controller.abort(), { signal });
 }
 
 interface CanvasContextMenuProps {
@@ -2126,6 +2149,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
           cancel();
           return;
         }
+        if (open && event.type === "touchstart") ignoreLift(event.target);
         const wasOpen = isOpenRef.current;
         isOpenRef.current = open;
         if (!open || wasOpen) return;
@@ -2153,7 +2177,10 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
           // Pressing outside only closes the menu, keeping the selection and text editing.
           portalProps={{ render: <div data-presentation-controls="" /> }}
           aria-label="Shape"
-          className={isTableMenu ? "w-48" : "w-44"}
+          className={cn(
+            "pointer-coarse:**:[[role=menuitem]]:min-h-11",
+            isTableMenu ? "w-48" : "w-44",
+          )}
           // An edit can replace the text the menu opened on; the editor refocuses it then.
           finalFocus={() =>
             returnFocusRef.current?.isConnected &&
@@ -2239,7 +2266,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
             </ContextMenuSubTrigger>
             <ContextMenuSubContent
               data-presentation-controls=""
-              className="w-44"
+              className="w-44 pointer-coarse:**:[[role=menuitem]]:min-h-11"
             >
               {ARRANGE.map(({ order, label }) => (
                 <ContextMenuItem
