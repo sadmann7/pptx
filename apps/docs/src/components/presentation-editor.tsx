@@ -1599,6 +1599,7 @@ function SortableThumbnailList({
   return (
     <ContextMenu
       onOpenChange={(open, { event, reason }) => {
+        if (open && event.type === "touchstart") ignoreLift(event.target);
         setIsMenuOpen(open);
         if (open && !isMenuOpen) {
           // Like PowerPoint, right-clicking a thumbnail selects it, and it
@@ -1773,7 +1774,11 @@ function SlideMenuContent({
   }
 
   return (
-    <ContextMenuContent aria-label="Slide" className="w-44" {...props}>
+    <ContextMenuContent
+      aria-label="Slide"
+      className="w-44 pointer-coarse:**:[[role=menuitem]]:min-h-11"
+      {...props}
+    >
       <ContextMenuItem
         onClick={() => run(() => actions.add(slideId ?? undefined))}
       >
@@ -2127,6 +2132,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
   const [isShapeMenu, setIsShapeMenu] = React.useState(false);
   const [isTextMenu, setIsTextMenu] = React.useState(false);
   const [isTableMenu, setIsTableMenu] = React.useState(false);
+  const [isMultiSelectMenu, setIsMultiSelectMenu] = React.useState(false);
   const textNode =
     nodes.length === 1 &&
     (nodes[0]?.nodeType === "shape" || nodes[0]?.nodeType === "table")
@@ -2144,7 +2150,10 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
       onOpenChange={(open, { event, cancel }) => {
         // A slow drag also counts as a long press until the finger is well away.
         const isDragging =
-          mode === "move" || (isMultiSelect && mode === "marquee");
+          mode === "move" ||
+          // The box shows only once the finger has moved; the mode starts on press.
+          (isMultiSelect &&
+            document.querySelector("[data-presentation-marquee]") !== null);
         if (open && isDragging) {
           cancel();
           return;
@@ -2156,6 +2165,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
         setIsShapeMenu(nodes.length > 0 || mode === "text");
         setIsTextMenu(mode === "text");
         setIsTableMenu(cell !== null);
+        setIsMultiSelectMenu(isMultiSelect);
         // Text being edited gets its caret back; otherwise the overlay, for shortcuts.
         const overlay =
           mode === "text"
@@ -2242,7 +2252,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
               <ContextMenuSeparator />
             </>
           )}
-          {!isMultiSelect && (
+          {!isMultiSelectMenu && (
             <ContextMenuItem
               onClick={() => {
                 const overlay = anchor?.contextElement;

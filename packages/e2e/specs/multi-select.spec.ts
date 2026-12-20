@@ -613,6 +613,37 @@ test.describe("fingers", () => {
     await expect(getBar(page)).toContainText("1 selected");
   });
 
+  test("a hold on empty space opens the menu, but not once it draws a box", async ({
+    page,
+  }) => {
+    const client = await page.context().newCDPSession(page);
+    const overlay = await open(page);
+    await enter(page, overlay);
+    const empty = await findEmptyPoint(page);
+    const menu = page.getByRole("menu");
+
+    await touch(client, "touchStart", [empty]);
+    await expect(menu).toBeVisible();
+    await touch(client, "touchEnd", []);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(getBar(page)).toContainText("1 selected");
+
+    const drifted = { x: empty.x + 8, y: empty.y + 8 };
+    await touch(client, "touchStart", [empty]);
+    await touch(client, "touchMove", [drifted]);
+    await expect(page.locator("[data-presentation-marquee]")).toBeVisible();
+    await overlay.dispatchEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: drifted.x,
+      clientY: drifted.y,
+    });
+    await touch(client, "touchEnd", []);
+    await expect(overlay).toHaveAttribute("data-mode", "selected");
+    await expect(menu).toHaveCount(0);
+  });
+
   test("two fingers scroll the slide and change nothing", async ({ page }) => {
     const client = await page.context().newCDPSession(page);
     const overlay = await open(page);
