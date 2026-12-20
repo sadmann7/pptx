@@ -92,11 +92,21 @@ import {
 
 const SELECTION_NAME = "Presentation.Selection";
 
+// A resting finger wanders more than a mouse, so a touch moves this many screen px before it drags.
+const TOUCH_SLOP = 10;
+
 const ENABLE_DEBUG_LOG = false;
 
 function debugLog(...args: unknown[]): void {
   if (!ENABLE_DEBUG_LOG) return;
   console.debug("[pptx-selection]", ...args);
+}
+
+// A press by touch that becomes a tap, or a pan the browser takes over.
+interface PendingTap {
+  x: number;
+  y: number;
+  nodeId: string | null;
 }
 
 // PowerPoint extends the selection with any of these, for clicks and band drags.
@@ -2442,6 +2452,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       nodeId: string;
       anchor: TableCellAddress;
     } | null>(null);
+    const pendingTapRef = React.useRef<PendingTap | null>(null);
+    const takeTapRef = useLatestRef(takeTap);
+    const commitTapRef = useLatestRef(commitTap);
     const getIsCellPressRef = useLatestRef(getIsCellPress);
     const pressIntoCellRef = useLatestRef(pressIntoCell);
     const stepCellRef = useLatestRef(stepCell);
@@ -2576,6 +2589,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       function onDocPointerDown(event: PointerEvent): void {
         pendingOutside = null;
+        pendingTapRef.current = null;
         const currentState = stateRef.current;
         if (currentState.mode !== "text") return;
 
@@ -2646,6 +2660,17 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           } else if (currentState.rangeEnd) {
             setState(withCellRange(undefined));
           }
+        } else if (
+          hitNodeId &&
+          hitNodeId !== currentState.nodeId &&
+          event.pointerType === "touch"
+        ) {
+          event.preventDefault();
+          pendingTapRef.current = {
+            x: event.clientX,
+            y: event.clientY,
+            nodeId: hitNodeId,
+          };
         } else if (
           hitNodeId &&
           hitNodeId !== currentState.nodeId &&
@@ -2842,8 +2867,17 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         setState(withCellRange(rangeEnd));
       }
 
-      function onDocPointerUp(): void {
+      function onDocPointerUp(event: PointerEvent): void {
         cellDragRef.current = null;
+        const currentState = stateRef.current;
+        const tap = takeTapRef.current(event);
+        if (tap && currentState.mode === "text") {
+          if (!removeIfEmptyTextBoxRef.current(currentState)) {
+            commitTextEditsRef.current(currentState);
+          }
+          commitTapRef.current(tap);
+          return;
+        }
         // The press never reached the window, so its propagation was stopped.
         if (pendingOutside?.type === "pointerdown") resolveOutside(null, false);
       }
@@ -2940,6 +2974,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       getRangeGridRef,
       clearCellRangeRef,
       pasteIntoCellsRef,
+      takeTapRef,
+      commitTapRef,
       getIsCellPressRef,
       pressIntoCellRef,
       selectWholeTableRef,
@@ -3054,7 +3090,74 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       saveDetachedTypingRef,
     ]);
 
+    function takeTap(
+      event: Pick<PointerEvent, "clientX" | "clientY">,
+    ): PendingTap | null {
+      const tap = pendingTapRef.current;
+      pendingTapRef.current = null;
+      if (!tap) return null;
+      const distance = Math.hypot(event.clientX - tap.x, event.clientY - tap.y);
+      return distance <= TOUCH_SLOP ? tap : null;
+    }
+
+    function commitTap({ x, y, nodeId }: PendingTap, additive = false): void {
+      if (nodeId && !additive && getIsCellPress(nodeId)) {
+        pressIntoCell(nodeId, x, y);
+        cellDragRef.current = null;
+        return;
+      }
+      clearDocumentSelection();
+      rootRef.current?.focus({ preventScroll: true });
+      const tappedIds = nodeId ? [nodeId] : [];
+      const nextIds =
+        additive && nodeId ? toggleSelection(selectedIds, nodeId) : tappedIds;
+      setState(
+        nextIds.length > 0
+          ? { mode: "selected", nodeIds: nextIds }
+          : { mode: "idle" },
+      );
+    }
+
+    const hasOverlay = Boolean(presentation?.sourcePackage && slide);
+
+    // `touch-action` lets the browser pan from anywhere on the slide, so a drag
+    // holds it back by canceling the touch. React's touch listeners are passive.
+    React.useEffect(() => {
+      const root = rootRef.current;
+      if (!hasOverlay || !root) return;
+
+      function onTouchMove(event: TouchEvent): void {
+        const { mode: currentMode } = stateRef.current;
+        const isDragging =
+          currentMode !== "idle" &&
+          currentMode !== "selected" &&
+          currentMode !== "text";
+        if (isDragging && event.cancelable) event.preventDefault();
+      }
+
+      root.addEventListener("touchmove", onTouchMove, { passive: false });
+      return () => root.removeEventListener("touchmove", onTouchMove);
+    }, [hasOverlay, stateRef]);
+
+    // A long press selects before the context menu it opens reads the selection,
+    // as a right-click does, and never reaches pointer-up.
+    React.useEffect(() => {
+      function onDocContextMenu(): void {
+        const tap = pendingTapRef.current;
+        pendingTapRef.current = null;
+        if (tap) commitTapRef.current(tap);
+      }
+
+      document.addEventListener("contextmenu", onDocContextMenu, true);
+      return () =>
+        document.removeEventListener("contextmenu", onDocContextMenu, true);
+    }, [commitTapRef]);
+
     function onPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
+      const isTouch = event.pointerType === "touch";
+      pendingTapRef.current = null;
+      // A second finger never takes over the first one's drag.
+      if (isTouch && !event.isPrimary) return;
       latestDragRef.current = null;
       if (drawTool && !isTextMode) {
         if (event.button !== 0) {
@@ -3087,6 +3190,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (event.button !== 0 || isTextMode) return;
 
       const nodeId = hitTest(event.clientX, event.clientY);
+      // Touch drags only what is already selected, so a swipe across the slide pans it.
+      if (
+        isTouch &&
+        (!nodeId || !selectedIds.includes(nodeId) || getIsCellPress(nodeId))
+      ) {
+        event.preventDefault();
+        pendingTapRef.current = { x: event.clientX, y: event.clientY, nodeId };
+        return;
+      }
       const selectedShapeElement = selectedNode
         ? getShapeElement(selectedNode.id)
         : null;
@@ -3348,6 +3460,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     function onPointerMove(event: React.PointerEvent<HTMLDivElement>): void {
       // A stale closure can still see a drag mode between pointer-up and the re-render.
       if (event.buttons === 0) return;
+      const isTouch = event.pointerType === "touch";
+      if (isTouch && !event.isPrimary) return;
       const drag = getLatestDragState();
 
       if (drag.mode === "marquee") {
@@ -3403,7 +3517,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const moved =
           drag.moved ||
           Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >
-            DRAG_THRESHOLD;
+            (isTouch ? TOUCH_SLOP : DRAG_THRESHOLD);
         const duplicate = moved && isDuplicateDragEvent(event);
         // Pointer-up commits the constrained and snapped deltas without re-deriving them.
         const delta = constrainMove(dx, dy, event.shiftKey);
@@ -3485,7 +3599,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       setState(next);
     }
 
-    function onPointerUp(): void {
+    function onPointerUp(event: React.PointerEvent<HTMLDivElement>): void {
+      if (event.pointerType === "touch") {
+        if (!event.isPrimary) return;
+        const tap = takeTap(event);
+        if (tap) {
+          commitTap(tap, isMultiSelectEvent(event));
+          return;
+        }
+      }
       const drag = getLatestDragState();
       latestDragRef.current = null;
       if (drag.mode === "draw") {
@@ -3763,7 +3885,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       event.preventDefault();
     }
 
-    function onPointerCancel(): void {
+    function onPointerCancel(event: React.PointerEvent<HTMLDivElement>): void {
+      if (event.pointerType === "touch" && !event.isPrimary) return;
+      pendingTapRef.current = null;
       latestDragRef.current = null;
       debugLog("pointercancel", { mode: state.mode });
       if (state.mode === "move") {
@@ -4178,7 +4302,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
                       ? getHandleCursor(state.handle, handleNode?.rotation ?? 0)
                       : undefined,
               outline: "none",
-              touchAction: "none",
+              touchAction:
+                drawTool || state.mode === "draw" ? "none" : "pan-x pan-y",
             },
           },
           selectionImplProps,

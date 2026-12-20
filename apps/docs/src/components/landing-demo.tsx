@@ -85,6 +85,8 @@ function DefaultSelection({ nodeName }: { nodeName: string }) {
 
   React.useEffect(() => {
     if (isDoneRef.current || !nodeId) return;
+    // Touch drags a selected shape, so a swipe down the page would move this one.
+    if (window.matchMedia("(pointer: coarse)").matches) return;
     if (nodeIds.includes(nodeId)) {
       isDoneRef.current = true;
       return;
