@@ -2045,7 +2045,7 @@ function MultiSelectBar() {
       }
     >
       <span className="mr-auto truncate pl-2 text-sm tabular-nums">
-        {nodes.length} selected
+        {`${nodes.length} selected`}
       </span>
       <ToolbarButton
         disabled={isEmpty}
