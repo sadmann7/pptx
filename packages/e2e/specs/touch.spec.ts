@@ -341,6 +341,7 @@ test.describe("swipes", () => {
         await expect(overlay).toHaveAttribute("data-mode", "selected");
         await page.keyboard.press("Escape");
         await expect(menu).toBeHidden();
+        await expect(overlay).toBeFocused();
         await expect(overlay).toHaveAttribute("data-mode", "selected");
       }
     });

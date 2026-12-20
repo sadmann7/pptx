@@ -1581,7 +1581,7 @@ function SortableThumbnailList({
     <ContextMenu
       onOpenChange={(open, { event, reason }) => {
         setIsMenuOpen(open);
-        if (open) {
+        if (open && !isMenuOpen) {
           // Like PowerPoint, right-clicking a thumbnail selects it, and it
           // keeps focus once the menu closes.
           const item = (event.target as Element).closest<HTMLElement>(
@@ -2017,6 +2017,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
   } = useSelection();
   const actions = useSlideActions(store);
   const returnFocusRef = React.useRef<HTMLElement | null>(null);
+  const isOpenRef = React.useRef(false);
   // Fixed when the menu opens, so it can't swap menus while closing.
   const [isShapeMenu, setIsShapeMenu] = React.useState(false);
   const [isTextMenu, setIsTextMenu] = React.useState(false);
@@ -2033,19 +2034,27 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
 
   return (
     <ContextMenu
-      // A long press opens the menu without a `contextmenu` event.
+      // A long press can open the menu without a `contextmenu` event, or with
+      // one and then again from the menu's own timer.
       onOpenChange={(open, { event }) => {
-        if (!open) return;
+        const wasOpen = isOpenRef.current;
+        isOpenRef.current = open;
+        if (!open || wasOpen) return;
         setIsShapeMenu(nodes.length > 0 || mode === "text");
         setIsTextMenu(mode === "text");
         setIsTableMenu(cell !== null);
         // Text being edited gets its caret back; otherwise the overlay, for shortcuts.
-        returnFocusRef.current =
-          mode === "text" && document.activeElement instanceof HTMLElement
-            ? document.activeElement
+        const overlay =
+          mode === "text"
+            ? null
             : (event.target as Element).closest<HTMLElement>(
                 "[data-presentation-selection]",
               );
+        returnFocusRef.current =
+          overlay ??
+          (document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null);
       }}
     >
       <ContextMenuTrigger className="contents">{children}</ContextMenuTrigger>
