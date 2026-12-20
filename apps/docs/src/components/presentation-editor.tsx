@@ -696,12 +696,15 @@ function FontItem({ font }: { font: string }) {
   );
 }
 
-function useOverflowEdges(ref: React.RefObject<HTMLElement | null>) {
+function useOverflowEdges(
+  ref: React.RefObject<HTMLElement | null>,
+  isPaused: boolean,
+) {
   const [edges, setEdges] = React.useState({ start: false, end: false });
 
   React.useEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    if (!element || isPaused) return;
     function update() {
       if (!element) return;
       const start = element.scrollLeft > 1;
@@ -725,7 +728,7 @@ function useOverflowEdges(ref: React.RefObject<HTMLElement | null>) {
       mutations.disconnect();
       element.removeEventListener("scroll", update);
     };
-  }, [ref]);
+  }, [ref, isPaused]);
 
   return edges;
 }
@@ -825,7 +828,20 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
   } = useSelection();
   const imageInputRef = React.useRef<HTMLInputElement>(null);
   const rowRef = React.useRef<HTMLDivElement>(null);
-  const overflow = useOverflowEdges(rowRef);
+  const [isExpanded, setIsExpanded] = React.useState(false);
+  const overflow = useOverflowEdges(rowRef, isExpanded);
+
+  React.useEffect(() => {
+    if (!isExpanded) return;
+    function onPointerDown(event: PointerEvent) {
+      const isOnDeck =
+        event.target instanceof Element &&
+        event.target.closest("[data-slot=presentation]");
+      if (isOnDeck) setIsExpanded(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [isExpanded]);
 
   const isReady = status === "ready" && slideId != null;
   const hasText = textStyle != null;
@@ -899,16 +915,29 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
         render={
           <Toolbar
             aria-label="Edit presentation"
-            className="flex-nowrap border-b p-1.5"
+            className="relative flex-nowrap border-b p-1.5"
+            onKeyDown={(event) => {
+              // Escape in a menu bubbles here through the portal.
+              if (
+                event.key === "Escape" &&
+                event.currentTarget.contains(event.target as Node)
+              )
+                setIsExpanded(false);
+            }}
           />
         }
       >
-        {/* One scrolling row, so the contextual tools never wrap onto a new line. */}
+        {/* One scrolling row, so the contextual tools never push the slide down. Expanded, it wraps over the slide. */}
         <div
           ref={rowRef}
           data-overflow-start={overflow.start ? "" : undefined}
           data-overflow-end={overflow.end ? "" : undefined}
-          className="-m-0.75 no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto p-0.75 *:shrink-0 data-overflow-end:mask-r-from-[calc(100%-2rem)] data-overflow-start:mask-l-from-[calc(100%-2rem)]"
+          className={cn(
+            "flex items-center gap-0.5 *:shrink-0",
+            isExpanded
+              ? "absolute inset-x-0 top-0 z-30 flex-wrap border-b bg-background p-1.5 pr-10 shadow-md [&>[role=separator]]:hidden"
+              : "-m-0.75 no-scrollbar min-w-0 flex-1 overflow-x-auto p-0.75 data-overflow-end:mask-r-from-[calc(100%-2rem)] data-overflow-start:mask-l-from-[calc(100%-2rem)]",
+          )}
         >
           <ToolbarIconButton label="Open presentation" onClick={onOpen}>
             <FolderOpenIcon />
@@ -1194,6 +1223,16 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
             </>
           )}
         </div>
+        {(isExpanded || overflow.start || overflow.end) && (
+          <ToolbarIconButton
+            label={isExpanded ? "Fewer tools" : "More tools"}
+            aria-expanded={isExpanded}
+            className="z-30 ml-auto shrink-0"
+            onClick={() => setIsExpanded((expanded) => !expanded)}
+          >
+            <ChevronDownIcon className={cn(isExpanded && "rotate-180")} />
+          </ToolbarIconButton>
+        )}
       </PresentationControls>
     </TooltipProvider>
   );
