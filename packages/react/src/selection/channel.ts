@@ -71,6 +71,7 @@ export interface SelectionSnapshot {
   cellRange: TableCellRange | null;
   textStyle: ActiveTextStyle | null;
   drawTool: DrawTool | null;
+  isMultiSelect: boolean;
 }
 
 export interface SelectionController {
@@ -78,6 +79,7 @@ export interface SelectionController {
   select: (nodeIds: string[], focus?: boolean) => void;
   editText: (nodeId: string, cell?: TableCellAddress) => void;
   startDrawing: (tool: DrawTool | null) => void;
+  setMultiSelect: (enabled: boolean) => void;
   duplicate: () => Promise<void>;
   remove: () => Promise<void>;
   reorder: (order: NodeOrder) => Promise<void>;
@@ -105,6 +107,7 @@ const IDLE_SNAPSHOT: SelectionSnapshot = {
   cellRange: null,
   textStyle: null,
   drawTool: null,
+  isMultiSelect: false,
 };
 
 function getIsSameTextStyle(
@@ -125,6 +128,7 @@ function getIsSameSnapshot(
   return (
     a.slideId === b.slideId &&
     a.mode === b.mode &&
+    a.isMultiSelect === b.isMultiSelect &&
     a.nodeIds.length === b.nodeIds.length &&
     a.nodeIds.every((id, index) => id === b.nodeIds[index]) &&
     a.cell?.row === b.cell?.row &&
@@ -233,6 +237,20 @@ export interface UseSelectionResult {
    * size, or a drag draws it with Shift keeping it square. Escape or `null` disarms it.
    */
   startDrawing: (tool: DrawTool | null) => void;
+
+  /** Whether the overlay is selecting several shapes, turned on with `setMultiSelect`. */
+  isMultiSelect: boolean;
+
+  /**
+   * Starts or ends selecting several shapes without a keyboard: a tap adds or removes a
+   * shape, a drag draws a selection box or moves the selected shapes, and two fingers scroll.
+   * Ending it clears the selection, and so do Escape and a slide change.
+   *
+   * ```tsx
+   * <button onClick={() => setMultiSelect(true)}>Select multiple</button>
+   * ```
+   */
+  setMultiSelect: (enabled: boolean) => void;
 
   /** Duplicates the selected shapes, like Ctrl/Cmd+D, and selects the copies. */
   duplicate: () => Promise<void>;
@@ -376,6 +394,7 @@ export function useSelection(): UseSelectionResult {
     cellRange: snapshot.slideId === slideId ? snapshot.cellRange : null,
     textStyle: snapshot.slideId === slideId ? snapshot.textStyle : null,
     drawTool: snapshot.slideId === slideId ? snapshot.drawTool : null,
+    isMultiSelect: snapshot.slideId === slideId && snapshot.isMultiSelect,
     select: React.useCallback(
       (ids: string[]) => channel.getController()?.select(ids),
       [channel],
@@ -391,6 +410,10 @@ export function useSelection(): UseSelectionResult {
     ),
     startDrawing: React.useCallback(
       (tool: DrawTool | null) => requireController(channel).startDrawing(tool),
+      [channel],
+    ),
+    setMultiSelect: React.useCallback(
+      (enabled: boolean) => requireController(channel).setMultiSelect(enabled),
       [channel],
     ),
     duplicate: React.useCallback(

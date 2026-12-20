@@ -6,6 +6,7 @@ import type {
   NodeOrder,
   NodePosition,
   ParagraphStyle,
+  PresentationData,
   ShapeNodeData,
   SlideNode,
   TableCellAddress,
@@ -166,6 +167,23 @@ function getIsPresentationEvent(
   return boundary?.contains(target) ?? false;
 }
 
+function getAnnouncement(
+  state: InternalState,
+  selectedNodes: SlideNode[],
+  isMultiSelect: boolean,
+): string {
+  const name = selectedNodes[0]?.name;
+  if (state.mode === "text") return `Editing text in ${name || "shape"}`;
+  if (selectedNodes.length > 1)
+    return `${selectedNodes.length} shapes selected`;
+  // A name alone wouldn't say whether the last tap added or removed a shape.
+  if (isMultiSelect)
+    return selectedNodes.length === 1
+      ? "1 shape selected"
+      : "No shapes selected";
+  return selectedNodes.length === 1 ? `${name || "Shape"} selected` : "";
+}
+
 const VISUALLY_HIDDEN: React.CSSProperties = {
   position: "absolute",
   width: 1,
@@ -227,6 +245,8 @@ export type InternalState =
       curY: number;
       // Empty for a plain band, which replaces the selection.
       baseIds: string[];
+      // Set when the press landed on a shape that a click toggles.
+      clickIds?: string[];
     }
   | {
       mode: "resize";
@@ -270,6 +290,28 @@ interface TableBorderDrag {
   columns: number[];
   rows: number[];
   next: { columns: number[]; rows: number[]; position: NodePosition } | null;
+}
+
+// One finger draws in multi-select, so the browser's own scrolling is off there.
+function scrollAncestors(element: Element, dx: number, dy: number): void {
+  let left = dx;
+  let top = dy;
+  const page = document.scrollingElement;
+  for (
+    let ancestor = element.parentElement;
+    ancestor && (left !== 0 || top !== 0);
+    ancestor = ancestor.parentElement
+  ) {
+    const { overflowX, overflowY } = getComputedStyle(ancestor);
+    const isPage = ancestor === page;
+    const { scrollLeft, scrollTop } = ancestor;
+    if (isPage ? overflowX !== "hidden" : /auto|scroll/.test(overflowX))
+      ancestor.scrollLeft += left;
+    if (isPage ? overflowY !== "hidden" : /auto|scroll/.test(overflowY))
+      ancestor.scrollTop += top;
+    if (ancestor.scrollLeft !== scrollLeft) left = 0;
+    if (ancestor.scrollTop !== scrollTop) top = 0;
+  }
 }
 
 const MIN_TABLE_TRACK = 12;
@@ -435,11 +477,17 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const frameRef = React.useRef<HTMLDivElement>(null);
     const [state, setState] = React.useState<InternalState>({ mode: "idle" });
     const [drawTool, setDrawTool] = React.useState<DrawTool | null>(null);
+    // Slide ids repeat across decks, so loading another deck ends the mode too.
+    const [multiSelectDeck, setMultiSelectDeck] =
+      React.useState<PresentationData | null>(null);
+    const isMultiSelect =
+      multiSelectDeck !== null && multiSelectDeck === presentation;
     // Table borders are measured from the rendered slide, which SlideImpl
     // replaces after this renders; one more render a frame later catches up.
     const [, setLayoutFrame] = React.useState(0);
 
     const stateRef = useLatestRef(state);
+    const isMultiSelectRef = useLatestRef(isMultiSelect);
 
     // Typed text is re-wrapped in this run span clone when the browser destroys
     // every run span (select-all + delete), so it keeps the run's styling.
@@ -489,13 +537,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const isSoloSelection = selectedNodes.length === 1;
 
     const isTextMode = state.mode === "text";
-    const announcement = isTextMode
-      ? `Editing text in ${selectedNode?.name || "shape"}`
-      : selectedNodes.length === 1
-        ? `${selectedNode?.name || "Shape"} selected`
-        : selectedNodes.length > 1
-          ? `${selectedNodes.length} shapes selected`
-          : "";
+    const announcement = getAnnouncement(state, selectedNodes, isMultiSelect);
     const mode = getReportedMode(state);
     const publicState: SelectionState = { mode, selectedNode, selectedNodes };
 
@@ -609,6 +651,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function getIsCellPress(nodeId: string): boolean {
+      if (isMultiSelect) return false;
       const node = slide?.nodes.find((n) => n.id === nodeId);
       const isInGroup = selectedIds.length > 1 && selectedIds.includes(nodeId);
       return node?.nodeType === "table" && !isInGroup && nodeHasText(nodeId);
@@ -692,6 +735,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       }
       const textHost = getTextHost(nodeId, cell);
       const textElement = textHost ? textContainerOf(textHost) : null;
+      setMultiSelectDeck(null);
       debugLog("enterTextMode", {
         nodeId,
         shapeElementementFound: Boolean(shapeElement),
@@ -1860,12 +1904,28 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         cellRange: getCellRange(),
         textStyle: readTextStyle(),
         drawTool,
+        isMultiSelect,
       });
+    }
+
+    function setMultiSelect(enabled: boolean): void {
+      if (enabled === isMultiSelect) return;
+      if (enabled) {
+        setDrawTool(null);
+        if (stateRef.current.mode === "text") selectNodes(selectedIds);
+      } else {
+        cancelDrag();
+        // A shape left selected would move under the next swipe.
+        selectNodes([]);
+      }
+      setMultiSelectDeck(enabled ? presentation : null);
+      rootRef.current?.focus({ preventScroll: true });
     }
 
     function startDrawing(tool: DrawTool | null): void {
       const current = stateRef.current;
       if (current.mode === "text") commitTextEdits(current);
+      setMultiSelectDeck(null);
       setState({ mode: "idle" });
       setDrawTool(tool);
       rootRef.current?.focus({ preventScroll: true });
@@ -2151,6 +2211,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         : null;
     const resizableTables =
       !drawTool &&
+      !isMultiSelect &&
       (state.mode === "idle" ||
         state.mode === "selected" ||
         state.mode === "text")
@@ -2487,6 +2548,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const selectNodesRef = useLatestRef(selectNodes);
     const editTextRef = useLatestRef(editText);
     const startDrawingRef = useLatestRef(startDrawing);
+    const setMultiSelectRef = useLatestRef(setMultiSelect);
     const duplicateSelectionRef = useLatestRef(duplicateSelection);
     const deleteSelectionRef = useLatestRef(deleteSelection);
     const reorderSelectionRef = useLatestRef(reorderSelection);
@@ -2502,6 +2564,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           select: (nodeIds, focus) => selectNodesRef.current(nodeIds, focus),
           editText: (nodeId, cell) => editTextRef.current(nodeId, cell),
           startDrawing: (tool) => startDrawingRef.current(tool),
+          setMultiSelect: (enabled) => setMultiSelectRef.current(enabled),
           duplicate: () => duplicateSelectionRef.current(),
           remove: () => deleteSelectionRef.current(),
           reorder: (order) => reorderSelectionRef.current(order),
@@ -2519,6 +2582,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         selectNodesRef,
         editTextRef,
         startDrawingRef,
+        setMultiSelectRef,
         duplicateSelectionRef,
         deleteSelectionRef,
         reorderSelectionRef,
@@ -2552,6 +2616,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       mode,
       slideRevision,
       drawTool,
+      isMultiSelect,
       publishSelectionRef,
     ]);
 
@@ -3033,7 +3098,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         pendingPress = null;
         // Primary button only, as in `onPointerDown`; touch and pen report 0.
         if (event.button !== 0) return;
-        if (stateRef.current.mode === "idle") return;
+        if (stateRef.current.mode === "idle" || isMultiSelectRef.current)
+          return;
         // Drags capture the pointer onto the overlay, so this skips those too.
         if (rootRef.current?.contains(event.target as Node)) return;
         pendingPress = event;
@@ -3059,7 +3125,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         document.removeEventListener("pointerup", onDocPointerUp, true);
         document.removeEventListener("pointercancel", onDocPointerCancel, true);
       };
-    }, [isTextMode, stateRef]);
+    }, [isTextMode, stateRef, isMultiSelectRef]);
 
     // A revision bump makes SlideImpl replace the slide DOM in an effect that runs
     // after this one, so the rAF re-attaches editing once the fresh DOM is in place.
@@ -3160,8 +3226,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       clearDocumentSelection();
       rootRef.current?.focus({ preventScroll: true });
       const tappedIds = nodeId ? [nodeId] : [];
-      const nextIds =
-        additive && nodeId ? toggleSelection(selectedIds, nodeId) : tappedIds;
+      const nextIds = !additive
+        ? tappedIds
+        : nodeId
+          ? toggleSelection(selectedIds, nodeId)
+          : selectedIds;
       setState(
         nextIds.length > 0
           ? { mode: "selected", nodeIds: nextIds }
@@ -3180,6 +3249,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       function onTouchMove(event: TouchEvent): void {
         const { mode: currentMode } = stateRef.current;
         const isDragging =
+          isMultiSelectRef.current ||
           tableBorderDragRef.current !== null ||
           (currentMode !== "idle" &&
             currentMode !== "selected" &&
@@ -3189,7 +3259,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       root.addEventListener("touchmove", onTouchMove, { passive: false });
       return () => root.removeEventListener("touchmove", onTouchMove);
-    }, [hasOverlay, stateRef]);
+    }, [hasOverlay, stateRef, isMultiSelectRef]);
 
     // A long press selects before the context menu it opens reads the selection,
     // as a right-click does. iOS fires no `contextmenu`, so a timer covers it.
@@ -3224,9 +3294,59 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       };
     }, [commitHeldTapRef, dropTapRef]);
 
+    // The fingers on the slide while selecting several shapes, for scrolling with two.
+    const touchPanRef = React.useRef({
+      points: new Map<number, NodePosition>(),
+      isPanning: false,
+      // Scroll positions round to whole pixels, so fractions wait for the next move.
+      restX: 0,
+      restY: 0,
+    });
+
+    function trackTouch(event: React.PointerEvent<HTMLDivElement>): boolean {
+      const pan = touchPanRef.current;
+      if (event.pointerType !== "touch" || !isMultiSelect) return false;
+      // A primary touch is the first one down, so earlier ones are gone.
+      if (event.isPrimary) {
+        pan.points.clear();
+        pan.isPanning = false;
+      }
+      pan.points.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pan.points.size > 1 && !pan.isPanning) {
+        pan.isPanning = true;
+        pan.restX = 0;
+        pan.restY = 0;
+        cancelDrag();
+      }
+      return pan.isPanning;
+    }
+
+    function panByTouch(event: React.PointerEvent<HTMLDivElement>): boolean {
+      const pan = touchPanRef.current;
+      const point = pan.points.get(event.pointerId);
+      if (!pan.isPanning || !point) return false;
+      pan.points.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const dx = pan.restX + (point.x - event.clientX) / pan.points.size;
+      const dy = pan.restY + (point.y - event.clientY) / pan.points.size;
+      pan.restX = dx % 1;
+      pan.restY = dy % 1;
+      scrollAncestors(event.currentTarget, Math.trunc(dx), Math.trunc(dy));
+      return true;
+    }
+
+    // The finger still down after a pan draws and moves nothing.
+    function releaseTouch(event: React.PointerEvent<HTMLDivElement>): boolean {
+      const pan = touchPanRef.current;
+      const { isPanning } = pan;
+      pan.points.delete(event.pointerId);
+      if (pan.points.size === 0) pan.isPanning = false;
+      return isPanning;
+    }
+
     function onPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
       const isTouch = event.pointerType === "touch";
       dropTap();
+      if (trackTouch(event)) return;
       // A second finger never takes over the first one's drag.
       if (isTouch && !event.isPrimary) return;
       pressTimeRef.current = event.timeStamp;
@@ -3254,9 +3374,14 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         // PowerPoint selects a right-clicked shape outside the selection, so a
         // context menu acts on what was clicked.
         const nodeId = hitTest(event.clientX, event.clientY);
-        if (!nodeId) setState({ mode: "idle" });
-        else if (!selectedIds.includes(nodeId))
-          setState({ mode: "selected", nodeIds: [nodeId] });
+        if (!nodeId) {
+          if (!isMultiSelect) setState({ mode: "idle" });
+        } else if (!selectedIds.includes(nodeId)) {
+          setState({
+            mode: "selected",
+            nodeIds: isMultiSelect ? [...selectedIds, nodeId] : [nodeId],
+          });
+        }
         return;
       }
       if (event.button !== 0 || isTextMode) return;
@@ -3265,6 +3390,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       // Touch drags only what is already selected, so a swipe across the slide pans it.
       if (
         isTouch &&
+        !isMultiSelect &&
         (!nodeId || !selectedIds.includes(nodeId) || getIsCellPress(nodeId))
       ) {
         event.preventDefault();
@@ -3310,7 +3436,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       rootRef.current?.setPointerCapture(event.pointerId);
       rootRef.current?.focus({ preventScroll: true });
 
-      if (!nodeId) {
+      const isAdditive = isMultiSelect || isMultiSelectEvent(event);
+      // In multi-select only a selected shape moves; a drag from any other draws a band.
+      if (!nodeId || (isMultiSelect && !selectedIds.includes(nodeId))) {
+        if (isMultiSelect && event.pointerType !== "mouse")
+          holdTap(event, nodeId, true);
         // A click without a drag deselects on pointer-up. Shift/Ctrl adds the band
         // to the current selection, as in PowerPoint.
         setState({
@@ -3319,7 +3449,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           startY: event.clientY,
           curX: event.clientX,
           curY: event.clientY,
-          baseIds: isMultiSelectEvent(event) ? selectedIds : [],
+          baseIds: isAdditive ? selectedIds : [],
+          clickIds: nodeId ? toggleSelection(selectedIds, nodeId) : undefined,
         });
         return;
       }
@@ -3341,10 +3472,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       // Modified clicks toggle, but Shift+drag moves along one axis and Ctrl+drag
       // duplicates, and only pointer-up can tell them apart.
-      const additive = event.shiftKey || event.ctrlKey || event.metaKey;
       setState({
         mode: "move",
-        nodeIds: additive
+        nodeIds: isAdditive
           ? mergeSelection(selectedIds, [nodeId])
           : selectedIds.includes(nodeId)
             ? selectedIds
@@ -3357,7 +3487,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         moved: false,
         // Once the gesture starts, `nodeIds` has absorbed this shape and can't tell
         // whether a click should add it or take it out.
-        clickIds: additive ? toggleSelection(selectedIds, nodeId) : undefined,
+        clickIds: isAdditive ? toggleSelection(selectedIds, nodeId) : undefined,
         wasSelected: selectedIds.length === 1 && selectedIds[0] === nodeId,
       });
     }
@@ -3466,6 +3596,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         (state.mode !== "text" && state.mode !== "selected")
       )
         return;
+      // In multi-select the overlay decides, as for a press anywhere else.
+      if (isMultiSelect) return;
       event.preventDefault();
       event.stopPropagation();
 
@@ -3533,6 +3665,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       // A stale closure can still see a drag mode between pointer-up and the re-render.
       if (event.buttons === 0) return;
       const isTouch = event.pointerType === "touch";
+      if (panByTouch(event)) return;
       if (isTouch && !event.isPrimary) return;
       const drag = getLatestDragState();
 
@@ -3672,12 +3805,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function onPointerUp(event: React.PointerEvent<HTMLDivElement>): void {
+      if (releaseTouch(event)) return;
+      const isHeld = event.timeStamp - pressTimeRef.current >= TOUCH_HOLD_DELAY;
       // Lifting the finger after a long press leaves the menu it opened alone.
-      const isHeldTouch =
-        event.pointerType === "touch" &&
-        event.timeStamp - pressTimeRef.current >= TOUCH_HOLD_DELAY;
-      if (event.pointerType === "touch") {
-        if (!event.isPrimary) return;
+      const isHeldTouch = event.pointerType === "touch" && isHeld;
+      if (event.pointerType === "touch" && !event.isPrimary) return;
+      if (event.pointerType !== "mouse") {
         const tap = takeTap(event);
         if (tap) {
           commitTap(tap);
@@ -3704,12 +3837,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         return;
       }
       if (drag.mode === "marquee") {
-        const { startX, startY, curX, curY, baseIds } = drag;
+        const { startX, startY, curX, curY, baseIds, clickIds } = drag;
         if (!isBandDrag(startX, startY, curX, curY)) {
           // With modifiers held, a stray click keeps the selection being added to.
+          const ids = clickIds ?? baseIds;
           setState(
-            baseIds.length > 0
-              ? { mode: "selected", nodeIds: baseIds }
+            ids.length > 0
+              ? { mode: "selected", nodeIds: ids }
               : { mode: "idle" },
           );
           return;
@@ -3834,7 +3968,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
           // As in Google Slides, clicking the selected shape again edits its text,
           // and clicking a member of a multi-selection collapses the selection to it.
-          if (clickIds) {
+          if (isMultiSelect && isHeld && event.pointerType !== "mouse") {
+            setState({ mode: "selected", nodeIds });
+          } else if (clickIds) {
             setState(
               clickIds.length > 0
                 ? { mode: "selected", nodeIds: clickIds }
@@ -3946,7 +4082,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function onDoubleClick(event: React.MouseEvent<HTMLDivElement>): void {
       debugLog("double click", { isTextMode });
-      if (isTextMode) return;
+      if (isTextMode || isMultiSelect) return;
       const nodeId = hitTest(event.clientX, event.clientY);
       if (nodeId && nodeHasText(nodeId)) {
         enterTextMode(nodeId, event.clientX, event.clientY);
@@ -3962,7 +4098,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function onPointerCancel(event: React.PointerEvent<HTMLDivElement>): void {
+      if (releaseTouch(event)) return;
       if (event.pointerType === "touch" && !event.isPrimary) return;
+      cancelDrag();
+    }
+
+    function cancelDrag(): void {
       latestDragRef.current = null;
       debugLog("pointercancel", { mode: state.mode });
       if (state.mode === "move") {
@@ -4180,14 +4321,21 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         setDrawTool(null);
         return;
       }
+      if (isMultiSelect && event.key === "Escape") {
+        event.preventDefault();
+        setMultiSelect(false);
+        return;
+      }
 
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
 
       // PowerPoint: Tab and Shift+Tab move through the slide's shapes. Past the
-      // last one, focus moves on as usual, so the keyboard is never trapped.
+      // last one, focus moves on as usual, so the keyboard is never trapped. In
+      // multi-select it always moves on, keeping what's selected.
       if (
         event.key === "Tab" &&
+        !isMultiSelect &&
         !mod &&
         !event.altKey &&
         slide &&
@@ -4306,6 +4454,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             "aria-label": "Slide editor",
             "data-presentation-selection": "",
             "data-mode": mode,
+            "data-multi-select": isMultiSelect ? "" : undefined,
             tabIndex: 0,
             onPointerDown,
             onPointerMove,
@@ -4341,7 +4490,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
                       zoom,
                       selectedNodes,
                       resizeRects,
-                      showResizeHandles: !isBanding,
+                      showResizeHandles: !isBanding && !isMultiSelect,
                       frameRef,
                       slideWidth: presentation.width,
                       slideHeight: presentation.height,
@@ -4378,7 +4527,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
                       : undefined,
               outline: "none",
               touchAction:
-                drawTool || state.mode === "draw" ? "none" : "pan-x pan-y",
+                drawTool || state.mode === "draw" || isMultiSelect
+                  ? "none"
+                  : "pan-x pan-y",
             },
           },
           selectionImplProps,

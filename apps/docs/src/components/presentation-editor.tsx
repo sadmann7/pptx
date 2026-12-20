@@ -152,6 +152,7 @@ import {
   PresentationIcon,
   Redo2Icon,
   ShapesIcon,
+  SquareDashedMousePointerIcon,
   StrikethroughIcon,
   TableCellsMergeIcon,
   TableCellsSplitIcon,
@@ -372,6 +373,7 @@ export function PresentationEditor({
                 </PresentationSlide>
               </PresentationViewport>
             </CanvasContextMenu>
+            <MultiSelectBar />
             {floatingToolbar && <FloatingToolbar store={store} />}
           </PresentationContent>
         </Presentation>
@@ -1882,6 +1884,7 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
     nodes,
     anchor,
     drawTool,
+    isMultiSelect,
     textStyle,
     setTextStyle,
     setParagraphStyle,
@@ -1899,6 +1902,8 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
   const isOpen =
     anchor !== null &&
     drawTool === null &&
+    // It would cover the shapes left to tap.
+    !isMultiSelect &&
     (mode === "selected" || isTextMode) &&
     (hasShapeTools || textStyle !== null);
 
@@ -2013,6 +2018,63 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
   );
 }
 
+// Below the slide rather than over it, so no shape hides behind it at any zoom.
+function MultiSelectBar() {
+  const { nodes, isMultiSelect, setMultiSelect, duplicate, remove } =
+    useSelection();
+  if (!isMultiSelect) return null;
+
+  const isEmpty = nodes.length === 0;
+  const buttonClassName =
+    "any-pointer-coarse:h-11 any-pointer-coarse:min-w-11 any-pointer-coarse:px-3 any-pointer-coarse:text-sm";
+
+  function run(action: () => Promise<unknown>) {
+    action().catch(onEditError);
+  }
+
+  return (
+    <PresentationControls
+      render={
+        <Toolbar
+          aria-label="Selected shapes"
+          className="flex-nowrap justify-end border-t p-1.5"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setMultiSelect(false);
+          }}
+        />
+      }
+    >
+      <span className="mr-auto truncate pl-2 text-sm tabular-nums">
+        {nodes.length} selected
+      </span>
+      <ToolbarButton
+        disabled={isEmpty}
+        onClick={() => run(duplicate)}
+        render={
+          <Button variant="ghost" size="sm" className={buttonClassName} />
+        }
+      >
+        Duplicate
+      </ToolbarButton>
+      <ToolbarButton
+        disabled={isEmpty}
+        onClick={() => run(remove)}
+        render={
+          <Button variant="destructive" size="sm" className={buttonClassName} />
+        }
+      >
+        Delete
+      </ToolbarButton>
+      <ToolbarButton
+        onClick={() => setMultiSelect(false)}
+        render={<Button size="sm" className={buttonClassName} />}
+      >
+        Done
+      </ToolbarButton>
+    </PresentationControls>
+  );
+}
+
 interface CanvasContextMenuProps {
   store: PresentationStore;
   children: React.ReactNode;
@@ -2031,6 +2093,9 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
     remove,
     reorder,
     clear,
+    anchor,
+    isMultiSelect,
+    setMultiSelect,
   } = useSelection();
   const actions = useSlideActions(store);
   const returnFocusRef = React.useRef<HTMLElement | null>(null);
@@ -2142,6 +2207,19 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
               ))}
               <ContextMenuSeparator />
             </>
+          )}
+          {!isMultiSelect && (
+            <ContextMenuItem
+              onClick={() => {
+                const overlay = anchor?.contextElement;
+                if (overlay instanceof HTMLElement)
+                  returnFocusRef.current = overlay;
+                setMultiSelect(true);
+              }}
+            >
+              <SquareDashedMousePointerIcon />
+              Select multiple
+            </ContextMenuItem>
           )}
           <ContextMenuItem onClick={() => run(duplicate)}>
             <CopyPlusIcon />
