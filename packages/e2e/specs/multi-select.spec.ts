@@ -262,9 +262,7 @@ test("the menu item, Tab and Escape work from the keyboard", async ({
   await expect(overlay).toBeFocused();
 });
 
-test("changing slide or opening another deck ends the mode", async ({
-  page,
-}) => {
+test("changing slide ends the mode", async ({ page }) => {
   const overlay = await open(page);
   await enter(page, overlay);
   await page.evaluate(() => {
@@ -273,16 +271,47 @@ test("changing slide or opening another deck ends the mode", async ({
   });
   await expect(getBar(page)).toBeHidden();
   await expect(overlay).not.toHaveAttribute("data-multi-select");
+  await expect(overlay).toHaveAttribute("data-mode", "idle");
+});
 
-  await enter(page, overlay);
-  await page.evaluate(async (file) => {
+// Both decks' first slides and their shapes share ids.
+test("opening another deck ends the mode and clears the selection", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  const [first] = await enter(page, overlay);
+  const ids = await page.evaluate(async (file) => {
+    const store = window.__editStore!;
+    const before = store.getActiveSlide()!.id;
     const response = await fetch(`/${file}`);
-    await window.__editStore!.load(await response.arrayBuffer(), {
+    await store.load(await response.arrayBuffer(), {
       readOnly: false,
       embedFonts: false,
     });
+    return { before, after: store.getActiveSlide()!.id };
   }, DECK);
+  expect(ids.after).toBe(ids.before);
+  expect(Object.keys(await getPositions(page))).toContain(first.id);
   await expect(getBar(page)).toBeHidden();
+  await expect(overlay).toHaveAttribute("data-mode", "idle");
+});
+
+test("Done right after Duplicate leaves nothing selected", async ({ page }) => {
+  const overlay = await open(page);
+  const before = Object.keys(await getPositions(page)).length;
+  await enter(page, overlay);
+  await getBar(page).evaluate((bar) => {
+    for (const name of ["Duplicate", "Done"])
+      [...bar.querySelectorAll("button")]
+        .find((button) => button.textContent === name)!
+        .click();
+  });
+  await page.evaluate(() => window.__editsSettled!());
+  await expect
+    .poll(async () => Object.keys(await getPositions(page)).length)
+    .toBe(before + 1);
+  await expect(getBar(page)).toBeHidden();
+  await expect(overlay).toHaveAttribute("data-mode", "idle");
 });
 
 test("Delete removes every selected shape and one undo restores them", async ({
@@ -341,6 +370,8 @@ test("a table is toggled, not edited", async ({ page }) => {
   // A press on a table edits a cell, so the menu opens over text editing.
   await page.mouse.click(table.x, table.y);
   await expect(overlay).toHaveAttribute("data-mode", "text");
+  // The unstyled toolbar wraps as its tools change, which moves the slide.
+  table = await findTable();
   await enterFrom(page, overlay, table);
   table = await findTable();
   await page.touchscreen.tap(table.x, table.y);
@@ -353,6 +384,7 @@ test("a table is toggled, not edited", async ({ page }) => {
 // A pen outside the mode drags an unselected shape; in it, only selected ones move.
 test("a pen toggles shapes, draws the selection box and moves the selection", async ({
   page,
+  browserName,
 }) => {
   const overlay = await open(page);
   const before = await getPositions(page);
@@ -368,14 +400,19 @@ test("a pen toggles shapes, draws the selection box and moves the selection", as
               cancelable: true,
               pointerType: "pen",
               // The mouse's id, the one pointer synthetic events can capture.
-              pointerId: 1,
+              pointerId: init.pointerId,
               isPrimary: true,
               buttons: init.type === "pointerup" ? 0 : 1,
               clientX: init.x,
               clientY: init.y,
             }),
           ),
-        { type, x: from.x + by.x * at, y: from.y + by.y * at },
+        {
+          type,
+          x: from.x + by.x * at,
+          y: from.y + by.y * at,
+          pointerId: browserName === "firefox" ? 0 : 1,
+        },
       );
     await send("pointerdown", 0);
     if (by.x !== 0 || by.y !== 0) {

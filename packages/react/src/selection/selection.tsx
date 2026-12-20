@@ -6,7 +6,6 @@ import type {
   NodeOrder,
   NodePosition,
   ParagraphStyle,
-  PresentationData,
   ShapeNodeData,
   SlideNode,
   TableCellAddress,
@@ -477,11 +476,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const frameRef = React.useRef<HTMLDivElement>(null);
     const [state, setState] = React.useState<InternalState>({ mode: "idle" });
     const [drawTool, setDrawTool] = React.useState<DrawTool | null>(null);
-    // Slide ids repeat across decks, so loading another deck ends the mode too.
-    const [multiSelectDeck, setMultiSelectDeck] =
-      React.useState<PresentationData | null>(null);
-    const isMultiSelect =
-      multiSelectDeck !== null && multiSelectDeck === presentation;
+    const [isMultiSelect, setIsMultiSelect] = React.useState(false);
     // Table borders are measured from the rendered slide, which SlideImpl
     // replaces after this renders; one more render a frame later catches up.
     const [, setLayoutFrame] = React.useState(0);
@@ -735,7 +730,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       }
       const textHost = getTextHost(nodeId, cell);
       const textElement = textHost ? textContainerOf(textHost) : null;
-      setMultiSelectDeck(null);
+      setIsMultiSelect(false);
       debugLog("enterTextMode", {
         nodeId,
         shapeElementementFound: Boolean(shapeElement),
@@ -1918,14 +1913,14 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         // A shape left selected would move under the next swipe.
         selectNodes([]);
       }
-      setMultiSelectDeck(enabled ? presentation : null);
+      setIsMultiSelect(enabled);
       rootRef.current?.focus({ preventScroll: true });
     }
 
     function startDrawing(tool: DrawTool | null): void {
       const current = stateRef.current;
       if (current.mode === "text") commitTextEdits(current);
-      setMultiSelectDeck(null);
+      setIsMultiSelect(false);
       setState({ mode: "idle" });
       setDrawTool(tool);
       rootRef.current?.focus({ preventScroll: true });
@@ -3226,11 +3221,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       clearDocumentSelection();
       rootRef.current?.focus({ preventScroll: true });
       const tappedIds = nodeId ? [nodeId] : [];
-      const nextIds = !additive
-        ? tappedIds
-        : nodeId
-          ? toggleSelection(selectedIds, nodeId)
-          : selectedIds;
+      const nextIds =
+        additive && nodeId ? toggleSelection(selectedIds, nodeId) : tappedIds;
       setState(
         nextIds.length > 0
           ? { mode: "selected", nodeIds: nextIds }
@@ -3439,7 +3431,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const isAdditive = isMultiSelect || isMultiSelectEvent(event);
       // In multi-select only a selected shape moves; a drag from any other draws a band.
       if (!nodeId || (isMultiSelect && !selectedIds.includes(nodeId))) {
-        if (isMultiSelect && event.pointerType !== "mouse")
+        if (isMultiSelect && nodeId && event.pointerType !== "mouse")
           holdTap(event, nodeId, true);
         // A click without a drag deselects on pointer-up. Shift/Ctrl adds the band
         // to the current selection, as in PowerPoint.
@@ -3907,9 +3899,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
               for (const copy of copies) copy.remove();
             },
             (result) => {
-              if (result.createdNodeIds?.length) {
-                setState({ mode: "selected", nodeIds: result.createdNodeIds });
-              }
+              selectCopies(result.createdNodeIds, isMultiSelect);
             },
           );
         } else if (moved && selectedNodes.length > 0) {
@@ -4232,11 +4222,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const data = event.clipboardData;
       if (!presentation || !slideId || !data || !getIsDeckClipboardEvent(event))
         return;
-      const selectCreated = (result: EditResult) => {
-        if (result.createdNodeIds?.length) {
-          setState({ mode: "selected", nodeIds: result.createdNodeIds });
-        }
-      };
+      const selectCreated = (result: EditResult) =>
+        selectCopies(result.createdNodeIds, isMultiSelect);
 
       const token = readClipboardToken(data);
       const stashed = token ? takeStash(token, presentation, slideId) : null;
@@ -4287,9 +4274,17 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const result = await store.edit(
         operations.length === 1 ? operations[0] : { type: "batch", operations },
       );
-      if (result.createdNodeIds?.length) {
-        setState({ mode: "selected", nodeIds: result.createdNodeIds });
-      }
+      selectCopies(result.createdNodeIds, isMultiSelect);
+    }
+
+    // Ending multi-select while the copies were being made keeps the slide clear.
+    function selectCopies(
+      nodeIds: string[] | undefined,
+      wasMultiSelect: boolean,
+    ): void {
+      if (!nodeIds?.length) return;
+      if (wasMultiSelect && !isMultiSelectRef.current) return;
+      setState({ mode: "selected", nodeIds });
     }
 
     async function reorderSelection(order: NodeOrder): Promise<void> {
@@ -4556,6 +4551,10 @@ export const Selection = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     const editable = presentation?.sourcePackage != null;
 
+    const [deck, setDeck] = React.useState({ presentation, count: 0 });
+    if (deck.presentation !== presentation)
+      setDeck({ presentation, count: deck.count + 1 });
+
     // On the document rather than in SelectionImpl, so an undo that changes the
     // slide (and remounts it) still lands. Only keystrokes aimed at the
     // presentation count, so an app that owns Ctrl/Cmd+Z elsewhere keeps it.
@@ -4603,10 +4602,10 @@ export const Selection = React.forwardRef<HTMLDivElement, SelectionProps>(
     if (!slideId) return null;
 
     return (
-      // Keyed by slide: shape ids repeat across slides, so a remount keeps a
-      // stale selection from landing on the new one.
+      // Keyed by deck and slide: shape ids repeat across slides, and slide ids
+      // across decks, so a remount keeps a stale selection off the new one.
       <SelectionImpl
-        key={slideId}
+        key={`${deck.count}:${slideId}`}
         ref={mergeRefs(overlayRef, forwardedRef)}
         {...selectionProps}
       />
