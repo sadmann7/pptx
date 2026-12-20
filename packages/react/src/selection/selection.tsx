@@ -95,6 +95,9 @@ const SELECTION_NAME = "Presentation.Selection";
 // A resting finger wanders more than a mouse, so a touch moves this many screen px before it drags.
 const TOUCH_SLOP = 10;
 
+// Under the 500 ms after which browsers and menus act on a long press, so they read the new selection.
+const TOUCH_HOLD_DELAY = 400;
+
 const ENABLE_DEBUG_LOG = false;
 
 function debugLog(...args: unknown[]): void {
@@ -2160,6 +2163,16 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           ) as TableNodeData[] | undefined) ?? [])
         : [];
 
+    function getIsActiveTable(
+      tableId: string,
+      current: InternalState,
+    ): boolean {
+      if (current.mode === "text") return current.nodeId === tableId;
+      return (
+        current.mode === "selected" && getIsSameIds(current.nodeIds, [tableId])
+      );
+    }
+
     // Rows grow to fit their text, so their rendered heights can exceed the model's.
     function getRowHeights(table: TableNodeData): number[] {
       const rows = getShapeElement(table.id)?.querySelector("table")?.rows;
@@ -2178,20 +2191,19 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       index: number,
     ): void {
       if (event.button !== 0) return;
+      // Touch resizes only the table already selected, so a swipe from a border pans.
+      if (
+        event.pointerType === "touch" &&
+        !getIsActiveTable(table.id, stateRef.current)
+      )
+        return;
       // A shape stacked over the table's border takes the press instead.
       if (hitTest(event.clientX, event.clientY) !== table.id) return;
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
       const current = stateRef.current;
-      const isEditing = current.mode === "text" && current.nodeId === table.id;
-      if (
-        !isEditing &&
-        !(
-          current.mode === "selected" &&
-          getIsSameIds(current.nodeIds, [table.id])
-        )
-      ) {
+      if (!getIsActiveTable(table.id, current)) {
         if (current.mode === "text") commitTextEdits(current);
         setState({ mode: "selected", nodeIds: [table.id] });
       }
@@ -2212,10 +2224,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     ): void {
       const drag = tableBorderDragRef.current;
       if (!drag) return;
-      const delta =
-        ((drag.axis === "column" ? event.clientX : event.clientY) -
-          drag.start) /
-        zoom;
+      const distance =
+        (drag.axis === "column" ? event.clientX : event.clientY) - drag.start;
+      if (
+        event.pointerType === "touch" &&
+        !drag.next &&
+        Math.abs(distance) <= TOUCH_SLOP
+      )
+        return;
+      const delta = distance / zoom;
       const columns = [...drag.columns];
       const rows = [...drag.rows];
       const position = { ...drag.position };
@@ -2399,7 +2416,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             style={{
               position: "absolute",
               pointerEvents: "auto",
-              touchAction: "none",
+              touchAction: getIsActiveTable(table.id, state)
+                ? "none"
+                : "pan-x pan-y",
               cursor: axis === "column" ? "col-resize" : "row-resize",
               ...(axis === "column"
                 ? {
@@ -2453,8 +2472,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       anchor: TableCellAddress;
     } | null>(null);
     const pendingTapRef = React.useRef<PendingTap | null>(null);
+    const holdTimerRef = React.useRef<number | undefined>(undefined);
     const takeTapRef = useLatestRef(takeTap);
     const commitTapRef = useLatestRef(commitTap);
+    const holdTapRef = useLatestRef(holdTap);
+    const dropTapRef = useLatestRef(dropTap);
     const getIsCellPressRef = useLatestRef(getIsCellPress);
     const pressIntoCellRef = useLatestRef(pressIntoCell);
     const stepCellRef = useLatestRef(stepCell);
@@ -2589,7 +2611,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       function onDocPointerDown(event: PointerEvent): void {
         pendingOutside = null;
-        pendingTapRef.current = null;
+        dropTapRef.current();
         const currentState = stateRef.current;
         if (currentState.mode !== "text") return;
 
@@ -2666,11 +2688,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           event.pointerType === "touch"
         ) {
           event.preventDefault();
-          pendingTapRef.current = {
-            x: event.clientX,
-            y: event.clientY,
-            nodeId: hitNodeId,
-          };
+          holdTapRef.current(event, hitNodeId);
         } else if (
           hitNodeId &&
           hitNodeId !== currentState.nodeId &&
@@ -2869,12 +2887,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       function onDocPointerUp(event: PointerEvent): void {
         cellDragRef.current = null;
-        const currentState = stateRef.current;
         const tap = takeTapRef.current(event);
-        if (tap && currentState.mode === "text") {
-          if (!removeIfEmptyTextBoxRef.current(currentState)) {
-            commitTextEditsRef.current(currentState);
-          }
+        if (tap) {
           commitTapRef.current(tap);
           return;
         }
@@ -2976,6 +2990,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       pasteIntoCellsRef,
       takeTapRef,
       commitTapRef,
+      holdTapRef,
+      dropTapRef,
       getIsCellPressRef,
       pressIntoCellRef,
       selectWholeTableRef,
@@ -3090,17 +3106,44 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       saveDetachedTypingRef,
     ]);
 
+    function dropTap(): void {
+      window.clearTimeout(holdTimerRef.current);
+      pendingTapRef.current = null;
+    }
+
+    function holdTap(
+      event: Pick<PointerEvent, "clientX" | "clientY">,
+      nodeId: string | null,
+    ): void {
+      dropTap();
+      pendingTapRef.current = { x: event.clientX, y: event.clientY, nodeId };
+      holdTimerRef.current = window.setTimeout(
+        () => commitHeldTapRef.current(),
+        TOUCH_HOLD_DELAY,
+      );
+    }
+
     function takeTap(
       event: Pick<PointerEvent, "clientX" | "clientY">,
     ): PendingTap | null {
       const tap = pendingTapRef.current;
-      pendingTapRef.current = null;
+      dropTap();
       if (!tap) return null;
       const distance = Math.hypot(event.clientX - tap.x, event.clientY - tap.y);
       return distance <= TOUCH_SLOP ? tap : null;
     }
 
+    function commitHeldTap(): void {
+      const tap = pendingTapRef.current;
+      dropTap();
+      if (tap) commitTap(tap);
+    }
+
     function commitTap({ x, y, nodeId }: PendingTap, additive = false): void {
+      const currentState = stateRef.current;
+      if (currentState.mode === "text" && !removeIfEmptyTextBox(currentState)) {
+        commitTextEdits(currentState);
+      }
       if (nodeId && !additive && getIsCellPress(nodeId)) {
         pressIntoCell(nodeId, x, y);
         cellDragRef.current = null;
@@ -3140,22 +3183,41 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }, [hasOverlay, stateRef]);
 
     // A long press selects before the context menu it opens reads the selection,
-    // as a right-click does, and never reaches pointer-up.
+    // as a right-click does. iOS fires no `contextmenu`, so a timer covers it.
+    const commitHeldTapRef = useLatestRef(commitHeldTap);
     React.useEffect(() => {
       function onDocContextMenu(): void {
+        commitHeldTapRef.current();
+      }
+
+      function onDocPointerMove(event: PointerEvent): void {
         const tap = pendingTapRef.current;
-        pendingTapRef.current = null;
-        if (tap) commitTapRef.current(tap);
+        if (!tap || !event.isPrimary) return;
+        const distance = Math.hypot(
+          event.clientX - tap.x,
+          event.clientY - tap.y,
+        );
+        if (distance > TOUCH_SLOP) dropTapRef.current();
+      }
+
+      function onDocPointerCancel(): void {
+        dropTapRef.current();
       }
 
       document.addEventListener("contextmenu", onDocContextMenu, true);
-      return () =>
+      document.addEventListener("pointermove", onDocPointerMove, true);
+      document.addEventListener("pointercancel", onDocPointerCancel, true);
+      return () => {
         document.removeEventListener("contextmenu", onDocContextMenu, true);
-    }, [commitTapRef]);
+        document.removeEventListener("pointermove", onDocPointerMove, true);
+        document.removeEventListener("pointercancel", onDocPointerCancel, true);
+        window.clearTimeout(holdTimerRef.current);
+      };
+    }, [commitHeldTapRef, dropTapRef]);
 
     function onPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
       const isTouch = event.pointerType === "touch";
-      pendingTapRef.current = null;
+      dropTap();
       // A second finger never takes over the first one's drag.
       if (isTouch && !event.isPrimary) return;
       latestDragRef.current = null;
@@ -3196,7 +3258,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         (!nodeId || !selectedIds.includes(nodeId) || getIsCellPress(nodeId))
       ) {
         event.preventDefault();
-        pendingTapRef.current = { x: event.clientX, y: event.clientY, nodeId };
+        holdTap(event, nodeId);
         return;
       }
       const selectedShapeElement = selectedNode
@@ -3887,7 +3949,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function onPointerCancel(event: React.PointerEvent<HTMLDivElement>): void {
       if (event.pointerType === "touch" && !event.isPrimary) return;
-      pendingTapRef.current = null;
       latestDragRef.current = null;
       debugLog("pointercancel", { mode: state.mode });
       if (state.mode === "move") {

@@ -58,7 +58,9 @@ function findShape(page: Page, nodeType = "shape") {
     const overlay = document.querySelector("[data-presentation-selection]")!;
     for (const node of window.__editStore!.getActiveSlide()!.nodes) {
       if (node.nodeType !== type) continue;
+      // Thumbnails render the same node ids.
       const rect = document
+        .querySelector("[data-presentation-slide]")!
         .querySelector(`[data-pptx-node-id="${CSS.escape(node.id)}"]`)!
         .getBoundingClientRect();
       const x = (Math.max(rect.left, 40) + Math.min(rect.right, 340)) / 2;
@@ -72,6 +74,21 @@ function findShape(page: Page, nodeType = "shape") {
     }
     throw new Error(`No ${type} in view`);
   }, nodeType);
+}
+
+function findOtherShape(page: Page, editedId: string) {
+  return page.evaluate((excludedId) => {
+    for (let y = 180; y < 560; y += 10) {
+      for (let x = 300; x > 220; x -= 10) {
+        const id = document
+          .elementFromPoint(x, y)
+          ?.closest("[data-pptx-node-id]")
+          ?.getAttribute("data-pptx-node-id");
+        if (id && id !== excludedId) return { id, x, y };
+      }
+    }
+    throw new Error("No other shape in view");
+  }, editedId);
 }
 
 function readDeck(page: Page) {
@@ -146,6 +163,49 @@ test("a moving touch on an unselected shape is left to the browser", async ({
   expect(await readDeck(page)).toEqual(before);
 });
 
+// iOS fires no `contextmenu`, so menus there open on a timer and read the selection.
+test("holding a finger on another shape saves the typing and selects it", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  const shape = await findShape(page);
+  await page.touchscreen.tap(shape.x, shape.y);
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+  await page.touchscreen.tap(shape.x, shape.y);
+  await expect(overlay).toHaveAttribute("data-mode", "text");
+  await page.keyboard.type("Typed");
+  const other = await findOtherShape(page, shape.id);
+
+  await page.evaluate(({ x, y }) => {
+    document.elementFromPoint(x, y)!.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        pointerType: "touch",
+        isPrimary: true,
+        buttons: 1,
+        clientX: x,
+        clientY: y,
+      }),
+    );
+  }, other);
+
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (id) =>
+          JSON.stringify(
+            window
+              .__editStore!.getActiveSlide()!
+              .nodes.find((node) => node.id === id),
+          ),
+        shape.id,
+      ),
+    )
+    .toContain("Typed");
+});
+
 test.describe("swipes", () => {
   test.skip(({ browserName }) => browserName !== "chromium");
 
@@ -196,18 +256,7 @@ test.describe("swipes", () => {
     await expect(overlay).toHaveAttribute("data-mode", "selected");
     await page.touchscreen.tap(shape.x, shape.y);
     await expect(overlay).toHaveAttribute("data-mode", "text");
-    const other = await page.evaluate((editedId) => {
-      for (let y = 180; y < 560; y += 10) {
-        for (let x = 300; x > 220; x -= 10) {
-          const id = document
-            .elementFromPoint(x, y)
-            ?.closest("[data-pptx-node-id]")
-            ?.getAttribute("data-pptx-node-id");
-          if (id && id !== editedId) return { id, x, y };
-        }
-      }
-      throw new Error("No other shape in view");
-    }, shape.id);
+    const other = await findOtherShape(page, shape.id);
     const before = await readDeck(page);
 
     await swipe(client, other, { x: -200, y: 0 });
@@ -229,6 +278,33 @@ test.describe("swipes", () => {
 
     await page.touchscreen.tap(table.x, table.y);
     await expect(overlay).toHaveAttribute("data-mode", "text");
+  });
+
+  test("a swipe from a table border pans until the table is selected", async ({
+    page,
+  }) => {
+    const client = await page.context().newCDPSession(page);
+    const overlay = await open(page, "/editing.html?file=table-borders.pptx");
+    const before = await readDeck(page);
+    const border = await page.evaluate(() => {
+      const borders = document.querySelectorAll(
+        "[data-presentation-table-border=column]",
+      );
+      for (const element of borders) {
+        const rect = element.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = (Math.max(rect.top, 180) + Math.min(rect.bottom, 560)) / 2;
+        if (x > 220 && document.elementFromPoint(x, y) === element)
+          return { x, y };
+      }
+      throw new Error("No table border in view");
+    });
+
+    await swipe(client, border, { x: -200, y: 0 });
+
+    await expect.poll(() => getScrollLeft(page)).toBeGreaterThan(100);
+    await expect(overlay).toHaveAttribute("data-mode", "idle");
+    expect(await readDeck(page)).toEqual(before);
   });
 
   test("a long press selects the shape its menu acts on", async ({ page }) => {
