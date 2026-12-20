@@ -287,15 +287,13 @@ test.describe("swipes", () => {
     const overlay = await open(page, "/editing.html?file=table-borders.pptx");
     const before = await readDeck(page);
     const border = await page.evaluate(() => {
-      const borders = document.querySelectorAll(
-        "[data-presentation-table-border=column]",
-      );
-      for (const element of borders) {
+      for (const element of document.querySelectorAll(
+        "[data-presentation-table-border=row]",
+      )) {
         const rect = element.getBoundingClientRect();
-        const x = rect.left + rect.width / 2;
-        const y = (Math.max(rect.top, 180) + Math.min(rect.bottom, 560)) / 2;
-        if (x > 220 && document.elementFromPoint(x, y) === element)
-          return { x, y };
+        const x = 300;
+        const y = rect.top + rect.height / 2;
+        if (document.elementFromPoint(x, y) === element) return { x, y };
       }
       throw new Error("No table border in view");
     });
@@ -307,20 +305,44 @@ test.describe("swipes", () => {
     expect(await readDeck(page)).toEqual(before);
   });
 
-  test("a long press selects the shape its menu acts on", async ({ page }) => {
-    const client = await page.context().newCDPSession(page);
-    const overlay = await open(page, `/slide-editor.html?file=${DECK}`);
-    const shape = await findShape(page);
+  for (const hasContextMenuEvent of [true, false]) {
+    test(`a long press opens the pressed shape's menu ${hasContextMenuEvent ? "with" : "without, as on iOS,"} a contextmenu event`, async ({
+      page,
+    }) => {
+      const client = await page.context().newCDPSession(page);
+      if (!hasContextMenuEvent) {
+        await page.addInitScript(() => {
+          window.addEventListener(
+            "contextmenu",
+            (event) => event.stopImmediatePropagation(),
+            true,
+          );
+        });
+      }
+      const overlay = await open(page, `/slide-editor.html?file=${DECK}`);
+      await overlay.evaluate((element) =>
+        element.scrollIntoView({ block: "center" }),
+      );
+      const shape = await findShape(page);
+      const menu = page.getByRole("menu", { name: "Shape" });
 
-    await client.send("Input.dispatchTouchEvent", {
-      type: "touchStart",
-      touchPoints: [{ x: shape.x, y: shape.y }],
+      // The first press selects the shape and the second finds it selected.
+      for (let press = 0; press < 2; press++) {
+        await client.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [{ x: shape.x, y: shape.y }],
+        });
+        await expect(menu).toBeVisible();
+        await client.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [],
+        });
+        await expect(menu).toBeVisible();
+        await expect(overlay).toHaveAttribute("data-mode", "selected");
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+        await expect(overlay).toHaveAttribute("data-mode", "selected");
+      }
     });
-    await expect(page.getByRole("menu", { name: "Shape" })).toBeVisible();
-    await expect(overlay).toHaveAttribute("data-mode", "selected");
-    await client.send("Input.dispatchTouchEvent", {
-      type: "touchEnd",
-      touchPoints: [],
-    });
-  });
+  }
 });

@@ -110,6 +110,7 @@ interface PendingTap {
   x: number;
   y: number;
   nodeId: string | null;
+  additive: boolean;
 }
 
 // PowerPoint extends the selection with any of these, for clicks and band drags.
@@ -2472,6 +2473,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       anchor: TableCellAddress;
     } | null>(null);
     const pendingTapRef = React.useRef<PendingTap | null>(null);
+    const pressTimeRef = React.useRef(0);
     const holdTimerRef = React.useRef<number | undefined>(undefined);
     const takeTapRef = useLatestRef(takeTap);
     const commitTapRef = useLatestRef(commitTap);
@@ -3114,9 +3116,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     function holdTap(
       event: Pick<PointerEvent, "clientX" | "clientY">,
       nodeId: string | null,
+      additive = false,
     ): void {
       dropTap();
-      pendingTapRef.current = { x: event.clientX, y: event.clientY, nodeId };
+      pendingTapRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+        nodeId,
+        additive,
+      };
       holdTimerRef.current = window.setTimeout(
         () => commitHeldTapRef.current(),
         TOUCH_HOLD_DELAY,
@@ -3139,7 +3147,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (tap) commitTap(tap);
     }
 
-    function commitTap({ x, y, nodeId }: PendingTap, additive = false): void {
+    function commitTap({ x, y, nodeId, additive }: PendingTap): void {
       const currentState = stateRef.current;
       if (currentState.mode === "text" && !removeIfEmptyTextBox(currentState)) {
         commitTextEdits(currentState);
@@ -3172,9 +3180,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       function onTouchMove(event: TouchEvent): void {
         const { mode: currentMode } = stateRef.current;
         const isDragging =
-          currentMode !== "idle" &&
-          currentMode !== "selected" &&
-          currentMode !== "text";
+          tableBorderDragRef.current !== null ||
+          (currentMode !== "idle" &&
+            currentMode !== "selected" &&
+            currentMode !== "text");
         if (isDragging && event.cancelable) event.preventDefault();
       }
 
@@ -3220,6 +3229,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       dropTap();
       // A second finger never takes over the first one's drag.
       if (isTouch && !event.isPrimary) return;
+      pressTimeRef.current = event.timeStamp;
       latestDragRef.current = null;
       if (drawTool && !isTextMode) {
         if (event.button !== 0) {
@@ -3258,7 +3268,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         (!nodeId || !selectedIds.includes(nodeId) || getIsCellPress(nodeId))
       ) {
         event.preventDefault();
-        holdTap(event, nodeId);
+        holdTap(event, nodeId, isMultiSelectEvent(event));
         return;
       }
       const selectedShapeElement = selectedNode
@@ -3662,11 +3672,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function onPointerUp(event: React.PointerEvent<HTMLDivElement>): void {
+      // Lifting the finger after a long press leaves the menu it opened alone.
+      const isHeldTouch =
+        event.pointerType === "touch" &&
+        event.timeStamp - pressTimeRef.current >= TOUCH_HOLD_DELAY;
       if (event.pointerType === "touch") {
         if (!event.isPrimary) return;
         const tap = takeTap(event);
         if (tap) {
-          commitTap(tap, isMultiSelectEvent(event));
+          commitTap(tap);
           return;
         }
       }
@@ -3826,7 +3840,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
                 ? { mode: "selected", nodeIds: clickIds }
                 : { mode: "idle" },
             );
-          } else if (wasSelected && nodeHasText(primaryId)) {
+          } else if (wasSelected && !isHeldTouch && nodeHasText(primaryId)) {
             enterTextMode(primaryId, drag.startX, drag.startY);
           } else {
             setState({ mode: "selected", nodeIds: [primaryId] });

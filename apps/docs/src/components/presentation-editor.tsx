@@ -1579,15 +1579,9 @@ function SortableThumbnailList({
 
   return (
     <ContextMenu
-      onOpenChange={(open, { reason }) => {
+      onOpenChange={(open, { event, reason }) => {
         setIsMenuOpen(open);
-        // The click outside moves focus itself; returning it first would flash the ring.
-        if (reason === "outside-press") menuItemRef.current = null;
-      }}
-    >
-      <ContextMenuTrigger
-        className="contents"
-        onContextMenuCapture={(event) => {
+        if (open) {
           // Like PowerPoint, right-clicking a thumbnail selects it, and it
           // keeps focus once the menu closes.
           const item = (event.target as Element).closest<HTMLElement>(
@@ -1596,10 +1590,12 @@ function SortableThumbnailList({
           item?.focus();
           menuItemRef.current = item;
           setMenuSlideId(item?.dataset.slideId ?? null);
-        }}
-      >
-        {list}
-      </ContextMenuTrigger>
+        }
+        // The click outside moves focus itself; returning it first would flash the ring.
+        if (reason === "outside-press") menuItemRef.current = null;
+      }}
+    >
+      <ContextMenuTrigger className="contents">{list}</ContextMenuTrigger>
       <SlideMenuContent
         slideId={menuSlideId}
         actions={actions}
@@ -2036,24 +2032,23 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
   }
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger
-        className="contents"
-        onContextMenuCapture={(event) => {
-          setIsShapeMenu(nodes.length > 0 || mode === "text");
-          setIsTextMenu(mode === "text");
-          setIsTableMenu(cell !== null);
-          // Text being edited gets its caret back; otherwise the overlay, for shortcuts.
-          returnFocusRef.current =
-            mode === "text" && document.activeElement instanceof HTMLElement
-              ? document.activeElement
-              : (event.target as Element).closest<HTMLElement>(
-                  "[data-presentation-selection]",
-                );
-        }}
-      >
-        {children}
-      </ContextMenuTrigger>
+    <ContextMenu
+      // A long press opens the menu without a `contextmenu` event.
+      onOpenChange={(open, { event }) => {
+        if (!open) return;
+        setIsShapeMenu(nodes.length > 0 || mode === "text");
+        setIsTextMenu(mode === "text");
+        setIsTableMenu(cell !== null);
+        // Text being edited gets its caret back; otherwise the overlay, for shortcuts.
+        returnFocusRef.current =
+          mode === "text" && document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : (event.target as Element).closest<HTMLElement>(
+                "[data-presentation-selection]",
+              );
+      }}
+    >
+      <ContextMenuTrigger className="contents">{children}</ContextMenuTrigger>
       {isShapeMenu ? (
         <ContextMenuContent
           data-presentation-controls=""
