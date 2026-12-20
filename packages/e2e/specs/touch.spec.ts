@@ -1,13 +1,11 @@
 /**
  * A finger pans the slide and only moves what it selected first. The browser
- * decides between the two, so these dispatch real touches, which only
- * Chromium's protocol can.
+ * decides between the two, so the swipes are real touches, which only
+ * Chromium's protocol can send.
  */
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
 const DECK = "geometry-of-attention-cartesian.pptx";
-
-test.skip(({ browserName }) => browserName !== "chromium");
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 600 } });
 
@@ -16,15 +14,15 @@ interface Point {
   y: number;
 }
 
-async function open(page: Page, file = DECK) {
-  await page.goto(`/editing.html?file=${file}`);
+async function open(page: Page, path = `/editing.html?file=${DECK}`) {
+  await page.goto(path);
   await page.waitForFunction(
     () => window.__editingReady === true || window.__renderError !== undefined,
   );
   expect(await page.evaluate(() => window.__renderError)).toBeUndefined();
   const overlay = page.locator("[data-presentation-selection]");
   await expect(overlay).toHaveAttribute("data-mode", "idle");
-  return { overlay, client: await page.context().newCDPSession(page) };
+  return overlay;
 }
 
 async function swipe(
@@ -94,80 +92,159 @@ function getScrollLeft(page: Page) {
   );
 }
 
-test("a swipe that starts on a shape pans the slide and changes nothing", async ({
+test("a tap selects a shape, a second one edits its text, and a tap elsewhere deselects", async ({
   page,
 }) => {
-  const { overlay, client } = await open(page);
+  const overlay = await open(page);
   const shape = await findShape(page);
   const before = await readDeck(page);
 
-  await swipe(client, shape, { x: -200, y: 0 });
-
-  await expect.poll(() => getScrollLeft(page)).toBeGreaterThan(100);
-  await expect(overlay).toHaveAttribute("data-mode", "idle");
-  expect(await readDeck(page)).toEqual(before);
-});
-
-test("a tap selects a shape, and a drag then moves it without panning", async ({
-  page,
-}) => {
-  const { overlay, client } = await open(page);
-  const shape = await findShape(page);
-  const xOf = async () =>
-    (await readDeck(page)).positions.find(([id]) => id === shape.id)![1];
-  const before = Number(await xOf());
-
-  await page.touchscreen.tap(shape.x, shape.y);
-  await expect(overlay).toHaveAttribute("data-mode", "selected");
-  await expect(overlay).toBeFocused();
-
-  await swipe(client, shape, { x: -60, y: 0 });
-
-  await expect.poll(xOf).toBeLessThan(before - 40);
-  expect(await getScrollLeft(page)).toBe(0);
-  await page.keyboard.press("ControlOrMeta+z");
-  await expect.poll(xOf).toBe(before);
-});
-
-test("a swipe from another shape while editing text keeps the editing", async ({
-  page,
-}) => {
-  const { overlay, client } = await open(page);
-  const shape = await findShape(page);
   await page.touchscreen.tap(shape.x, shape.y);
   await expect(overlay).toHaveAttribute("data-mode", "selected");
   await page.touchscreen.tap(shape.x, shape.y);
   await expect(overlay).toHaveAttribute("data-mode", "text");
-  const other = await page.evaluate((editedId) => {
-    for (let y = 180; y < 560; y += 10) {
-      for (let x = 300; x > 220; x -= 10) {
-        const id = document
-          .elementFromPoint(x, y)
-          ?.closest("[data-pptx-node-id]")
-          ?.getAttribute("data-pptx-node-id");
-        if (id && id !== editedId) return { id, x, y };
+  await page.getByTestId("outside").tap();
+  await expect(overlay).toHaveAttribute("data-mode", "idle");
+  expect(await readDeck(page)).toEqual(before);
+});
+
+// Only Chromium can send real swipes, so this covers the overlay's side in the others.
+test("a moving touch on an unselected shape is left to the browser", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  const shape = await findShape(page);
+  const before = await readDeck(page);
+  await expect(overlay).toHaveCSS("touch-action", "pan-x pan-y");
+
+  const isHeldBack = await overlay.evaluate((element, { x, y }) => {
+    const send = (type: string, dx: number) =>
+      element.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerType: "touch",
+          isPrimary: true,
+          buttons: type === "pointercancel" ? 0 : 1,
+          clientX: x + dx,
+          clientY: y,
+        }),
+      );
+    send("pointerdown", 0);
+    for (let dx = 10; dx <= 60; dx += 10) send("pointermove", dx);
+    const touchMove = new Event("touchmove", {
+      bubbles: true,
+      cancelable: true,
+    });
+    element.dispatchEvent(touchMove);
+    send("pointercancel", 60);
+    return touchMove.defaultPrevented;
+  }, shape);
+
+  expect(isHeldBack).toBe(false);
+  await expect(overlay).toHaveAttribute("data-mode", "idle");
+  expect(await readDeck(page)).toEqual(before);
+});
+
+test.describe("swipes", () => {
+  test.skip(({ browserName }) => browserName !== "chromium");
+
+  test("a swipe that starts on a shape pans the slide and changes nothing", async ({
+    page,
+  }) => {
+    const client = await page.context().newCDPSession(page);
+    const overlay = await open(page);
+    const shape = await findShape(page);
+    const before = await readDeck(page);
+
+    await swipe(client, shape, { x: -200, y: 0 });
+
+    await expect.poll(() => getScrollLeft(page)).toBeGreaterThan(100);
+    await expect(overlay).toHaveAttribute("data-mode", "idle");
+    expect(await readDeck(page)).toEqual(before);
+  });
+
+  test("a tap selects a shape, and a drag then moves it without panning", async ({
+    page,
+  }) => {
+    const client = await page.context().newCDPSession(page);
+    const overlay = await open(page);
+    const shape = await findShape(page);
+    const xOf = async () =>
+      (await readDeck(page)).positions.find(([id]) => id === shape.id)![1];
+    const before = Number(await xOf());
+
+    await page.touchscreen.tap(shape.x, shape.y);
+    await expect(overlay).toHaveAttribute("data-mode", "selected");
+    await expect(overlay).toBeFocused();
+
+    await swipe(client, shape, { x: -60, y: 0 });
+
+    await expect.poll(xOf).toBeLessThan(before - 40);
+    expect(await getScrollLeft(page)).toBe(0);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(xOf).toBe(before);
+  });
+
+  test("a swipe from another shape while editing text keeps the editing", async ({
+    page,
+  }) => {
+    const client = await page.context().newCDPSession(page);
+    const overlay = await open(page);
+    const shape = await findShape(page);
+    await page.touchscreen.tap(shape.x, shape.y);
+    await expect(overlay).toHaveAttribute("data-mode", "selected");
+    await page.touchscreen.tap(shape.x, shape.y);
+    await expect(overlay).toHaveAttribute("data-mode", "text");
+    const other = await page.evaluate((editedId) => {
+      for (let y = 180; y < 560; y += 10) {
+        for (let x = 300; x > 220; x -= 10) {
+          const id = document
+            .elementFromPoint(x, y)
+            ?.closest("[data-pptx-node-id]")
+            ?.getAttribute("data-pptx-node-id");
+          if (id && id !== editedId) return { id, x, y };
+        }
       }
-    }
-    throw new Error("No other shape in view");
-  }, shape.id);
-  const before = await readDeck(page);
+      throw new Error("No other shape in view");
+    }, shape.id);
+    const before = await readDeck(page);
 
-  await swipe(client, other, { x: -200, y: 0 });
-  await expect.poll(() => getScrollLeft(page)).toBeGreaterThan(100);
-  await expect(overlay).toHaveAttribute("data-mode", "text");
-  expect(await readDeck(page)).toEqual(before);
-});
+    await swipe(client, other, { x: -200, y: 0 });
+    await expect.poll(() => getScrollLeft(page)).toBeGreaterThan(100);
+    await expect(overlay).toHaveAttribute("data-mode", "text");
+    expect(await readDeck(page)).toEqual(before);
+  });
 
-test("a swipe across a table pans, and a tap edits the cell", async ({
-  page,
-}) => {
-  const { overlay, client } = await open(page, "table-borders.pptx");
-  const table = await findShape(page, "table");
+  test("a swipe across a table pans, and a tap edits the cell", async ({
+    page,
+  }) => {
+    const client = await page.context().newCDPSession(page);
+    const overlay = await open(page, "/editing.html?file=table-borders.pptx");
+    const table = await findShape(page, "table");
 
-  await swipe(client, table, { x: -200, y: 0 });
-  await expect.poll(() => getScrollLeft(page)).toBeGreaterThan(100);
-  await expect(overlay).toHaveAttribute("data-mode", "idle");
+    await swipe(client, table, { x: -200, y: 0 });
+    await expect.poll(() => getScrollLeft(page)).toBeGreaterThan(100);
+    await expect(overlay).toHaveAttribute("data-mode", "idle");
 
-  await page.touchscreen.tap(table.x, table.y);
-  await expect(overlay).toHaveAttribute("data-mode", "text");
+    await page.touchscreen.tap(table.x, table.y);
+    await expect(overlay).toHaveAttribute("data-mode", "text");
+  });
+
+  test("a long press selects the shape its menu acts on", async ({ page }) => {
+    const client = await page.context().newCDPSession(page);
+    const overlay = await open(page, `/slide-editor.html?file=${DECK}`);
+    const shape = await findShape(page);
+
+    await client.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: shape.x, y: shape.y }],
+    });
+    await expect(page.getByRole("menu", { name: "Shape" })).toBeVisible();
+    await expect(overlay).toHaveAttribute("data-mode", "selected");
+    await client.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  });
 });
