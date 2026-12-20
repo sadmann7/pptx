@@ -376,6 +376,7 @@ test("a table is toggled, not edited", async ({ page }) => {
   table = await findTable();
   await page.touchscreen.tap(table.x, table.y);
   await expect(getBar(page)).toContainText("0 selected");
+  table = await findTable();
   await page.touchscreen.tap(table.x, table.y);
   await expect(getBar(page)).toContainText("1 selected");
   await expect(overlay).toHaveAttribute("data-mode", "selected");
