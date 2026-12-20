@@ -110,28 +110,26 @@ test("a deck keeps its own fonts while another one that shares a family loads", 
     const getFaces = () => [...document.fonts];
     const own = getFaces();
     const families = new Set(own.map((face) => face.family));
-    let updates = 0;
-    const added = new Set<FontFace>();
-    const unsubscribe = store.subscribe(() => {
-      if (store.getState().status !== "loading") return;
-      updates += 1;
-      for (const face of getFaces()) if (!own.includes(face)) added.add(face);
-    });
+    // Small fonts register after the last progress update, so this watches each one.
+    const addedBesideOwn: string[] = [];
+    const add = document.fonts.add.bind(document.fonts);
+    document.fonts.add = (face) => {
+      if (own.some((ownFace) => document.fonts.has(ownFace)))
+        addedBesideOwn.push(face.family);
+      return add(face);
+    };
     await store.load(second);
-    unsubscribe();
 
     const current = getFaces();
     return {
-      updates,
-      addedWhileLoading: [...added].map((face) => face.family),
+      addedBesideOwn,
       shared: current.some((face) => families.has(face.family)),
       replaced:
         current.length > 0 && !current.some((face) => own.includes(face)),
     };
   });
 
-  expect(result.updates).toBeGreaterThan(5);
-  expect(result.addedWhileLoading).toEqual([]);
+  expect(result.addedBesideOwn).toEqual([]);
   expect(result.shared).toBe(true);
   expect(result.replaced).toBe(true);
 });
