@@ -40,14 +40,14 @@ async function open(page: Page, file = DECK) {
   return overlay;
 }
 
-// Every shape with a point in view that no other shape covers.
+// Every shape with a point in view that no other shape covers, away from its edges.
 function findShapes(page: Page): Promise<Shape[]> {
   return page.evaluate(() => {
     const overlay = document.querySelector("[data-presentation-selection]")!;
     const bounds = document
       .querySelector("[data-presentation-slide]")!
       .getBoundingClientRect();
-    const found = new Map<string, { id: string; x: number; y: number }>();
+    const found = new Map<string, [number, number][]>();
     for (let y = bounds.top + 4; y < bounds.bottom - 4; y += 4) {
       for (let x = bounds.left + 4; x < bounds.right - 4; x += 4) {
         const stack = document.elementsFromPoint(x, y);
@@ -56,10 +56,18 @@ function findShapes(page: Page): Promise<Shape[]> {
           .find((element) => !overlay.contains(element))
           ?.closest("[data-pptx-node-id]")
           ?.getAttribute("data-pptx-node-id");
-        if (id && !found.has(id)) found.set(id, { id, x, y });
+        if (id) found.set(id, [...(found.get(id) ?? []), [x, y]]);
       }
     }
-    return [...found.values()];
+    return [...found].map(([id, points]) => {
+      const cx = points.reduce((sum, [x]) => sum + x, 0) / points.length;
+      const cy = points.reduce((sum, [, y]) => sum + y, 0) / points.length;
+      const distance = ([x, y]: [number, number]) => Math.hypot(x - cx, y - cy);
+      const [x, y] = points.reduce((best, point) =>
+        distance(point) < distance(best) ? point : best,
+      );
+      return { id, x, y };
+    });
   });
 }
 
