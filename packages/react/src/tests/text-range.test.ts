@@ -142,12 +142,37 @@ describe("getActiveTextStyle", () => {
       fontFamily: "Arial",
       fontSize: null,
       align: "center",
+      list: null,
+      level: null,
+      lineSpacing: null,
+      spaceBefore: null,
+      spaceAfter: null,
     });
     expect(getActiveTextStyle(runs.slice(0, 1), paragraphs)).toMatchObject({
       underline: true,
       fontSize: 24,
     });
     expect(getActiveTextStyle([], paragraphs)).toBeNull();
+    container.remove();
+  });
+
+  it("nulls the paragraph values that differ and keeps the ones shared", () => {
+    const container = textContainer(
+      `<div data-pptx-p="0"><span data-pptx-r="0">A</span></div>`,
+    );
+    const runs = [container.querySelector<HTMLElement>("[data-pptx-r]")!];
+    const shared = { level: 1, lineSpacing: 1.5, spaceBefore: 6 };
+
+    expect(
+      getActiveTextStyle(
+        runs,
+        [],
+        [
+          { ...shared, list: "bullet", spaceAfter: 0 },
+          { ...shared, list: "number", spaceAfter: 12 },
+        ],
+      ),
+    ).toMatchObject({ ...shared, list: null, spaceAfter: null });
     container.remove();
   });
 });

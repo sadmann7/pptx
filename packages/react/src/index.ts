@@ -113,6 +113,7 @@ export type {
   NodeClipboard,
   NodeOrder,
   ParagraphAlign,
+  ParagraphList,
   ParagraphStyle,
   PasteNodesOperation,
   PresentationData,

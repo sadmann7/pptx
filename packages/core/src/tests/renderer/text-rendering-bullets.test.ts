@@ -85,17 +85,52 @@ describe("buAutoNum bullets", () => {
     expect(bullets).toEqual(["5. ", "6. ", "7. "]);
   });
 
-  // PowerPoint repeats startAt on every paragraph of a list starting at N and
-  // still renders N, N+1, N+2. The renderer restarts the counter on each startAt,
-  // so repeats give repeated numbers. This pins the current behavior.
-  it("restarts the counter whenever startAt is present (actual behavior)", async () => {
+  // PowerPoint repeats startAt on every paragraph of a list that sets it.
+  it("keeps counting when every paragraph repeats startAt", async () => {
     const p = (text: string) =>
       `<a:p><a:pPr><a:buAutoNum type="arabicPeriod" startAt="5"/></a:pPr><a:r><a:t>${text}</a:t></a:r></a:p>`;
     const element = await renderTextBox(p("one") + p("two"));
     const bullets = paragraphsOf(element).map(
       (para) => bulletOf(para)?.textContent,
     );
-    expect(bullets).toEqual(["5. ", "5. "]);
+    expect(bullets).toEqual(["5. ", "6. "]);
+  });
+
+  it("restarts nested numbers under each parent, and after plain text", async () => {
+    const p = (
+      lvl: number,
+      text: string,
+      marker = '<a:buAutoNum type="arabicPeriod"/>',
+    ) =>
+      `<a:p><a:pPr lvl="${lvl}">${marker}</a:pPr><a:r><a:t>${text}</a:t></a:r></a:p>`;
+    const element = await renderTextBox(
+      p(0, "a") +
+        p(1, "b") +
+        p(1, "c") +
+        p(0, "d") +
+        p(1, "e") +
+        p(0, "f", "<a:buNone/>") +
+        p(0, "g"),
+    );
+    expect(paragraphsOf(element).map((para) => para.textContent)).toEqual([
+      "1. a",
+      "1. b",
+      "2. c",
+      "2. d",
+      "1. e",
+      "f",
+      "1. g",
+    ]);
+  });
+
+  it("numbers a paragraph whose inherited marker is a character", async () => {
+    const element = await renderTextBox(
+      `<a:p><a:pPr><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:t>MARKER</a:t></a:r></a:p>`,
+      {
+        lstStyleXml: `<a:lstStyle><a:lvl1pPr><a:buChar char="•"/></a:lvl1pPr></a:lstStyle>`,
+      },
+    );
+    expect(paragraphsOf(element)[0].textContent).toBe("1. MARKER");
   });
 
   it.each([
@@ -150,13 +185,20 @@ describe("bullet suppression", () => {
   });
 
   it.each(["title", "ctrTitle", "subTitle"] as const)(
-    "suppresses bullets on %s placeholders",
+    "shows a paragraph's own bullet but no inherited one on %s placeholders",
     async (phType) => {
       const element = await renderTextBox(
-        `<a:p><a:pPr><a:buChar char="•"/></a:pPr><a:r><a:t>MARKER</a:t></a:r></a:p>`,
-        { nvPrXml: `<p:ph type="${phType}"/>` },
+        `<a:p><a:r><a:t>MARKER</a:t></a:r></a:p>
+         <a:p><a:pPr><a:buChar char="•"/></a:pPr><a:r><a:t>MARKER</a:t></a:r></a:p>`,
+        {
+          nvPrXml: `<p:ph type="${phType}"/>`,
+          lstStyleXml: `<a:lstStyle><a:lvl1pPr><a:buChar char="•"/></a:lvl1pPr></a:lstStyle>`,
+        },
       );
-      expect(paragraphsOf(element)[0].textContent).toBe("MARKER");
+      expect(paragraphsOf(element).map((p) => p.textContent)).toEqual([
+        "MARKER",
+        "• MARKER",
+      ]);
     },
   );
 
@@ -235,6 +277,18 @@ describe("hanging bullet gutter (marL + negative indent)", () => {
     // marL 457200 EMU = 48px.
     expect(parseFloat(bullet.style.width)).toBeCloseTo(48, 3);
     expect(parseFloat(paragraph.style.paddingLeft)).toBeCloseTo(48, 3);
+  });
+
+  it("puts the gutter on the right of a right-to-left paragraph", async () => {
+    const element = await renderTextBox(
+      `<a:p><a:pPr marL="457200" indent="-457200" algn="r" rtl="1"><a:buChar char="•"/></a:pPr><a:r><a:t>MARKER</a:t></a:r></a:p>`,
+    );
+    const paragraph = paragraphsOf(element)[0];
+    const bullet = bulletOf(paragraph)!;
+    expect(parseFloat(paragraph.style.paddingRight)).toBeCloseTo(48, 3);
+    expect(paragraph.style.paddingLeft).toBe("");
+    expect(bullet.style.position).toBe("absolute");
+    expect(parseFloat(bullet.style.right)).toBeCloseTo(0, 3);
   });
 
   it("uses an inline-block marker for centered paragraphs", async () => {

@@ -31,6 +31,23 @@ export function removeChild(element: Element): Element | null {
   return parent;
 }
 
+export function firstChildIn(
+  parent: Element,
+  localNames: ReadonlySet<string>,
+): Element | null {
+  for (const child of parent.children) {
+    if (localNames.has(child.localName)) return child;
+  }
+  return null;
+}
+
+export function childNamed(parent: Element, localName: string): Element | null {
+  for (const child of parent.children) {
+    if (child.localName === localName) return child;
+  }
+  return null;
+}
+
 export function setOrRemoveAttr(
   element: Element,
   name: string,
