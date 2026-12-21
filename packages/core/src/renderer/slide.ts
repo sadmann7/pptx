@@ -204,6 +204,7 @@ function resetTypography(container: HTMLElement): void {
   container.style.letterSpacing = "normal";
   container.style.textDecoration = "none";
   container.style.textTransform = "none";
+  container.style.textAlign = "start";
 }
 
 function temporarilyConnectForMeasurement(container: HTMLElement): () => void {
