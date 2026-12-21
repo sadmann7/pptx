@@ -38,6 +38,7 @@ function PresentationZoomSelect({
       }}
     >
       <SelectTrigger
+        aria-label="Zoom"
         size="sm"
         className={cn(
           "h-6 w-22 gap-1 rounded-md py-0 pr-1.5 pl-1.5 text-xs [&_svg:not([class*='size-'])]:size-3",
