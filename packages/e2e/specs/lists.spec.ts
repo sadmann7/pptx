@@ -477,6 +477,7 @@ test("keeps Enter pressed while a list change is still rendering", async ({
 });
 
 test("keeps a no-wrap box on one line through editing", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
   const overlay = await open(page);
   const line = page.locator('[data-pptx-node-id="5"] [data-pptx-p]');
   const height = (await line.boundingBox())!.height;
@@ -499,10 +500,11 @@ test("reaches the spacing menu from the keyboard", async ({ page }) => {
   const spacing = page
     .getByRole("toolbar", { name: "Edit presentation" })
     .getByRole("button", { name: "Line and paragraph spacing" });
-  await expect(async () => {
+  const getIsFocused = () =>
+    spacing.evaluate((button) => button === document.activeElement);
+  for (let step = 0; step < 40 && !(await getIsFocused()); step++)
     await page.keyboard.press("ArrowRight");
-    await expect(spacing).toBeFocused({ timeout: 50 });
-  }).toPass();
+  await expect(spacing).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("menuitemradio", { name: "0.9" })).toBeVisible();
+  await expect(page.getByRole("menuitemradio", { name: "1.5" })).toBeVisible();
 });

@@ -537,6 +537,14 @@ export function restoreMarkers(
     // Chrome's select-all drops the selection when it starts at a selectable marker.
     marker.style.userSelect = "none";
     if (paragraph.firstChild !== marker) paragraph.prepend(marker);
+    // Chrome cuts off an IME composition that starts right after an absolute marker.
+    if (template.style.position === "absolute") {
+      const isInline =
+        paragraph === activeParagraph && !getParagraphText(paragraph);
+      marker.style.position = isInline ? "static" : "absolute";
+      marker.style.display = "inline-block";
+      marker.style.marginInlineStart = isInline ? `-${marker.style.width}` : "";
+    }
   }
   updateListMarkers(container, activeParagraph);
 }

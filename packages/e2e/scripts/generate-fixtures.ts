@@ -340,7 +340,7 @@ async function buildLists(): Promise<ArrayBuffer> {
         ),
         listBox(
           5,
-          4572000,
+          4343400,
           listParagraph(
             "One long line that runs past the right edge of its text box because wrapping is off",
           ),
