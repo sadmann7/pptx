@@ -95,12 +95,17 @@ const UNBULLETED_PLACEHOLDERS = new Set([
   "subTitle",
 ]);
 
+// PowerPoint spaces single lines at about 1.2 times the font size. CSS gets a unitless
+// number, since a percentage resolves once and larger runs inside would overlap.
+export const SINGLE_LINE_HEIGHT = 1.2;
+
 export interface MergedParagraphStyle {
   align?: string;
   rtl?: boolean;
   marginLeft?: number;
   textIndent?: number;
   defaultTabSize?: number;
+  // A multiple of single spacing, or points when absolute.
   lineHeight?: string;
   // Set for spcPts line spacing, which needs per-line wrappers for CJK fonts.
   lineHeightAbsolute?: boolean;
@@ -142,9 +147,6 @@ export function mergeParagraphProps(
   const defTabSz = pPr.numAttr("defTabSz");
   if (defTabSz !== undefined) target.defaultTabSize = emuToPx(defTabSz);
 
-  // spcPct 100000 is single spacing. Line height must be unitless: a percentage
-  // is resolved once against the parent's font-size and inherited as fixed px,
-  // so larger runs inside would overlap.
   const lnSpc = pPr.child("lnSpc");
   if (lnSpc.exists()) {
     const spcPct = lnSpc.child("spcPct");

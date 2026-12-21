@@ -12,6 +12,7 @@ import { updateListMarkers } from "./list-marker";
 import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
 import type { MergedParagraphStyle } from "./paragraph-style";
 import {
+  SINGLE_LINE_HEIGHT,
   findStyleAtLevel,
   getParagraphFontSize,
   mergeParagraphStyle,
@@ -444,6 +445,17 @@ interface RenderTextBodyOptions {
   compactSingleLineSpacing?: boolean;
 }
 
+// Undefined for single spacing, which is the font's own line height.
+function getLineHeight(
+  { lineHeight, lineHeightAbsolute }: MergedParagraphStyle,
+  reduction: number,
+): string | undefined {
+  if (lineHeight === undefined) return undefined;
+  const value = Number.parseFloat(lineHeight) * (1 - reduction);
+  if (lineHeightAbsolute) return `${Number(value.toFixed(2))}pt`;
+  return value === 1 ? undefined : (value * SINGLE_LINE_HEIGHT).toFixed(3);
+}
+
 // Styles merge from presentation defaults through master, layout, and shape lstStyle to paragraph pPr and run rPr.
 export function renderTextBody(
   textBody: TextBody,
@@ -527,18 +539,9 @@ export function renderTextBody(
     if (merged.textIndent !== undefined) {
       paraDiv.style.textIndent = `${merged.textIndent}px`;
     }
-    let effectiveLineHeight = merged.lineHeight ?? options?.defaultLineHeight;
+    let effectiveLineHeight = getLineHeight(merged, lnSpcReduction);
+    effectiveLineHeight ??= options?.defaultLineHeight;
     if (effectiveLineHeight) {
-      if (lnSpcReduction > 0) {
-        const parsed = parseFloat(effectiveLineHeight);
-        if (!isNaN(parsed)) {
-          if (effectiveLineHeight.includes("pt")) {
-            effectiveLineHeight = `${(parsed * (1 - lnSpcReduction)).toFixed(2)}pt`;
-          } else {
-            effectiveLineHeight = `${(parsed * (1 - lnSpcReduction)).toFixed(3)}`;
-          }
-        }
-      }
       if (options?.isVerticalText && !merged.lineHeightAbsolute) {
         effectiveLineHeight = "1";
       } else if (isSingleLineAutoFitParagraph && merged.lineHeightAbsolute) {

@@ -211,3 +211,25 @@ it.each<ParagraphStyle>([
   ).rejects.toThrow("invalid");
   expect(pres.sourcePackage!.getDirtyPaths().size).toBe(0);
 });
+
+it("saves line feeds in typed text as line breaks", async () => {
+  const pres = await open(shape(p()));
+  await applyEdit(pres, {
+    type: "setTextBody",
+    slideId: pres.slides[0].id,
+    nodeId: "2",
+    paragraphs: [
+      {
+        sourceParagraphIndex: 0,
+        runs: [{ text: "One\nTwo", sourceRun: [0, 0] }],
+      },
+    ],
+  });
+  const reopened = await reopen(pres);
+  const { textBody } = reopened.slides[0].nodes[0] as ShapeNodeData;
+  expect(textBody!.paragraphs[0].runs.map((run) => run.text)).toEqual([
+    "One",
+    "\n",
+    "Two",
+  ]);
+});

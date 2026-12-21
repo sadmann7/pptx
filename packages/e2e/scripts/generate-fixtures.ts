@@ -338,6 +338,13 @@ async function buildLists(): Promise<ArrayBuffer> {
           listParagraph("תפוחים", rtl, "he-IL") +
             listParagraph("אגסים", rtl, "he-IL"),
         ),
+        listBox(
+          5,
+          4572000,
+          listParagraph(
+            "One long line that runs past the right edge of its text box because wrapping is off",
+          ),
+        ).replace('wrap="square"', 'wrap="none"'),
       ].join("\n"),
     ],
     contentTypesXml: contentTypesXml(1),

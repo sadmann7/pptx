@@ -129,7 +129,7 @@ describe("bodyPr normAutofit", () => {
     );
     const [paragraph] = paragraphsOf(container);
     // 1.0 single spacing reduced by 20%.
-    expect(parseFloat(paragraph.style.lineHeight)).toBeCloseTo(0.8, 3);
+    expect(parseFloat(paragraph.style.lineHeight)).toBeCloseTo(0.96, 3);
   });
 
   it("scales bullets along with the text", async () => {

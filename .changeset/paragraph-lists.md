@@ -10,3 +10,5 @@ While editing text, Tab and Shift+Tab change the indent level (they still move b
 Nested numbers restart under each parent, right-to-left lists keep their markers on the right, and titles show bullets set on their own paragraphs.
 
 Text with no alignment of its own no longer takes the page's, so thumbnails inside a button stop centering it.
+
+Line spacing set as a percentage now matches PowerPoint, where single spacing is about 1.2 times the font size. Lines used to sit too close together, so text in decks that set it takes more room. A line break typed inside a paragraph is saved as `a:br`, where it used to collapse into a space.

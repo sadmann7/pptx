@@ -396,3 +396,113 @@ test("the playground's toolbar makes, indents and spaces a list", async ({
     .click();
   await expect(page.getByRole("menuitemradio", { name: "1.5" })).toBeChecked();
 });
+
+test("composes text in a new item", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium can script an IME");
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 0, LINE_END);
+  await page.keyboard.press("Enter");
+  const ime = await page.context().newCDPSession(page);
+  for (const text of ["n", "ni", "に"]) {
+    await ime.send("Input.imeSetComposition", {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    });
+  }
+  await ime.send("Input.insertText", { text: "日" });
+  await expect
+    .poll(() => readLines(page, "3"))
+    .toEqual(["1.|First", "2.|日", ">a.|Nested", "3.|Second"]);
+});
+
+test("Enter over several items leaves a split that undoes", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 0, LINE_START);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect
+    .poll(() => page.evaluate(() => String(window.getSelection())))
+    .toContain("Nested");
+  const before = await readModel(page, "3");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => readModel(page, "3")).toHaveLength(2);
+  expect((await readModel(page, "3"))[0]).toBe("F");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => readModel(page, "3")).toEqual(before);
+});
+
+test("retypes a whole list", async ({ page }) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 0, LINE_START);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("New");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Two");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => readLines(page, "3")).toEqual(["1.|New", "2.|Two"]);
+});
+
+test("keeps Enter pressed while a list change is still rendering", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "2", 2, LINE_END);
+  // Runs once the change has replaced the text and before editing resumes.
+  await page.evaluate(() => {
+    const slide = document.querySelector("[data-presentation-slide]")!;
+    const text = document.activeElement!;
+    new MutationObserver((_, observer) => {
+      if (text.isConnected) return;
+      observer.disconnect();
+      for (const key of ["!", "Enter", "x"]) {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+    }).observe(slide, { childList: true, subtree: true });
+  });
+  await page.keyboard.press("ControlOrMeta+Shift+Digit7");
+  await expect
+    .poll(() => readLines(page, "2"))
+    .toEqual(["•|Apples", ">–|Green", "1.|Pears!", "2.|x"]);
+});
+
+test("keeps a no-wrap box on one line through editing", async ({ page }) => {
+  const overlay = await open(page);
+  const line = page.locator('[data-pptx-node-id="5"] [data-pptx-p]');
+  const height = (await line.boundingBox())!.height;
+  await editLine(page, overlay, "5", 0, LINE_END);
+  expect((await line.boundingBox())!.height).toBeCloseTo(height, 0);
+  await page.keyboard.press("Escape");
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+  expect((await line.boundingBox())!.height).toBeCloseTo(height, 0);
+});
+
+test("reaches the spacing menu from the keyboard", async ({ page }) => {
+  await page.goto("/slide-editor.html?file=lists.pptx");
+  await page.waitForFunction(() => window.__editingReady === true);
+  const overlay = page.locator("[data-presentation-selection]");
+  await overlay.focus();
+  await page.keyboard.press("Tab");
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+
+  await page.keyboard.press("Alt+F10");
+  const spacing = page
+    .getByRole("toolbar", { name: "Edit presentation" })
+    .getByRole("button", { name: "Line and paragraph spacing" });
+  await expect(async () => {
+    await page.keyboard.press("ArrowRight");
+    await expect(spacing).toBeFocused({ timeout: 50 });
+  }).toPass();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "0.9" })).toBeVisible();
+});

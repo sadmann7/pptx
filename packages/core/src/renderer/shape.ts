@@ -32,6 +32,7 @@ import { RenderContext } from "./context";
 import { PPTX_ATTRS } from "./dom-attributes";
 import { cssFontFamilyStack, resolveThemeFontStack } from "./font";
 import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
+import { SINGLE_LINE_HEIGHT } from "./paragraph-style";
 import {
   getFocusedGradientStops,
   resolveColor,
@@ -89,23 +90,6 @@ function visibleTextLength(textBody: TextBody): number {
 function isShortImplicitSingleLineLabel(textBody: TextBody): boolean {
   const length = visibleTextLength(textBody);
   return length > 0 && length <= IMPLICIT_SINGLE_LINE_LABEL_MAX_CHARS;
-}
-
-function visibleParagraphCount(textBody: TextBody): number {
-  return textBody.paragraphs.filter((paragraph) =>
-    paragraph.runs.some((run) => run.text != null && run.text.length > 0),
-  ).length;
-}
-
-function hasExplicitParagraphSpacing(textBody: TextBody): boolean {
-  return textBody.paragraphs.some((paragraph) => {
-    const pPr = paragraph.properties;
-    return (
-      pPr?.child("lnSpc").exists() ||
-      pPr?.child("spcBef").exists() ||
-      pPr?.child("spcAft").exists()
-    );
-  });
 }
 
 function paragraphHasBullet(
@@ -2607,7 +2591,9 @@ export function renderShape(
         needsDynamicAutofit = true;
         if (lnSpcReduction > 0) {
           const lnFactor = 1 - lnSpcReduction / 100000;
-          textContainer.style.lineHeight = `${lnFactor}`;
+          textContainer.style.lineHeight = (
+            lnFactor * SINGLE_LINE_HEIGHT
+          ).toFixed(3);
         }
       }
       // spAutoFit asks PowerPoint to grow the shape, but the absolutely positioned
@@ -2759,34 +2745,17 @@ export function renderShape(
               ...(fontRefColor ? { fontRefColor } : {}),
               ...(isVerticalText ? { isVerticalText } : {}),
               ...(hasSpAutoFit && !hasNormAutofit
-                ? (() => {
-                    const paragraphCount = visibleParagraphCount(node.textBody);
-                    const hasExplicitSpacing = hasExplicitParagraphSpacing(
-                      node.textBody,
-                    );
-                    const shouldUseOfficeWrappedLineHeight =
-                      !hasExplicitSpacing &&
-                      textWrap !== "none" &&
-                      (paragraphCount > 1 ||
-                        visibleTextLength(node.textBody) >
-                          IMPLICIT_SINGLE_LINE_LABEL_MAX_CHARS);
-
-                    return {
-                      trimOuterParagraphSpacing: true,
-                      ...(isSingleLineSpAutoFit &&
-                      !isVerticalText &&
-                      (textWrap === "none" || hasCenteredParagraphs)
-                        ? {
-                            compactSingleLineSpacing: true,
-                            defaultLineHeight: "1",
-                          }
-                        : shouldUseOfficeWrappedLineHeight
-                          ? {
-                              defaultLineHeight: "1.1",
-                            }
-                          : {}),
-                    };
-                  })()
+                ? {
+                    trimOuterParagraphSpacing: true,
+                    ...(isSingleLineSpAutoFit &&
+                    !isVerticalText &&
+                    (textWrap === "none" || hasCenteredParagraphs)
+                      ? {
+                          compactSingleLineSpacing: true,
+                          defaultLineHeight: "1",
+                        }
+                      : {}),
+                  }
                 : {}),
             }
           : undefined;

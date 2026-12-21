@@ -9,6 +9,7 @@ import {
   getTextPosition,
   getTextRange,
   readBackTextBody,
+  replaceTextRange,
 } from "../selection/text-range";
 
 function textContainer(html: string): HTMLElement {
@@ -232,5 +233,57 @@ describe("readBackTextBody", () => {
       { sourceParagraphIndex: 2, runs: [{ text: "End", sourceRun: [2, 0] }] },
     ]);
     container.remove();
+  });
+});
+
+describe("replaceTextRange", () => {
+  const paragraphs = [
+    {
+      sourceParagraphIndex: 0,
+      runs: [
+        { text: "Red ", sourceRun: [0, 0] as [number, number] },
+        { text: "apples", sourceRun: [0, 1] as [number, number] },
+      ],
+    },
+    {
+      sourceParagraphIndex: 1,
+      runs: [{ text: "Pears", sourceRun: [1, 0] as [number, number] }],
+    },
+  ];
+
+  it("joins what is left around the range and splits it at each line", () => {
+    const range = {
+      start: { paragraphIndex: 0, offset: 6 },
+      end: { paragraphIndex: 1, offset: 2 },
+    };
+    expect(replaceTextRange(paragraphs, range, ["", ""])).toEqual({
+      paragraphs: [
+        {
+          sourceParagraphIndex: 0,
+          runs: [
+            { text: "Red ", sourceRun: [0, 0] },
+            { text: "ap", sourceRun: [0, 1] },
+          ],
+        },
+        {
+          sourceParagraphIndex: 0,
+          runs: [{ text: "ars", sourceRun: [1, 0] }],
+        },
+      ],
+      caret: { paragraphIndex: 1, offset: 0 },
+    });
+  });
+
+  it("keeps a run to type into in the empty paragraphs it leaves", () => {
+    const range = {
+      start: { paragraphIndex: 0, offset: 0 },
+      end: { paragraphIndex: 1, offset: 5 },
+    };
+    const result = replaceTextRange(paragraphs, range, ["", "x"]);
+    expect(result.paragraphs.map((paragraph) => paragraph.runs)).toEqual([
+      [{ text: "", sourceRun: [0, 0] }],
+      [{ text: "x", sourceRun: [0, 0] }],
+    ]);
+    expect(result.caret).toEqual({ paragraphIndex: 1, offset: 1 });
   });
 });

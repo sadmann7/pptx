@@ -3,6 +3,7 @@ import type {
   ParagraphList,
   ResolvedParagraphStyle,
   SetTextBodyParagraph,
+  SetTextBodyRun,
   ShapeNodeData,
   SlideNode,
   TableCellAddress,
@@ -442,6 +443,61 @@ function readRunsFromParagraphElement(
   }
 
   return runs;
+}
+
+function sliceRuns(
+  runs: SetTextBodyRun[],
+  start: number,
+  end: number,
+): SetTextBodyRun[] {
+  let position = 0;
+  const sliced = runs.flatMap((run) => {
+    const text = run.text.slice(
+      Math.max(0, start - position),
+      Math.max(0, end - position),
+    );
+    position += run.text.length;
+    return text ? [{ ...run, text }] : [];
+  });
+  return sliced.length > 0
+    ? sliced
+    : [{ text: "", sourceRun: runs[0]?.sourceRun }];
+}
+
+/** Replaces a range with lines of text, each after the first in a paragraph of its own. */
+export function replaceTextRange(
+  paragraphs: SetTextBodyParagraph[],
+  { start, end }: TextRange,
+  lines: string[],
+): { paragraphs: SetTextBodyParagraph[]; caret: TextPosition } {
+  const first = paragraphs[start.paragraphIndex];
+  const last = paragraphs[end.paragraphIndex];
+  const before = sliceRuns(first.runs, 0, start.offset);
+  const after = sliceRuns(last.runs, end.offset, Infinity);
+  const { sourceRun } = before[before.length - 1];
+
+  const inserted = lines.map((line, index) => {
+    const runs = [
+      ...(index === 0 ? before : []),
+      { text: line, sourceRun },
+      ...(index === lines.length - 1 ? after : []),
+    ];
+    const visible = runs.filter((run) => run.text);
+    return { ...first, runs: visible.length > 0 ? visible : runs.slice(0, 1) };
+  });
+  return {
+    paragraphs: [
+      ...paragraphs.slice(0, start.paragraphIndex),
+      ...inserted,
+      ...paragraphs.slice(end.paragraphIndex + 1),
+    ],
+    caret: {
+      paragraphIndex: start.paragraphIndex + lines.length - 1,
+      offset:
+        lines[lines.length - 1].length +
+        (lines.length === 1 ? start.offset : 0),
+    },
+  };
 }
 
 export function getMarker(paragraph: Element): HTMLElement | null {

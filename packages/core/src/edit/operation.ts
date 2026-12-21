@@ -893,7 +893,16 @@ function applySetTextBody(
       return rPr;
     }
 
-    for (const opRun of opPara.runs) {
+    // A line feed inside `a:t` shows as a space, so each one becomes an `a:br`.
+    const opRuns = opPara.runs.flatMap((run) =>
+      run.text.includes("\n")
+        ? run.text
+            .split(/(\n)/)
+            .filter(Boolean)
+            .map((text) => ({ ...run, text }))
+        : [run],
+    );
+    for (const opRun of opRuns) {
       let rPrElement: Element | null = null;
       if (opRun.sourceRun) {
         const [srcPI, srcRI] = opRun.sourceRun;

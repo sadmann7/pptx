@@ -891,6 +891,18 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [isExpanded]);
 
+  React.useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "F10" || !event.altKey) return;
+      event.preventDefault();
+      rowRef.current
+        ?.querySelector<HTMLElement>("button:not([disabled])")
+        ?.focus();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const isReady = status === "ready" && slideId != null;
   const hasText = textStyle != null;
   const shapes = nodes.filter((node) => node.nodeType === "shape");
