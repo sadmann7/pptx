@@ -152,6 +152,7 @@ import {
   PresentationIcon,
   Redo2Icon,
   ShapesIcon,
+  SquareDashedMousePointerIcon,
   StrikethroughIcon,
   TableCellsMergeIcon,
   TableCellsSplitIcon,
@@ -372,6 +373,7 @@ export function PresentationEditor({
                 </PresentationSlide>
               </PresentationViewport>
             </CanvasContextMenu>
+            <MultiSelectBar />
             {floatingToolbar && <FloatingToolbar store={store} />}
           </PresentationContent>
         </Presentation>
@@ -1636,6 +1638,7 @@ function SortableThumbnailList({
   return (
     <ContextMenu
       onOpenChange={(open, { event, reason }) => {
+        if (open && event.type === "touchstart") ignoreLift(event.target);
         setIsMenuOpen(open);
         if (open && !isMenuOpen) {
           // Like PowerPoint, right-clicking a thumbnail selects it, and it
@@ -1810,7 +1813,11 @@ function SlideMenuContent({
   }
 
   return (
-    <ContextMenuContent aria-label="Slide" className="w-44" {...props}>
+    <ContextMenuContent
+      aria-label="Slide"
+      className="w-44 pointer-coarse:**:[[role=menuitem]]:min-h-11"
+      {...props}
+    >
       <ContextMenuItem
         onClick={() => run(() => actions.add(slideId ?? undefined))}
       >
@@ -1921,6 +1928,7 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
     nodes,
     anchor,
     drawTool,
+    isMultiSelect,
     textStyle,
     setTextStyle,
     setParagraphStyle,
@@ -1938,6 +1946,8 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
   const isOpen =
     anchor !== null &&
     drawTool === null &&
+    // It would cover the shapes left to tap.
+    !isMultiSelect &&
     (mode === "selected" || isTextMode) &&
     (hasShapeTools || textStyle !== null);
 
@@ -2052,6 +2062,86 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
   );
 }
 
+// Below the slide rather than over it, so no shape hides behind it at any zoom.
+function MultiSelectBar() {
+  const { nodes, isMultiSelect, setMultiSelect, duplicate, remove } =
+    useSelection();
+  if (!isMultiSelect) return null;
+
+  const isEmpty = nodes.length === 0;
+  const buttonClassName =
+    "any-pointer-coarse:h-11 any-pointer-coarse:min-w-11 any-pointer-coarse:px-2 sm:any-pointer-coarse:px-3 any-pointer-coarse:text-sm";
+
+  function run(action: () => Promise<unknown>) {
+    action().catch(onEditError);
+  }
+
+  return (
+    <PresentationControls
+      render={
+        <Toolbar
+          aria-label="Selected shapes"
+          className="flex-nowrap justify-end border-t p-1.5"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setMultiSelect(false);
+          }}
+        />
+      }
+    >
+      <span className="mr-auto truncate pl-2 text-sm tabular-nums max-[22rem]:pl-1 max-[22rem]:text-xs">
+        {`${nodes.length} selected`}
+      </span>
+      <ToolbarButton
+        disabled={isEmpty}
+        onClick={() => run(duplicate)}
+        render={
+          <Button variant="ghost" size="sm" className={buttonClassName} />
+        }
+      >
+        Duplicate
+      </ToolbarButton>
+      <ToolbarButton
+        disabled={isEmpty}
+        onClick={() => run(remove)}
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              buttonClassName,
+              "text-destructive hover:text-destructive",
+            )}
+          />
+        }
+      >
+        Delete
+      </ToolbarButton>
+      <ToolbarButton
+        onClick={() => setMultiSelect(false)}
+        render={<Button size="sm" className={buttonClassName} />}
+      >
+        Done
+      </ToolbarButton>
+    </PresentationControls>
+  );
+}
+
+// The menu can shift under the holding finger to fit the screen, and lifting
+// it would then click the item there.
+function ignoreLift(target: EventTarget | null) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  target?.addEventListener(
+    "touchend",
+    (event) => {
+      event.preventDefault();
+      controller.abort();
+    },
+    { signal, passive: false },
+  );
+  target?.addEventListener("touchcancel", () => controller.abort(), { signal });
+}
+
 interface CanvasContextMenuProps {
   store: PresentationStore;
   children: React.ReactNode;
@@ -2070,6 +2160,9 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
     remove,
     reorder,
     clear,
+    anchor,
+    isMultiSelect,
+    setMultiSelect,
   } = useSelection();
   const actions = useSlideActions(store);
   const returnFocusRef = React.useRef<HTMLElement | null>(null);
@@ -2078,6 +2171,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
   const [isShapeMenu, setIsShapeMenu] = React.useState(false);
   const [isTextMenu, setIsTextMenu] = React.useState(false);
   const [isTableMenu, setIsTableMenu] = React.useState(false);
+  const [isMultiSelectMenu, setIsMultiSelectMenu] = React.useState(false);
   const textNode =
     nodes.length === 1 &&
     (nodes[0]?.nodeType === "shape" || nodes[0]?.nodeType === "table")
@@ -2092,13 +2186,25 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
     <ContextMenu
       // A long press can open the menu without a `contextmenu` event, or with
       // one and then again from the menu's own timer.
-      onOpenChange={(open, { event }) => {
+      onOpenChange={(open, { event, cancel }) => {
+        // A slow drag also counts as a long press until the finger is well away.
+        const isDragging =
+          mode === "move" ||
+          // The box shows only once the finger has moved; the mode starts on press.
+          (isMultiSelect &&
+            document.querySelector("[data-presentation-marquee]") !== null);
+        if (open && isDragging) {
+          cancel();
+          return;
+        }
+        if (open && event.type === "touchstart") ignoreLift(event.target);
         const wasOpen = isOpenRef.current;
         isOpenRef.current = open;
         if (!open || wasOpen) return;
         setIsShapeMenu(nodes.length > 0 || mode === "text");
         setIsTextMenu(mode === "text");
         setIsTableMenu(cell !== null);
+        setIsMultiSelectMenu(isMultiSelect);
         // Text being edited gets its caret back; otherwise the overlay, for shortcuts.
         const overlay =
           mode === "text"
@@ -2120,7 +2226,10 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
           // Pressing outside only closes the menu, keeping the selection and text editing.
           portalProps={{ render: <div data-presentation-controls="" /> }}
           aria-label="Shape"
-          className={isTableMenu ? "w-48" : "w-44"}
+          className={cn(
+            "pointer-coarse:**:[[role=menuitem]]:min-h-11",
+            isTableMenu ? "w-48" : "w-44",
+          )}
           // An edit can replace the text the menu opened on; the editor refocuses it then.
           finalFocus={() =>
             returnFocusRef.current?.isConnected &&
@@ -2182,6 +2291,19 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
               <ContextMenuSeparator />
             </>
           )}
+          {!isMultiSelectMenu && (
+            <ContextMenuItem
+              onClick={() => {
+                const overlay = anchor?.contextElement;
+                if (overlay instanceof HTMLElement)
+                  returnFocusRef.current = overlay;
+                setMultiSelect(true);
+              }}
+            >
+              <SquareDashedMousePointerIcon />
+              Select multiple
+            </ContextMenuItem>
+          )}
           <ContextMenuItem onClick={() => run(duplicate)}>
             <CopyPlusIcon />
             Duplicate
@@ -2193,7 +2315,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
             </ContextMenuSubTrigger>
             <ContextMenuSubContent
               data-presentation-controls=""
-              className="w-44"
+              className="w-44 pointer-coarse:**:[[role=menuitem]]:min-h-11"
             >
               {ARRANGE.map(({ order, label }) => (
                 <ContextMenuItem

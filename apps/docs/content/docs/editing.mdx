@@ -44,6 +44,36 @@ Undo and redo shortcuts are off by default to avoid conflicts with your app. Ena
 
 On a touch screen, swiping scrolls the slide. Tap a shape to select it, then drag it to move it, or tap it again to edit its text.
 
+## Selecting several shapes by touch
+
+On a phone or tablet there is no <Kbd>Shift</Kbd> to hold, so turn on multi-select from a button or menu item:
+
+```tsx
+import { Presentation, useSelection } from "@diceui/pptx";
+
+function MultiSelectBar() {
+  const { nodes, isMultiSelect, setMultiSelect, duplicate, remove } =
+    useSelection();
+
+  return (
+    <Presentation.Controls>
+      {isMultiSelect ? (
+        <>
+          <span>{nodes.length} selected</span>
+          <button onClick={() => void duplicate()}>Duplicate</button>
+          <button onClick={() => void remove()}>Delete</button>
+          <button onClick={() => setMultiSelect(false)}>Done</button>
+        </>
+      ) : (
+        <button onClick={() => setMultiSelect(true)}>Select multiple</button>
+      )}
+    </Presentation.Controls>
+  );
+}
+```
+
+In multi-select, a tap adds or removes a shape, dragging a selected shape moves them all, and a drag from anywhere else draws a selection box. Two fingers scroll the slide. `setMultiSelect(false)`, <Kbd>Escape</Kbd>, or a slide change ends it and clears the selection; editing text or drawing a shape ends it too. The overlay announces the count to screen readers, so the bar doesn't need a live region.
+
 ## Snapping
 
 Moving and resizing snap to the slide and to other shapes. Hold <Kbd>Alt</Kbd>, or <Kbd>Cmd</Kbd> on macOS, while dragging to place a shape freely.
@@ -324,6 +354,7 @@ The hook also returns:
 
 - `mode`, `anchor`, `nodeIds`, and `nodes` for the current selection
 - `select`, `clear`, `duplicate`, `remove`, and `reorder` to change it
+- `isMultiSelect` and `setMultiSelect` to [select several shapes by touch](#selecting-several-shapes-by-touch)
 - `editText(nodeId, cell?)` to start editing a shape's text or a table cell
 - `insertTextBox`, `insertShape`, and `insertTable` to add content
 - `cell`, `cellRange`, `changeTable`, and `setTableCellStyle` for tables
