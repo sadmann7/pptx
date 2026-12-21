@@ -30,6 +30,7 @@ function Toolbar() {
     textStyle,
     setTextStyle,
     setParagraphStyle,
+    changeIndent,
     insertTextBox,
     insertTable,
     changeTable,
@@ -59,6 +60,29 @@ function Toolbar() {
         onClick={() => void setParagraphStyle({ align: "left" })}
       >
         Left
+      </button>
+      <button
+        type="button"
+        data-testid="bullets"
+        onClick={() => void setParagraphStyle({ list: "bullet" })}
+      >
+        Bullets
+      </button>
+      <button
+        type="button"
+        data-testid="indent"
+        onClick={() => void changeIndent(1)}
+      >
+        Indent
+      </button>
+      <button
+        type="button"
+        data-testid="spacing"
+        onClick={() =>
+          void setParagraphStyle({ lineSpacing: 1.5, spaceAfter: 12 })
+        }
+      >
+        Spacing
       </button>
       <button
         type="button"
@@ -118,6 +142,9 @@ function Toolbar() {
           cell,
           cellRange,
           bold: textStyle?.bold ?? null,
+          list: textStyle?.list ?? null,
+          level: textStyle?.level ?? null,
+          lineSpacing: textStyle?.lineSpacing ?? null,
         })}
       </output>
       {createPortal(

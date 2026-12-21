@@ -858,11 +858,22 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function syncMarkers(container: HTMLElement): void {
-      const anchor = window.getSelection()?.anchorNode ?? null;
+      const selection = window.getSelection();
+      const anchor = selection?.anchorNode ?? null;
       const active = getParagraphElements(container).find(
         (paragraph) => anchor && paragraph.contains(anchor),
       );
       restoreMarkers(container, markersRef.current, active ?? null);
+
+      // Home puts Firefox's caret inside the marker.
+      const marker = active && getMarker(active);
+      if (active && selection?.isCollapsed && marker?.contains(anchor)) {
+        const point = getDomPoint(container, {
+          paragraphIndex: getParagraphElements(container).indexOf(active),
+          offset: 0,
+        });
+        if (point) selection.collapse(...point);
+      }
     }
 
     function endTextEditing(container: HTMLElement): void {

@@ -1,0 +1,398 @@
+/**
+ * Editing lists as people do: splitting, joining and indenting paragraphs in the
+ * browser's own editing pipeline, which happy-dom doesn't have.
+ */
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+const LINE_START = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
+const LINE_END = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
+
+async function open(page: Page, file = "lists.pptx") {
+  await page.goto(`/editing.html?file=${file}`);
+  await page.waitForFunction(() => window.__editingReady === true);
+  const overlay = page.locator("[data-presentation-selection]");
+  await expect(overlay).toBeVisible();
+  return overlay;
+}
+
+// What the slide shows: each paragraph's marker, text and indent level.
+function readLines(page: Page, nodeId: string) {
+  return page
+    .locator(`[data-pptx-node-id="${nodeId}"] [data-pptx-p]`)
+    .evaluateAll((paragraphs) =>
+      paragraphs.map((paragraph) => {
+        const marker = paragraph.querySelector("[data-pptx-bullet]");
+        const level = Number(paragraph.getAttribute("data-pptx-level") ?? 0);
+        const text = (paragraph.textContent ?? "")
+          .slice(marker?.textContent?.length ?? 0)
+          .replace(/\u200b/g, "");
+        return `${">".repeat(level)}${(marker?.textContent ?? "").trim()}|${text}`;
+      }),
+    );
+}
+
+// What the deck stores, by paragraph.
+function readModel(page: Page, nodeId: string) {
+  return page.evaluate((id) => {
+    const node = window
+      .__editStore!.getActiveSlide()!
+      .nodes.find((candidate) => candidate.id === id) as unknown as {
+      textBody: {
+        paragraphs: { level: number; runs: { text: string }[] }[];
+      };
+    };
+    return node.textBody.paragraphs.map(
+      ({ level, runs }) =>
+        `${">".repeat(level)}${runs.map((run) => run.text).join("")}`,
+    );
+  }, nodeId);
+}
+
+async function editLine(
+  page: Page,
+  overlay: Locator,
+  nodeId: string,
+  line: number,
+  edge: string,
+) {
+  const node = page.locator(`[data-pptx-node-id="${nodeId}"]`);
+  const box = (await node.boundingBox())!;
+  await page.mouse.click(box.x + 4, box.y + box.height - 4);
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+  await page.keyboard.press("Enter");
+  await expect(overlay).toHaveAttribute("data-mode", "text");
+  const run = node.locator("[data-pptx-p]").nth(line).locator("[data-pptx-r]");
+  const text = (await run.first().boundingBox())!;
+  await page.mouse.click(text.x + text.width / 2, text.y + text.height / 2);
+  await page.keyboard.press(edge);
+}
+
+test("shows the lists a deck already has", async ({ page }) => {
+  await open(page);
+  expect(await readLines(page, "2")).toEqual([
+    "•|Apples",
+    ">–|Green",
+    "•|Pears",
+  ]);
+  expect(await readLines(page, "3")).toEqual([
+    "1.|First",
+    ">a.|Nested",
+    "2.|Second",
+  ]);
+});
+
+test("Enter starts a new item, Tab nests it, and undo takes them back", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 0, LINE_END);
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("New item");
+  await expect
+    .poll(() => readLines(page, "3"))
+    .toEqual(["1.|First", "2.|New item", ">a.|Nested", "3.|Second"]);
+
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(() => readModel(page, "3"))
+    .toEqual(["First", ">New item", ">Nested", "Second"]);
+  await expect(overlay).toHaveAttribute("data-mode", "text");
+  await page.keyboard.type("!");
+  await expect
+    .poll(async () => (await readLines(page, "3"))[1])
+    .toContain("|New item!");
+
+  await page.keyboard.press("Shift+Tab");
+  await expect
+    .poll(() => readModel(page, "3"))
+    .toEqual(["First", "New item!", ">Nested", "Second"]);
+
+  await page.keyboard.press("Escape");
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+  await expect(async () => {
+    await page.keyboard.press("ControlOrMeta+z");
+    expect(await readModel(page, "3")).toEqual(["First", ">Nested", "Second"]);
+  }).toPass();
+});
+
+test("splits an item in the middle, and native undo joins it again", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "2", 0, LINE_START);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => readLines(page, "2"))
+    .toEqual(["•|Ap", "•|ples", ">–|Green", "•|Pears"]);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect
+    .poll(() => readLines(page, "2"))
+    .toEqual(["•|Apples", ">–|Green", "•|Pears"]);
+});
+
+test("Enter in an empty item steps out a level, then out of the list", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 1, LINE_END);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => readLines(page, "3"))
+    .toEqual(["1.|First", ">a.|Nested", ">b.|", "2.|Second"]);
+
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => readModel(page, "3"))
+    .toEqual(["First", ">Nested", "", "Second"]);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => readLines(page, "3"))
+    .toEqual(["1.|First", ">a.|Nested", "|", "1.|Second"]);
+
+  await page.keyboard.type("Plain");
+  await expect
+    .poll(() => readLines(page, "3"))
+    .toEqual(["1.|First", ">a.|Nested", "|Plain", "1.|Second"]);
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => readModel(page, "3"))
+    .toEqual(["First", ">Nested", "Plain", "Second"]);
+});
+
+test("Backspace at the start of an item removes its marker before joining lines", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "2", 2, LINE_START);
+  await page.keyboard.press("Backspace");
+  await expect
+    .poll(() => readLines(page, "2"))
+    .toEqual(["•|Apples", ">–|Green", "|Pears"]);
+  await page.keyboard.press("Backspace");
+  await expect
+    .poll(() => readLines(page, "2"))
+    .toEqual(["•|Apples", ">–|GreenPears"]);
+});
+
+test("Shift+Enter breaks the line inside an item", async ({ page }) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "2", 0, LINE_END);
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("and more");
+  await page.keyboard.press("Escape");
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+  await expect
+    .poll(() => readModel(page, "2"))
+    .toEqual(["Apples\nand more", ">Green", "Pears"]);
+  expect(await readLines(page, "2")).toHaveLength(3);
+});
+
+test("pastes lines as items", async ({ page, browserName }) => {
+  test.skip(
+    browserName === "firefox",
+    "Firefox drops clipboardData on scripted clipboard events",
+  );
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 2, LINE_END);
+  await page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", " one\r\ntwo\nthree");
+    document.activeElement!.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect
+    .poll(() => readLines(page, "3"))
+    .toEqual(["1.|First", ">a.|Nested", "2.|Second one", "3.|two", "4.|three"]);
+});
+
+test("toggles lists from the keyboard, and shows a mixed selection as neither", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  const state = async () =>
+    JSON.parse((await page.getByTestId("state").textContent())!) as {
+      list: string | null;
+      level: number | null;
+      lineSpacing: number | null;
+    };
+
+  await editLine(page, overlay, "2", 0, LINE_START);
+  await expect.poll(state).toMatchObject({
+    list: "bullet",
+    level: 0,
+    lineSpacing: 0.9,
+  });
+  await page.keyboard.press("ControlOrMeta+Shift+Digit7");
+  await expect
+    .poll(() => readLines(page, "2"))
+    .toEqual(["1.|Apples", ">–|Green", "•|Pears"]);
+
+  await page.keyboard.press("Escape");
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+  await expect.poll(state).toMatchObject({ list: null, level: null });
+
+  await page.keyboard.press("ControlOrMeta+Shift+Digit8");
+  await expect
+    .poll(() => readLines(page, "2"))
+    .toEqual(["•|Apples", ">–|Green", "•|Pears"]);
+  await page.keyboard.press("ControlOrMeta+Shift+Digit8");
+  await expect
+    .poll(() => readLines(page, "2"))
+    .toEqual(["|Apples", ">|Green", "|Pears"]);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect
+    .poll(() => readLines(page, "2"))
+    .toEqual(["•|Apples", ">–|Green", "•|Pears"]);
+});
+
+test("formats every selected line at once", async ({ page }) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 0, LINE_START);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(() => readModel(page, "3"))
+    .toEqual([">First", ">>Nested", ">Second"]);
+  await page.getByTestId("bullets").click();
+  await page.getByTestId("spacing").click();
+  await expect
+    .poll(async () =>
+      JSON.parse((await page.getByTestId("state").textContent())!),
+    )
+    .toMatchObject({ mode: "text", list: "bullet", lineSpacing: 1.5 });
+});
+
+test("starts a list in an empty text box", async ({ page }) => {
+  const overlay = await open(page);
+  await page.getByTestId("text-box").click();
+  await expect(overlay).toHaveAttribute("data-mode", "text");
+  const nodeId = await page.evaluate(
+    () => window.__editStore!.getActiveSlide()!.nodes.at(-1)!.id,
+  );
+
+  await page.getByTestId("bullets").click();
+  await expect.poll(() => readLines(page, nodeId)).toEqual(["•|"]);
+  await page.keyboard.type("One");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Two");
+  await expect.poll(() => readLines(page, nodeId)).toEqual(["•|One", "•|Two"]);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => readModel(page, nodeId)).toEqual(["One", "Two"]);
+});
+
+test("keeps right-to-left markers on the right while editing", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "4", 0, LINE_END);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("ענבים");
+  await expect
+    .poll(() => readLines(page, "4"))
+    .toEqual(["•|תפוחים", "•|ענבים", "•|אגסים"]);
+
+  const line = page.locator('[data-pptx-node-id="4"] [data-pptx-p]').nth(1);
+  const marker = (await line.locator("[data-pptx-bullet]").boundingBox())!;
+  const text = (await line.locator("[data-pptx-r]").boundingBox())!;
+  expect(marker.x).toBeGreaterThanOrEqual(text.x + text.width);
+});
+
+test("Tab still moves between table cells, and lists work inside one", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  await page.getByTestId("insert-table").click();
+  await expect(overlay).toHaveAttribute("data-mode", "text");
+  const nodeId = await page.evaluate(
+    () => window.__editStore!.getActiveSlide()!.nodes.at(-1)!.id,
+  );
+  await page.keyboard.type("A");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("B");
+  await page.keyboard.press("ControlOrMeta+Shift+Digit8");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("C");
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(async () => (await readLines(page, nodeId)).slice(0, 3))
+    .toEqual(["|A", "•|B", "•|C"]);
+});
+
+test("a saved deck reopens with the same list", async ({ page }) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "2", 2, LINE_END);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Plums");
+  await page.keyboard.press("ControlOrMeta+Shift+Digit7");
+  await page.getByTestId("indent").click();
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => readModel(page, "2"))
+    .toEqual(["Apples", ">Green", "Pears", ">Plums"]);
+  const lines = await readLines(page, "2");
+
+  await page.evaluate(async () => {
+    const store = window.__editStore!;
+    const saved = await store.save();
+    await store.load(saved.slice().buffer as ArrayBuffer, {
+      readOnly: false,
+      embedFonts: false,
+    });
+  });
+  await expect.poll(() => readLines(page, "2")).toEqual(lines);
+  expect(lines).toEqual(["•|Apples", ">–|Green", "•|Pears", ">1.|Plums"]);
+});
+
+test("the playground's toolbar makes, indents and spaces a list", async ({
+  page,
+}) => {
+  await page.goto("/slide-editor.html?file=lists.pptx");
+  await page.waitForFunction(() => window.__editingReady === true);
+  const overlay = page.locator("[data-presentation-selection]");
+  await overlay.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+
+  const toolbar = page.getByRole("toolbar", { name: "Edit presentation" });
+  const bullets = toolbar.getByRole("button", { name: "Bulleted list" });
+  const numbers = toolbar.getByRole("button", { name: "Numbered list" });
+  await expect(numbers).toHaveAttribute("aria-pressed", "true");
+  await bullets.click();
+  await expect(bullets).toHaveAttribute("aria-pressed", "true");
+  await expect(numbers).toHaveAttribute("aria-pressed", "false");
+
+  await toolbar.getByRole("button", { name: "Increase indent" }).click();
+  await expect
+    .poll(() => readModel(page, "3"))
+    .toEqual([">First", ">>Nested", ">Second"]);
+  await toolbar.getByRole("button", { name: "Decrease indent" }).click();
+  await expect
+    .poll(() => readModel(page, "3"))
+    .toEqual(["First", ">Nested", "Second"]);
+
+  await toolbar
+    .getByRole("button", { name: "Line and paragraph spacing" })
+    .click();
+  await expect(
+    page.getByRole("menuitemradio", { name: "1", exact: true }),
+  ).toBeChecked();
+  await page.getByRole("menuitemradio", { name: "1.5" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitemradio")).toHaveCount(0);
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+  await toolbar
+    .getByRole("button", { name: "Line and paragraph spacing" })
+    .click();
+  await expect(page.getByRole("menuitemradio", { name: "1.5" })).toBeChecked();
+});

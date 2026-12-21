@@ -478,6 +478,8 @@ export function restoreMarkers(
     for (const marker of template ? extra : [first, ...extra]) marker?.remove();
     if (!template) continue;
     const marker = first ?? (template.cloneNode(true) as HTMLElement);
+    // Chrome's select-all drops the selection when it starts at a selectable marker.
+    marker.style.userSelect = "none";
     if (paragraph.firstChild !== marker) paragraph.prepend(marker);
   }
   updateListMarkers(container, activeParagraph);

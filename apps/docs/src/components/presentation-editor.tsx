@@ -3,8 +3,10 @@
 import * as React from "react";
 
 import type {
+  ActiveTextStyle,
   NodeOrder,
   ParagraphAlign,
+  ParagraphStyle,
   PresentationLayout,
   PresentationStore,
   TableCellAddress,
@@ -67,7 +69,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuCheckboxItem,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -145,6 +149,11 @@ import {
   ItalicIcon,
   LayersIcon,
   LayoutTemplateIcon,
+  ListChevronsUpDownIcon,
+  ListIcon,
+  ListIndentDecreaseIcon,
+  ListIndentIncreaseIcon,
+  ListOrderedIcon,
   MinusIcon,
   PaintBucketIcon,
   PencilLineIcon,
@@ -201,6 +210,25 @@ const TEXT_TOGGLES = [
   { key: "underline", label: "Underline", icon: UnderlineIcon },
   { key: "strikethrough", label: "Strikethrough", icon: StrikethroughIcon },
 ] as const;
+
+const LISTS = [
+  {
+    list: "bullet",
+    label: "Bulleted list",
+    shortcut: ["mod", "shift", "8"],
+    icon: ListIcon,
+  },
+  {
+    list: "number",
+    label: "Numbered list",
+    shortcut: ["mod", "shift", "7"],
+    icon: ListOrderedIcon,
+  },
+] as const;
+
+const LINE_SPACINGS = [1, 1.15, 1.5, 2];
+const PARAGRAPH_SPACING = 10;
+const MAX_LEVEL = 8;
 
 const ARRANGE = [
   { order: "front", label: "Bring to front", shortcut: ["mod", "shift", "]"] },
@@ -452,7 +480,7 @@ function Shortcut({
 
 interface ToolbarIconButtonProps extends React.ComponentProps<typeof Button> {
   label: string;
-  shortcut?: string[];
+  shortcut?: readonly string[];
   pressed?: boolean;
 }
 
@@ -834,6 +862,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
     clear,
     setTextStyle,
     setParagraphStyle,
+    changeIndent,
     drawTool,
     startDrawing,
     insertTable,
@@ -1148,6 +1177,44 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
               <AlignMenu
                 value={textStyle.align}
                 onSelect={(align) => run(() => setParagraphStyle({ align }))}
+              />
+              <ToolbarSeparator />
+              {LISTS.map(({ list, label, shortcut, icon: Icon }) => (
+                <ToolbarIconButton
+                  key={list}
+                  label={label}
+                  shortcut={shortcut}
+                  pressed={textStyle.list === list}
+                  onClick={() =>
+                    run(() =>
+                      setParagraphStyle({
+                        list: textStyle.list === list ? "none" : list,
+                      }),
+                    )
+                  }
+                >
+                  <Icon />
+                </ToolbarIconButton>
+              ))}
+              <ToolbarIconButton
+                label="Decrease indent"
+                shortcut={["shift", "Tab"]}
+                disabled={textStyle.level === 0}
+                onClick={() => run(() => changeIndent(-1))}
+              >
+                <ListIndentDecreaseIcon />
+              </ToolbarIconButton>
+              <ToolbarIconButton
+                label="Increase indent"
+                shortcut={["Tab"]}
+                disabled={textStyle.level === MAX_LEVEL}
+                onClick={() => run(() => changeIndent(1))}
+              >
+                <ListIndentIncreaseIcon />
+              </ToolbarIconButton>
+              <SpacingMenu
+                value={textStyle}
+                onSelect={(style) => run(() => setParagraphStyle(style))}
               />
             </>
           )}
@@ -1526,6 +1593,66 @@ function AlignMenu({
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function SpacingMenu({
+  value,
+  onSelect,
+}: {
+  value: ActiveTextStyle;
+  onSelect: (style: ParagraphStyle) => void;
+}) {
+  const current =
+    value.lineSpacing === null ? null : Number(value.lineSpacing.toFixed(2));
+  const spacings =
+    current === null || LINE_SPACINGS.includes(current)
+      ? LINE_SPACINGS
+      : [...LINE_SPACINGS, current].sort((a, b) => a - b);
+  return (
+    <DropdownMenu modal={false}>
+      <ToolbarMenuTrigger label="Line and paragraph spacing" chevron>
+        <ListChevronsUpDownIcon />
+      </ToolbarMenuTrigger>
+      <DropdownMenuContent
+        aria-label="Line and paragraph spacing"
+        className="w-52"
+      >
+        <DropdownMenuRadioGroup
+          value={current ?? ""}
+          onValueChange={(lineSpacing) =>
+            onSelect({ lineSpacing: Number(lineSpacing) })
+          }
+        >
+          <DropdownMenuLabel>Line spacing</DropdownMenuLabel>
+          {spacings.map((spacing) => (
+            <DropdownMenuRadioItem key={spacing} value={spacing}>
+              {spacing}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Paragraph spacing</DropdownMenuLabel>
+          <DropdownMenuCheckboxItem
+            checked={(value.spaceBefore ?? 0) > 0}
+            onCheckedChange={(isOn) =>
+              onSelect({ spaceBefore: isOn ? PARAGRAPH_SPACING : 0 })
+            }
+          >
+            Space before
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem
+            checked={(value.spaceAfter ?? 0) > 0}
+            onCheckedChange={(isOn) =>
+              onSelect({ spaceAfter: isOn ? PARAGRAPH_SPACING : 0 })
+            }
+          >
+            Space after
+          </DropdownMenuCheckboxItem>
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );

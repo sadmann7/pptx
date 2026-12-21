@@ -25,6 +25,7 @@ Editing requires two things: loading the presentation with `readOnly={false}`, a
 - **Right-click** a shape to select it before opening a context menu; right-clicking empty canvas clears the selection
 - **Snap** to the slide's edges and center and to other shapes while moving or resizing, with guides showing what lined up (see [Snapping](#snapping))
 - **Edit text** inline: click a selected shape again, double-click it, or start typing
+- **Make lists** with <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>Shift</Kbd><Kbd>8</Kbd></KbdGroup> for bullets and <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>Shift</Kbd><Kbd>7</Kbd></KbdGroup> for numbers; <Kbd>Tab</Kbd> and <KbdGroup><Kbd>Shift</Kbd><Kbd>Tab</Kbd></KbdGroup> change the indent level while editing text
 - **Edit tables** by pressing a cell; <Kbd>Tab</Kbd> and the arrow keys move between cells, and dragging a border resizes a row or column
 - **Select cells** by dragging or <Kbd>Shift</Kbd> + click, then format, merge, copy, or paste them
 - **Keyboard**: <Kbd>Tab</Kbd> and <KbdGroup><Kbd>Shift</Kbd><Kbd>Tab</Kbd></KbdGroup> move through the slide's shapes, and screen readers hear what's selected
@@ -230,12 +231,19 @@ await store.edit({
   },
 });
 
-// Align paragraphs
+// Align paragraphs, turn them into a list, or space them out
 await store.edit({
   type: "setParagraphStyle",
   slideId,
   nodeId,
-  style: { align: "center" },
+  style: {
+    align: "left",
+    list: "number", // or "bullet", "none"
+    level: 1, // indent level, 0 to 8
+    lineSpacing: 1.5, // times single spacing
+    spaceBefore: 6, // points
+    spaceAfter: 6,
+  },
 });
 
 // Add a slide from a layout (defaults to the layout of `afterSlideId`)
@@ -348,7 +356,9 @@ function FormattingToolbar() {
 
 For UI that `Presentation.Controls` can't wrap, such as a context menu around the slide, put `data-presentation-controls` on the element itself.
 
-`textStyle` describes the selected text, with `null` for mixed values. It is `null` when nothing with text is selected.
+`textStyle` describes the selected text, including what it inherits from the layout, with `null` for mixed values. It is `null` when nothing with text is selected.
+
+`setParagraphStyle` takes `null` for `list`, `lineSpacing`, `spaceBefore`, and `spaceAfter` to go back to the inherited value. `changeIndent(1)` and `changeIndent(-1)` move each selected paragraph one level in or out from where it is, as <Kbd>Tab</Kbd> and <KbdGroup><Kbd>Shift</Kbd><Kbd>Tab</Kbd></KbdGroup> do.
 
 The hook also returns:
 
