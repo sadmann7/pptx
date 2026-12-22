@@ -419,3 +419,73 @@ test("typing after a link on a line of its own stays out of it", async ({
       "last",
     ]);
 });
+
+test("every view of a slide shows text fitted again by a resize", async ({
+  page,
+}) => {
+  await page.goto("/slide-editor.html?file=text-box.pptx");
+  await page.waitForFunction(() => window.__editingReady === true);
+  const views = page.locator('[data-pptx-node-id="3"]');
+  await expect(views).toHaveCount(2);
+  // The scale each view shows, then the one the deck stores.
+  const readScales = async () => [
+    ...(await views.evaluateAll((nodes) =>
+      nodes.map(
+        (node) =>
+          Math.round(
+            Number(
+              node
+                .querySelector("[data-pptx-font-scale]")
+                ?.getAttribute("data-pptx-font-scale") ?? 1,
+            ) * 1000,
+          ) / 10,
+      ),
+    )),
+    (await readBox(page, "3")).fontScale,
+  ];
+  const resize = (heights: number[]) =>
+    page.evaluate(async (steps) => {
+      const store = window.__editStore!;
+      const slide = store.getActiveSlide()!;
+      const { size } = slide.nodes.find(({ id }) => id === "3")!;
+      await store.edit({
+        type: "batch",
+        operations: steps.map((scale) => ({
+          type: "setNodeTransform" as const,
+          slideId: slide.id,
+          nodeId: "3",
+          size: { w: size.w, h: size.h * scale },
+        })),
+      });
+    }, heights);
+
+  await resize([0.4]);
+  await expect.poll(async () => (await readScales())[2]).toBeLessThan(100);
+  const [, , shrunk] = await readScales();
+  await expect.poll(readScales).toEqual([shrunk, shrunk, shrunk]);
+  await page.evaluate(() => window.__editStore!.undo());
+  await expect.poll(readScales).toEqual([100, 100, 100]);
+  await page.evaluate(() => window.__editStore!.redo());
+  await expect.poll(readScales).toEqual([shrunk, shrunk, shrunk]);
+
+  // The box ends at the size it had, but a saved scale made elsewhere is replaced.
+  await page.evaluate(() => window.__editStore!.undo());
+  await page.evaluate(async () => {
+    const store = window.__editStore!;
+    const slide = store.getActiveSlide()!;
+    const node = slide.nodes.find(({ id }) => id === "3") as unknown as {
+      source: { element: Element };
+    };
+    const fit = node.source.element.getElementsByTagName("a:normAutofit")[0];
+    fit.setAttribute("fontScale", "55000");
+    await store.edit({
+      type: "setTextBoxStyle",
+      slideId: slide.id,
+      nodeId: "3",
+      style: { verticalAlign: "bottom" },
+    });
+  });
+  await expect.poll(readScales).toEqual([55, 55, 55]);
+  await resize([0.4, 1]);
+  await expect.poll(readScales).toEqual([100, 100, 100]);
+});

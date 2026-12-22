@@ -619,7 +619,9 @@ async function applyOperation(
     case "setTextRun":
       return applySetTextRun(presentation, op);
     case "setTextBody":
-      return applySetTextBody(presentation, op);
+      return dropUnusedLinks(presentation, op, () =>
+        applySetTextBody(presentation, op),
+      );
     case "setNodeTransform":
       return applySetNodeTransform(presentation, op);
     case "setSolidFill":
@@ -633,7 +635,9 @@ async function applyOperation(
     case "deleteSlide":
       return applyDeleteSlide(presentation, op);
     case "setTextStyle":
-      return applySetTextStyle(presentation, op);
+      return dropUnusedLinks(presentation, op, () =>
+        applySetTextStyle(presentation, op),
+      );
     case "setParagraphStyle":
       return applySetParagraphStyle(presentation, op);
     case "setTextBoxStyle":
@@ -1442,7 +1446,7 @@ const RPR_AFTER_FILL_LOCAL_NAMES = new Set([
 ]);
 
 // Character formatting with its link already added to the slide's relationships.
-type RunStyle = Omit<TextStyle, "link"> & { linkId?: string | null };
+type RunStyle = Omit<TextStyle, "link"> & { link?: LinkRel | null };
 
 function parseHexColor(value: string): string {
   const match = /^#?([0-9a-fA-F]{6})$/.exec(value);
@@ -1561,18 +1565,20 @@ function applyCharacterStyle(rPr: Element, style: RunStyle): void {
     }
   }
 
-  if (style.linkId !== undefined) {
+  if (style.link !== undefined) {
     let link = childNamed(rPr, "hlinkClick");
-    if (style.linkId === null) {
+    if (style.link === null) {
       link?.remove();
     } else {
       if (!link) {
         link = doc.createElementNS(A_NS, "a:hlinkClick");
         rPr.insertBefore(link, firstChildIn(rPr, RPR_AFTER_LINK_LOCAL_NAMES));
       }
-      link.setAttributeNS(R_NS, "r:id", style.linkId);
-      // An action would still jump to its slide.
-      link.removeAttribute("action");
+      if (style.link.ids.has(link.getAttributeNS(R_NS, "id") ?? "")) return;
+      link.setAttributeNS(R_NS, "r:id", style.link.id);
+      // These describe the old address, and an action would still jump to its slide.
+      for (const name of ["action", "tooltip", "invalidUrl"])
+        link.removeAttribute(name);
     }
   }
 }
@@ -1585,7 +1591,7 @@ function styleParagraph(
   whole: boolean,
 ): void {
   // The paragraph mark can't be a link.
-  const { linkId: _, ...markStyle } = style;
+  const { link: _, ...markStyle } = style;
   let position = 0;
   let hasRuns = false;
 
@@ -1733,7 +1739,6 @@ async function applySetTextStyle(
   const slide = findSlide(pres, op.slideId);
   findTextTarget(pres, slide, op.nodeId, op.cell);
   const added = link ? await addLinkRel(pres, slide, link) : null;
-  const linkId = added?.id ?? (link === null ? null : undefined);
   try {
     const result = rewriteParagraphs(
       pres,
@@ -1748,7 +1753,7 @@ async function applySetTextStyle(
               paragraph,
               from,
               to,
-              { ...style, linkId },
+              { ...style, link: added ?? (link === null ? null : undefined) },
               !op.range,
             ),
         ]),
@@ -2216,23 +2221,105 @@ async function addSlideRels(
 const HYPERLINK_REL_TYPE =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 
+interface LinkRel {
+  id: string;
+  // Every relationship to the same address.
+  ids: ReadonlySet<string>;
+}
+
 async function addLinkRel(
   pres: PresentationData,
   slide: SlideData,
   target: string,
-): Promise<PartChange & { id: string }> {
-  for (const [id, rel] of slide.rels) {
-    if (
-      rel.type === HYPERLINK_REL_TYPE &&
-      rel.target === target &&
-      isExternalTargetMode(rel.targetMode)
-    )
-      return { id, undo: () => {} };
-  }
+): Promise<PartChange & LinkRel> {
+  const existing = [...slide.rels].flatMap(([id, rel]) =>
+    rel.type === HYPERLINK_REL_TYPE &&
+    rel.target === target &&
+    isExternalTargetMode(rel.targetMode)
+      ? [id]
+      : [],
+  );
+  if (existing.length > 0)
+    return { id: existing[0], ids: new Set(existing), undo: () => {} };
   const { ids, undo } = await addSlideRels(pres, slide, [
     { type: HYPERLINK_REL_TYPE, target, targetMode: "External" },
   ]);
-  return { id: ids[0], undo };
+  return { id: ids[0], ids: new Set(ids), undo };
+}
+
+function linkIdsIn(txBody: SafeXmlNode): Set<string> {
+  return new Set(
+    descendantsNamed(requireElement(txBody, "txBody"), "hlinkClick").flatMap(
+      (link) => link.getAttributeNS(R_NS, "id") || [],
+    ),
+  );
+}
+
+function getHasAttributeValue(element: Element, value: string): boolean {
+  return (
+    Array.from(element.attributes).some((attr) => attr.value === value) ||
+    Array.from(element.children).some((child) =>
+      getHasAttributeValue(child, value),
+    )
+  );
+}
+
+async function removeSlideRels(
+  pres: PresentationData,
+  slide: SlideData,
+  ids: string[],
+): Promise<PartChange> {
+  const sourcePackage = requirePkg(pres);
+  const relsPath = relsPathFor(slide.id);
+  const relsText = await sourcePackage.readText(relsPath);
+  if (relsText === undefined) return { undo: () => {} };
+  const root = parseXml(relsText);
+  for (const rel of root.children("Relationship")) {
+    if (ids.includes(rel.attr("Id") ?? "")) removeChild(rel.element!);
+  }
+  sourcePackage.setEntry(
+    relsPath,
+    serializePartText(requireElement(root, "slide rels root"), relsText),
+  );
+  const removed = ids.map((id) => [id, slide.rels.get(id)!] as const);
+  for (const id of ids) slide.rels.delete(id);
+  return {
+    undo: () => {
+      sourcePackage.setEntry(relsPath, relsText);
+      for (const [id, rel] of removed) slide.rels.set(id, rel);
+    },
+  };
+}
+
+// An address nothing on the slide links to anymore would stay readable in the saved file.
+async function dropUnusedLinks(
+  pres: PresentationData,
+  { slideId, nodeId, cell }: SetTextBodyOperation | SetTextStyleOperation,
+  edit: () => EditResult | Promise<EditResult>,
+): Promise<EditResult> {
+  const slide = findSlide(pres, slideId);
+  const { txBody } = findTextTarget(pres, slide, nodeId, cell);
+  const before = linkIdsIn(txBody);
+  const result = await edit();
+  const after = linkIdsIn(txBody);
+  const spTree = requireSpTree(pres, slide);
+  const unused = [...before].filter((id) => {
+    const type = slide.rels.get(id)?.type;
+    return (
+      !after.has(id) &&
+      (type === HYPERLINK_REL_TYPE || type === SLIDE_REL_TYPE) &&
+      !getHasAttributeValue(spTree.ownerDocument.documentElement, id)
+    );
+  });
+  if (unused.length === 0) return result;
+  const rels = await removeSlideRels(pres, slide, unused);
+  return {
+    ...result,
+    undo: () => {
+      rels.undo();
+      result.undo();
+    },
+  };
 }
 
 /** A relationship copied nodes refer to, with the media part's bytes when it's internal. */

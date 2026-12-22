@@ -422,7 +422,7 @@ export interface Store {
   /** Returns a slide's render revision, bumped whenever an edit, undo, or redo affects it. */
   getSlideRevision: (slideId: string) => number;
 
-  /** Returns a slide's content revision, which unlike `getSlideRevision` skips move and resize edits. */
+  /** Returns a slide's content revision, which unlike `getSlideRevision` skips edits that only move a shape. */
   getSlideContentRevision: (slideId: string) => number;
 }
 
@@ -918,7 +918,8 @@ export function createStore(): Store {
   }
 
   function isTransformOnly(op: EditOperation): boolean {
-    if (op.type === "setNodeTransform") return true;
+    // A resize can fit the text again.
+    if (op.type === "setNodeTransform") return !op.size;
     if (op.type === "batch") return op.operations.every(isTransformOnly);
     return false;
   }

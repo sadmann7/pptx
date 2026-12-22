@@ -119,7 +119,7 @@ describe("links and highlight", () => {
     expect(text).toMatch(/hlinkClick \w+:id="rId\d+".*Read more/);
   });
 
-  it("keeps a link's tooltip when its address changes", async () => {
+  it("drops a link's tooltip and action when its address changes", async () => {
     const linked = RUN.replace(
       "<a:extLst/>",
       `<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide" tooltip="Tip"><a:extLst/></a:hlinkClick>`,
@@ -129,8 +129,88 @@ describe("links and highlight", () => {
     ]);
     expect(links).toEqual([["https://example.com", "External"]]);
     expect(text).toMatch(
-      /<a:hlinkClick \w+:id="rId\d+" tooltip="Tip"><a:extLst\/><\/a:hlinkClick>/,
+      /<a:hlinkClick \w+:id="rId\d+"><a:extLst\/><\/a:hlinkClick>/,
     );
+  });
+
+  it("keeps a link's tooltip when its address stays the same", async () => {
+    const pres = await open(shape());
+    const slide = pres.slides[0];
+    const link = "https://example.com";
+    const setLink = () =>
+      applyEdit(pres, {
+        type: "setTextStyle",
+        slideId: slide.id,
+        nodeId: "2",
+        style: { link },
+      });
+    await setLink();
+    const element = (slide.nodes[0] as ShapeNodeData).source
+      .child("txBody")
+      .element!.getElementsByTagName("a:hlinkClick")[0];
+    element.setAttribute("tooltip", "Tip");
+    // PowerPoint can write a relationship for each link, even to one address.
+    const [id, rel] = [...slide.rels].find(
+      ([, { target }]) => target === link,
+    )!;
+    slide.rels.delete(id);
+    slide.rels.set("rId90", rel);
+    slide.rels.set(id, rel);
+    await setLink();
+    expect(readText(pres)).toMatch(/hlinkClick [^>]*tooltip="Tip"/);
+  });
+
+  it("drops the old address once nothing links to it", async () => {
+    const [first, second] = ["https://one.example", "https://two.example"];
+    const relink = await edit(shape(), [
+      { type: "setTextStyle", style: { link: first } },
+      { type: "setTextStyle", style: { link: second }, range: range(0, 4) },
+    ]);
+    expect(relink.links.map(([target]) => target)).toEqual([first, second]);
+
+    const replaced = await edit(shape(), [
+      { type: "setTextStyle", style: { link: first } },
+      { type: "setTextStyle", style: { link: second } },
+    ]);
+    expect(replaced.links.map(([target]) => target)).toEqual([second]);
+
+    const removed = await edit(shape(), [
+      { type: "setTextStyle", style: { link: first } },
+      { type: "setTextStyle", style: { link: null } },
+    ]);
+    expect(removed.links).toEqual([]);
+
+    const retyped = await edit(shape(), [
+      { type: "setTextStyle", style: { link: first } },
+      {
+        type: "setTextBody",
+        paragraphs: [
+          { sourceParagraphIndex: 0, runs: [{ text: "Plain", link: null }] },
+        ],
+      },
+    ]);
+    expect(retyped.links).toEqual([]);
+  });
+
+  it("keeps an address the shape itself links to", async () => {
+    const pres = await open(shape());
+    const slide = pres.slides[0];
+    const setLink = (link: string | null) =>
+      applyEdit(pres, {
+        type: "setTextStyle",
+        slideId: slide.id,
+        nodeId: "2",
+        style: { link },
+      });
+    await setLink("https://example.com");
+    const { source } = slide.nodes[0] as ShapeNodeData;
+    const link = source.element!.getElementsByTagName("a:hlinkClick")[0];
+    source
+      .element!.getElementsByTagName("p:cNvPr")[0]
+      .append(link.cloneNode(true));
+    await setLink(null);
+    expect(readText(pres)).not.toContain("hlinkClick");
+    expect(readLinks(pres)).toEqual([["https://example.com", "External"]]);
   });
 
   it("leaves the end of the paragraph unlinked", async () => {
