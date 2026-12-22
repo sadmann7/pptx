@@ -893,14 +893,15 @@ function applySetTextBody(
       return rPr;
     }
 
-    // A line feed inside `a:t` shows as a space, so each one becomes an `a:br`.
+    // A line feed inside `a:t` shows as a space, and Office copies soft breaks as
+    // vertical tabs, so each becomes an `a:br`. XML can't hold other control characters.
     const opRuns = opPara.runs.flatMap((run) =>
-      run.text.includes("\n")
-        ? run.text
-            .split(/(\n)/)
-            .filter(Boolean)
-            .map((text) => ({ ...run, text }))
-        : [run],
+      run.text
+        .replace(/\v/g, "\n")
+        .replace(/(?![\t\n])\p{Cc}/gu, "")
+        .split(/(\n)/)
+        .filter((text, _, parts) => text || parts.length === 1)
+        .map((text) => ({ ...run, text })),
     );
     for (const opRun of opRuns) {
       let rPrElement: Element | null = null;

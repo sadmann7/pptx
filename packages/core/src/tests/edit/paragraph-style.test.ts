@@ -221,7 +221,7 @@ it("saves line feeds in typed text as line breaks", async () => {
     paragraphs: [
       {
         sourceParagraphIndex: 0,
-        runs: [{ text: "One\nTwo", sourceRun: [0, 0] }],
+        runs: [{ text: "One\nTwo\vThr\u0001ee", sourceRun: [0, 0] }],
       },
     ],
   });
@@ -231,5 +231,7 @@ it("saves line feeds in typed text as line breaks", async () => {
     "One",
     "\n",
     "Two",
+    "\n",
+    "Three",
   ]);
 });
