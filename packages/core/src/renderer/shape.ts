@@ -2585,7 +2585,6 @@ export function renderShape(
 
       let needsDynamicAutofit = false;
       if (hasNormAutofit && normAutofit) {
-        textContainer.style.overflowY = "hidden";
         // renderTextBody already applies normAutofit@fontScale to font sizes; the
         // container transform is reserved for additional browser-measured shrink.
         needsDynamicAutofit = true;
