@@ -57,7 +57,12 @@ for (let round = 0; round < 40; round++) {
     const log = await page.evaluate(
       () => (window as unknown as { __log: string[] }).__log,
     );
-    if (!text?.includes("Site and"))
+    if (
+      !text
+        ?.replace(/\u200b/g, "")
+        .replace(/\u00a0/g, " ")
+        .includes("Site and")
+    )
       throw new Error(`DIAG text=${text}\n${log.join("\n")}`);
   });
 }

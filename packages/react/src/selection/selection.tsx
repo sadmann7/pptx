@@ -1324,6 +1324,26 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           ? (anchor as HTMLElement)
           : anchor.parentElement;
 
+      // Left to type after a link, WebKit can drop what it typed before.
+      const link = anchorElement?.closest<HTMLAnchorElement>(
+        `a[${PPTX_ATTRS.run}]`,
+      );
+      if (
+        link &&
+        anchor === link.lastChild &&
+        selection.anchorOffset === anchor.textContent?.length
+      ) {
+        const span = cloneRunTemplate(link);
+        const host = document.createTextNode("\u200B");
+        span.appendChild(host);
+        link.after(span);
+        setCaret(host, host.length);
+        if (document.execCommand("insertText", false, event.data))
+          event.preventDefault();
+        else span.remove();
+        return;
+      }
+
       if (
         anchor.nodeType === Node.TEXT_NODE &&
         (anchor.textContent ?? "").length > 0 &&
