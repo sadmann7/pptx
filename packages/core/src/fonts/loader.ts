@@ -3,7 +3,7 @@ import type {
   EmbeddedFontVariant,
   PresentationData,
 } from "../model/presentation";
-import { clearFontLineHeights } from "../renderer/line-height";
+import { refreshLineHeights } from "../renderer/line-height";
 import {
   copyToArrayBuffer,
   decodeEmbeddedFontPart,
@@ -302,7 +302,7 @@ export function loadEmbeddedFonts(
           if (disposed) return;
           if (isRegistered) {
             document.fonts.add(face);
-            clearFontLineHeights();
+            refreshLineHeights();
           }
           faces.push(face);
         } catch (error) {
@@ -388,7 +388,7 @@ export function loadEmbeddedFonts(
       if (disposed) return;
       isRegistered = true;
       for (const face of faces) document.fonts.add(face);
-      clearFontLineHeights();
+      refreshLineHeights();
     },
     dispose() {
       disposed = true;
@@ -397,7 +397,7 @@ export function loadEmbeddedFonts(
         document.fonts.delete(face);
       }
       faces.length = 0;
-      clearFontLineHeights();
+      refreshLineHeights();
     },
   };
 }

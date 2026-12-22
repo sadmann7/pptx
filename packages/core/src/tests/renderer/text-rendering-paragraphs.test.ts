@@ -55,6 +55,19 @@ describe("line spacing", () => {
     expect(paragraph.style.lineHeight).toBe("");
   });
 
+  it("gives runs in another font their own line-height", async () => {
+    const run = (font: string) =>
+      `<a:r><a:rPr><a:latin typeface="${font}"/></a:rPr><a:t>x</a:t></a:r>`;
+    const paragraph = await renderParagraph(
+      `<a:pPr><a:lnSpc><a:spcPct val="150000"/></a:lnSpc></a:pPr>`,
+      run("Arial") + run("Georgia") + run("Arial"),
+    );
+    const lineHeights = spansOf(paragraph).map((span) =>
+      Number.parseFloat(span.style.lineHeight || "0"),
+    );
+    expect(lineHeights).toEqual([0, 1.8, 0]);
+  });
+
   it("maps spcPts (hundredths of pt) to an absolute pt line-height", async () => {
     const paragraph = await renderParagraph(
       `<a:pPr><a:lnSpc><a:spcPts val="2400"/></a:lnSpc></a:pPr>`,

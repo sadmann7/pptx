@@ -20,6 +20,7 @@ import { createRenderContext, RenderContext } from "./context";
 import { PPTX_ATTRS } from "./dom-attributes";
 import { renderGroup } from "./group";
 import { renderImage } from "./image";
+import { trackLineSpacing } from "./line-height";
 import { renderShape } from "./shape";
 import { renderTable } from "./table";
 
@@ -315,6 +316,7 @@ export function renderThumbnail(
   } catch {
     // Outer guard for any unexpected renderer failure.
   }
+  trackLineSpacing(container);
 
   const mediaUrlCache = ctx.mediaUrlCache;
   let disposed = false;
@@ -468,6 +470,7 @@ export function renderSlide(
       restoreMeasurementMount();
     }
   }
+  trackLineSpacing(container);
 
   let disposed = false;
   const mediaUrlCache = ctx.mediaUrlCache;

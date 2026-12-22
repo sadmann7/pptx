@@ -8,7 +8,7 @@ import { isAllowedExternalUrl } from "../utils/url";
 import { RenderContext } from "./context";
 import { PPTX_ATTRS, PPTX_DATASET } from "./dom-attributes";
 import { cssFontFamilyStack, resolveThemeFont } from "./font";
-import { getFontLineHeight } from "./line-height";
+import { setLineSpacing } from "./line-height";
 import { updateListMarkers } from "./list-marker";
 import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
 import type { MergedParagraphStyle } from "./paragraph-style";
@@ -1018,12 +1018,15 @@ export function renderTextBody(
     const isMultiple =
       !merged.lineHeightAbsolute && Math.abs(lineSpacing - 1) > 0.001;
     if (isMultiple && !options?.isVerticalText) {
-      const run = paraDiv.querySelector<HTMLElement>(`[${PPTX_ATTRS.run}]`);
-      const fontFamily = run?.style.fontFamily || paraDiv.style.fontFamily;
-      // Unitless, since a percentage resolves once and larger runs inside would overlap.
-      paraDiv.style.lineHeight = (
-        lineSpacing * getFontLineHeight(fontFamily)
-      ).toFixed(3);
+      setLineSpacing(paraDiv, lineSpacing);
+      // A line is as tall as its tallest font, so runs in another font bring their own.
+      const [first, ...rest] = paraDiv.querySelectorAll<HTMLElement>(
+        `[${PPTX_ATTRS.run}]`,
+      );
+      for (const run of rest) {
+        if (run.style.fontFamily !== first.style.fontFamily)
+          setLineSpacing(run, lineSpacing);
+      }
     }
 
     container.appendChild(paraDiv);

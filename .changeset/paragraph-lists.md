@@ -11,4 +11,8 @@ Nested numbers restart under each parent, right-to-left lists keep their markers
 
 Text with no alignment of its own no longer takes the page's, so thumbnails inside a button stop centering it.
 
-Line spacing set as a percentage now builds on each font's own line height, as in PowerPoint. Lines used to sit too close together, so text in decks that set it takes more room, and text that runs past an autofit box shows instead of being cut off. A line break typed inside a paragraph is saved as `a:br`, where it used to collapse into a space.
+Line spacing set as a percentage now builds on each font's own line height, as in PowerPoint. Lines used to sit too close together, so text in decks that set it takes more room, and text that runs past an autofit box shows instead of being cut off. Lines follow a font that loads after the slide does, and a line that mixes fonts is as tall as its tallest one.
+
+Wrapped text in a box that resizes to fit, with no spacing of its own, also uses the font's own line height. It used a fixed 1.1 times the font size, so its lines sit further apart with most fonts.
+
+A line break typed inside a paragraph is saved as `a:br`, where it used to collapse into a space.

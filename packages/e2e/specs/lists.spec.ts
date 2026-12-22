@@ -717,3 +717,74 @@ test("measures line heights again once a deck brings its fonts", async ({
   );
   expect(lineHeight).toBeCloseTo(natural * 1.22, 2);
 });
+
+// A font whose lines are 1.6 times its size.
+const addTallFont = (page: Page) =>
+  page.addStyleTag({
+    content: `@font-face {
+      font-family: "Tall";
+      src: local("Liberation Sans"), local("DejaVu Sans"), local("Arial"), local("Helvetica");
+      ascent-override: 120%;
+      descent-override: 40%;
+      line-gap-override: 0%;
+    }`,
+  });
+
+async function setSpacedFont(page: Page, characters?: [number, number]) {
+  await page.evaluate(async (offsets) => {
+    const store = window.__editStore!;
+    const slideId = store.getActiveSlide()!.id;
+    await store.edit({
+      type: "setParagraphStyle",
+      slideId,
+      nodeId: "3",
+      style: { lineSpacing: 1.5 },
+    });
+    await store.edit({
+      type: "setTextStyle",
+      slideId,
+      nodeId: "3",
+      style: { fontFamily: "Tall" },
+      range: offsets && {
+        start: { paragraphIndex: 0, offset: offsets[0] },
+        end: { paragraphIndex: 0, offset: offsets[1] },
+      },
+    });
+  }, characters);
+}
+
+test("line spacing follows a font that loads after the slide", async ({
+  page,
+}) => {
+  await open(page);
+  await setSpacedFont(page);
+  const paragraph = page
+    .locator('[data-pptx-node-id="3"] [data-pptx-p]')
+    .first();
+  const readLineHeight = () =>
+    paragraph.evaluate((element) => Number(element.style.lineHeight));
+  expect(await readLineHeight()).toBeLessThan(2.2);
+
+  await addTallFont(page);
+  await expect.poll(readLineHeight).toBeCloseTo(2.4, 1);
+});
+
+test("a line that mixes fonts is as tall as its tallest one", async ({
+  page,
+}) => {
+  await open(page);
+  await addTallFont(page);
+  await page.evaluate(() => document.fonts.load('16px "Tall"'));
+  await setSpacedFont(page, [2, 5]);
+  const ratio = await page
+    .locator('[data-pptx-node-id="3"] [data-pptx-p]')
+    .first()
+    .evaluate((element) => {
+      const run = element.querySelectorAll("[data-pptx-r]")[1];
+      return (
+        element.getBoundingClientRect().height /
+        Number.parseFloat(getComputedStyle(run).fontSize)
+      );
+    });
+  expect(ratio).toBeGreaterThan(2.35);
+});
