@@ -121,7 +121,7 @@ describe("applyEdit guards", () => {
         slideId: pres.slides[0].id,
         nodeId: "99",
       }),
-    ).rejects.toThrow(/no top-level node/);
+    ).rejects.toThrow(/no node/);
   });
 });
 
@@ -781,7 +781,7 @@ describe("batch", () => {
           { type: "deleteNode", slideId, nodeId: "does-not-exist" },
         ],
       }),
-    ).rejects.toThrow(/no top-level node/);
+    ).rejects.toThrow(/no node/);
 
     expect(shapeOn(pres, 0, "2").position).toEqual(before);
   });

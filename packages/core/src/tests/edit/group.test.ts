@@ -1,0 +1,469 @@
+// @vitest-environment jsdom
+// jsdom, since happy-dom's XML parser drops namespaced attributes (see operation.test.ts).
+import { describe, expect, it } from "vitest";
+
+import {
+  applyEdit,
+  canGroupNodes,
+  canUngroupNode,
+  copyNodes,
+} from "../../edit/operation";
+import type { EditOperation } from "../../edit/operation";
+import { findSlideNode, getGroupChildren } from "../../model/group-children";
+import { buildPresentation, PresentationData } from "../../model/presentation";
+import type { SlideNode } from "../../model/slide";
+import { writePptx } from "../../ooxml/writer";
+import { readPptx } from "../../ooxml/zip";
+import { buildCustomPptx } from "../fixtures/fixture-extras";
+
+const PX = 9525;
+
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function xfrm({ x, y, w, h }: Box, attrs = "", child?: Box): string {
+  const rect = (names: [string, string], box: Box) =>
+    `<a:${names[0]} x="${box.x * PX}" y="${box.y * PX}"/><a:${names[1]} cx="${box.w * PX}" cy="${box.h * PX}"/>`;
+  return `<a:xfrm${attrs}>${rect(["off", "ext"], { x, y, w, h })}${child ? rect(["chOff", "chExt"], child) : ""}</a:xfrm>`;
+}
+
+const GREEN = `<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>`;
+
+function shape(
+  id: number,
+  box: Box,
+  attrs = "",
+  fill = GREEN,
+  nv = "",
+): string {
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Shape ${id}"/><p:cNvSpPr/><p:nvPr>${nv}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(box, attrs)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Text ${id}</a:t></a:r></a:p></p:txBody></p:sp>`;
+}
+
+function group(
+  id: number,
+  box: Box,
+  child: Box,
+  children: string[],
+  attrs = "",
+  fill = "",
+): string {
+  return `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="Group ${id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>${xfrm(box, attrs, child)}${fill}</p:grpSpPr>${children.join("")}</p:grpSp>`;
+}
+
+const box = (x: number, y: number, w: number, h: number): Box => ({
+  x,
+  y,
+  w,
+  h,
+});
+
+async function open(...shapes: string[]): Promise<PresentationData> {
+  const buffer = await buildCustomPptx({ slides: [shapes.join("")] });
+  return buildPresentation(await readPptx(buffer, { keepSourcePackage: true }));
+}
+
+function readTree(pres: PresentationData): string {
+  const root = pres.sourcePackage!.getXmlRoot(pres.slides[0].id)!;
+  return root
+    .child("cSld")
+    .child("spTree")
+    .element!.outerHTML.replace(/ xmlns:\w+="[^"]*"/g, "")
+    .replace(/>\s+</g, "><");
+}
+
+const round = (value: number) => Math.round(value * 100) / 100 + 0;
+
+function frameOf(node: SlideNode) {
+  const { position, size, rotation, flipH, flipV } = node;
+  return {
+    x: round(position.x),
+    y: round(position.y),
+    w: round(size.w),
+    h: round(size.h),
+    rotation: round(rotation),
+    flips: `${flipH ? "h" : ""}${flipV ? "v" : ""}`,
+  };
+}
+
+const read = (pres: PresentationData, id: string) =>
+  frameOf(findSlideNode(pres, pres.slides[0].id, id)!.node);
+
+function outline(pres: PresentationData): unknown[] {
+  const visit = (node: SlideNode): unknown =>
+    node.nodeType === "group"
+      ? [
+          node.id,
+          ...getGroupChildren(pres, pres.slides[0].id, node.id).map(visit),
+        ]
+      : node.id;
+  return pres.slides[0].nodes.map(visit);
+}
+
+type Edit = EditOperation extends infer Op
+  ? Op extends { slideId: string }
+    ? Omit<Op, "slideId">
+    : never
+  : never;
+
+// Applies an edit, runs the checks on the deck and on a saved copy of it, then checks the undo.
+async function edit(
+  pres: PresentationData,
+  op: Edit,
+  check: (pres: PresentationData) => void,
+) {
+  const before = readTree(pres);
+  const outlineBefore = outline(pres);
+  const result = await applyEdit(pres, {
+    ...op,
+    slideId: pres.slides[0].id,
+  } as EditOperation);
+  check(pres);
+  const saved = await writePptx(pres);
+  check(
+    buildPresentation(
+      await readPptx(saved.slice().buffer, { keepSourcePackage: true }),
+    ),
+  );
+  result.undo();
+  expect(readTree(pres)).toBe(before);
+  expect(outline(pres)).toEqual(outlineBefore);
+  return result;
+}
+
+describe("nodes inside a group", () => {
+  // Twice the size of its child space.
+  const scaled = group(10, box(100, 100, 400, 200), box(0, 0, 200, 100), [
+    shape(11, box(0, 0, 100, 100)),
+    shape(12, box(100, 0, 100, 50)),
+  ]);
+
+  it("are placed as they appear on the slide", async () => {
+    const pres = await open(scaled);
+    expect(outline(pres)).toEqual([["10", "11", "12"]]);
+    expect(read(pres, "12")).toMatchObject({ x: 300, y: 100, w: 200, h: 100 });
+    const { parents } = findSlideNode(pres, pres.slides[0].id, "12")!;
+    expect(parents.map((parent) => parent.id)).toEqual(["10"]);
+  });
+
+  it("follow the rotation and flips of nested groups", async () => {
+    const pres = await open(
+      group(
+        10,
+        box(0, 0, 200, 100),
+        box(0, 0, 200, 100),
+        [
+          group(
+            11,
+            box(0, 0, 100, 100),
+            box(0, 0, 100, 100),
+            [shape(12, box(0, 0, 20, 10), ` rot="${30 * 60000}"`)],
+            ` flipH="1"`,
+          ),
+        ],
+        ` rot="${90 * 60000}"`,
+      ),
+    );
+    // The mirror takes the shape's center to (90, 5) and its angle to -30; the turn
+    // around (100, 50) then takes them to (145, 40) and 60.
+    expect(read(pres, "12")).toEqual({
+      x: 135,
+      y: 35,
+      w: 20,
+      h: 10,
+      rotation: 60,
+      flips: "h",
+    });
+  });
+
+  it("move in slide coordinates while the group's box follows", async () => {
+    const pres = await open(scaled);
+    await edit(
+      pres,
+      { type: "setNodeTransform", nodeId: "12", position: { x: 500, y: 300 } },
+      (deck) => {
+        expect(read(deck, "11")).toMatchObject({ x: 100, y: 100, w: 200 });
+        expect(read(deck, "12")).toMatchObject({ x: 500, y: 300, w: 200 });
+        expect(read(deck, "10")).toMatchObject({
+          x: 100,
+          y: 100,
+          w: 600,
+          h: 300,
+        });
+      },
+    );
+  });
+
+  it("keep their places when one moves in a turned and flipped group", async () => {
+    const pres = await open(
+      group(
+        10,
+        box(100, 100, 200, 100),
+        box(0, 0, 100, 100),
+        [shape(11, box(0, 0, 50, 50)), shape(12, box(50, 50, 50, 50))],
+        ` rot="${30 * 60000}" flipV="1"`,
+      ),
+    );
+    const other = read(pres, "11");
+    await edit(
+      pres,
+      {
+        type: "setNodeTransform",
+        nodeId: "12",
+        position: { x: 400, y: 320 },
+        size: { w: 60, h: 40 },
+        rotation: 75,
+      },
+      (deck) => {
+        expect(read(deck, "12")).toMatchObject({
+          x: 400,
+          y: 320,
+          w: 60,
+          h: 40,
+          rotation: 75,
+        });
+        expect(read(deck, "11")).toEqual(other);
+      },
+    );
+  });
+
+  it("take text and fill edits", async () => {
+    const pres = await open(scaled);
+    await edit(
+      pres,
+      {
+        type: "batch",
+        operations: [
+          {
+            type: "setTextBody",
+            slideId: pres.slides[0].id,
+            nodeId: "11",
+            paragraphs: [
+              { sourceParagraphIndex: 0, runs: [{ text: "Changed" }] },
+            ],
+          },
+          {
+            type: "setSolidFill",
+            slideId: pres.slides[0].id,
+            nodeId: "12",
+            color: "#FF0000",
+          },
+        ],
+      } as unknown as Edit,
+      (deck) => {
+        expect(readTree(deck)).toContain("<a:t>Changed</a:t>");
+        expect(readTree(deck)).toContain(`<a:srgbClr val="FF0000"/>`);
+      },
+    );
+  });
+
+  it("duplicate, reorder and delete inside the group", async () => {
+    const pres = await open(scaled);
+    await edit(
+      pres,
+      { type: "duplicateNode", nodeId: "11", offset: { x: 20, y: 0 } },
+      (deck) => {
+        expect(outline(deck)).toEqual([["10", "11", "13", "12"]]);
+        expect(read(deck, "13")).toMatchObject({ x: 120, y: 100, w: 200 });
+      },
+    );
+    await edit(
+      pres,
+      { type: "reorderNode", nodeId: "11", order: "front" },
+      (deck) => expect(outline(deck)).toEqual([["10", "12", "11"]]),
+    );
+    await edit(pres, { type: "deleteNode", nodeId: "12" }, (deck) => {
+      expect(outline(deck)).toEqual([["10", "11"]]);
+      expect(read(deck, "10")).toMatchObject({ x: 100, w: 200, h: 200 });
+    });
+  });
+
+  it("take the group along when the last one is deleted", async () => {
+    const pres = await open(
+      shape(2, box(0, 0, 10, 10)),
+      group(10, box(0, 0, 50, 50), box(0, 0, 50, 50), [
+        group(11, box(0, 0, 50, 50), box(0, 0, 50, 50), [
+          shape(12, box(0, 0, 50, 50)),
+        ]),
+      ]),
+    );
+    await edit(pres, { type: "deleteNode", nodeId: "12" }, (deck) =>
+      expect(outline(deck)).toEqual(["2"]),
+    );
+  });
+
+  it("are copied where they appear, with the group's fill", async () => {
+    const pres = await open(
+      group(
+        10,
+        box(100, 100, 400, 200),
+        box(0, 0, 200, 100),
+        [
+          shape(11, box(0, 0, 100, 100), "", "<a:grpFill/>"),
+          shape(12, box(100, 0, 100, 50)),
+        ],
+        "",
+        GREEN,
+      ),
+    );
+    const slideId = pres.slides[0].id;
+    const clipboard = await copyNodes(pres, slideId, ["12", "11"]);
+    const { createdNodeIds } = await applyEdit(pres, {
+      type: "pasteNodes",
+      slideId,
+      clipboard,
+    });
+    expect(createdNodeIds).toEqual(["13", "14"]);
+    expect(read(pres, "13")).toMatchObject({ x: 100, y: 100, w: 200, h: 200 });
+    expect(clipboard.nodes[0]).toContain("00FF00");
+    expect(clipboard.nodes[0]).not.toContain("grpFill");
+  });
+});
+
+describe("grouping", () => {
+  it("wraps the shapes in place of the topmost one, turned bounds included", async () => {
+    const pres = await open(
+      shape(2, box(10, 10, 100, 20), ` rot="${90 * 60000}"`),
+      shape(3, box(0, 0, 5, 5)),
+      shape(4, box(200, 100, 50, 50)),
+      shape(5, box(0, 0, 5, 5)),
+    );
+    const { createdNodeIds } = await edit(
+      pres,
+      { type: "groupNodes", nodeIds: ["4", "2"] },
+      (deck) => {
+        expect(outline(deck)).toEqual(["3", ["6", "2", "4"], "5"]);
+        expect(read(deck, "6")).toMatchObject({
+          x: 50,
+          y: -30,
+          w: 200,
+          h: 180,
+        });
+        expect(read(deck, "2")).toMatchObject({ x: 10, y: 10, rotation: 90 });
+        expect(readTree(deck)).toContain(
+          `<p:nvGrpSpPr><p:cNvPr id="6" name="Group 6"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>`,
+        );
+      },
+    );
+    expect(createdNodeIds).toEqual(["6"]);
+  });
+
+  it("nests inside a group, but not across groups", async () => {
+    const pres = await open(
+      shape(2, box(0, 0, 10, 10)),
+      group(10, box(0, 0, 90, 30), box(0, 0, 30, 10), [
+        shape(11, box(0, 0, 10, 10)),
+        shape(12, box(10, 0, 10, 10)),
+        shape(13, box(20, 0, 10, 10)),
+      ]),
+    );
+    await edit(pres, { type: "groupNodes", nodeIds: ["12", "13"] }, (deck) => {
+      expect(outline(deck)).toEqual(["2", ["10", "11", ["14", "12", "13"]]]);
+      expect(read(deck, "14")).toMatchObject({ x: 30, y: 0, w: 60, h: 30 });
+      expect(read(deck, "13")).toMatchObject({ x: 60, y: 0, w: 30, h: 30 });
+    });
+    const slideId = pres.slides[0].id;
+    expect(canGroupNodes(pres, slideId, ["2", "11"])).toBe(false);
+    expect(canGroupNodes(pres, slideId, ["2"])).toBe(false);
+  });
+
+  it("leaves placeholders out", async () => {
+    const pres = await open(
+      shape(2, box(0, 0, 10, 10), "", "", `<p:ph type="title"/>`),
+      shape(3, box(0, 0, 10, 10)),
+    );
+    const slideId = pres.slides[0].id;
+    expect(canGroupNodes(pres, slideId, ["2", "3"])).toBe(false);
+    const before = readTree(pres);
+    await expect(
+      applyEdit(pres, { type: "groupNodes", slideId, nodeIds: ["2", "3"] }),
+    ).rejects.toThrow(/can't be grouped/);
+    expect(readTree(pres)).toBe(before);
+  });
+});
+
+describe("ungrouping", () => {
+  it("leaves every shape where it was", async () => {
+    const pres = await open(
+      shape(2, box(0, 0, 5, 5)),
+      group(
+        10,
+        box(100, 100, 300, 100),
+        box(50, 50, 100, 100),
+        [
+          shape(11, box(50, 50, 20, 40)),
+          shape(12, box(100, 100, 40, 20), ` rot="${90 * 60000}"`),
+          group(13, box(60, 60, 30, 30), box(0, 0, 10, 10), [
+            shape(14, box(5, 5, 5, 5)),
+          ]),
+        ],
+        ` rot="${20 * 60000}" flipH="1"`,
+      ),
+      shape(3, box(0, 0, 5, 5)),
+    );
+    const ids = ["11", "12", "13", "14"];
+    const before = ids.map((id) => read(pres, id));
+    const { createdNodeIds } = await edit(
+      pres,
+      { type: "ungroupNode", nodeId: "10" },
+      (deck) => {
+        expect(outline(deck)).toEqual(["2", "11", "12", ["13", "14"], "3"]);
+        expect(ids.map((id) => read(deck, id))).toEqual(before);
+      },
+    );
+    expect(createdNodeIds).toEqual(["11", "12", "13"]);
+  });
+
+  it("gives shapes the fill they shared with the group", async () => {
+    const pres = await open(
+      group(
+        10,
+        box(0, 0, 50, 50),
+        box(0, 0, 50, 50),
+        [
+          shape(11, box(0, 0, 50, 50), "", "<a:grpFill/>"),
+          group(12, box(0, 0, 50, 50), box(0, 0, 50, 50), [
+            shape(13, box(0, 0, 50, 50), "", "<a:grpFill/>"),
+          ]),
+        ],
+        "",
+        GREEN,
+      ),
+    );
+    await edit(pres, { type: "ungroupNode", nodeId: "10" }, (deck) => {
+      const tree = readTree(deck);
+      expect(tree.match(/00FF00/g)).toHaveLength(2);
+      expect(tree.match(/grpFill/g)).toHaveLength(1);
+    });
+  });
+
+  it("undoes a group followed by an ungroup", async () => {
+    const pres = await open(
+      shape(2, box(1, 2, 10, 10)),
+      shape(3, box(30, 40, 10, 10)),
+    );
+    const before = readTree(pres);
+    const slideId = pres.slides[0].id;
+    const grouped = await applyEdit(pres, {
+      type: "groupNodes",
+      slideId,
+      nodeIds: ["2", "3"],
+    });
+    const nodeId = grouped.createdNodeIds![0];
+    expect(canUngroupNode(pres, slideId, nodeId)).toBe(true);
+    expect(canUngroupNode(pres, slideId, "2")).toBe(false);
+    const ungrouped = await applyEdit(pres, {
+      type: "ungroupNode",
+      slideId,
+      nodeId,
+    });
+    expect(readTree(pres)).toBe(before);
+    ungrouped.undo();
+    expect(outline(pres)).toEqual([[nodeId, "2", "3"]]);
+    grouped.undo();
+    expect(readTree(pres)).toBe(before);
+  });
+});

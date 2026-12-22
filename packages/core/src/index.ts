@@ -12,6 +12,8 @@ export type {
 
 export {
   applyEdit,
+  canGroupNodes,
+  canUngroupNode,
   copyNodes,
   getParagraphStyles,
   getTextBoxStyle,
@@ -44,6 +46,7 @@ export type {
   DuplicateSlideOperation,
   EditOperation,
   EditResult,
+  GroupNodesOperation,
   MoveSlideOperation,
   NodeClipboard,
   NodeOrder,
@@ -66,6 +69,7 @@ export type {
   TextPosition,
   TextRange,
   TextStyle,
+  UngroupNodeOperation,
 } from "./edit/operation";
 export { MAX_PARAGRAPH_LEVEL } from "./edit/paragraph-style";
 export type {
@@ -99,6 +103,8 @@ export type {
   PresentationData,
 } from "./model/presentation";
 export type { LayoutData } from "./model/layout";
+export { findSlideNode, getGroupChildren } from "./model/group-children";
+export type { SlideNodeMatch } from "./model/group-children";
 export { getPresetShapePath } from "./geometry/preset";
 export { getPresentationFonts } from "./model/presentation-fonts";
 export type { PresentationFonts } from "./model/presentation-fonts";

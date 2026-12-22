@@ -622,17 +622,26 @@ function resolveSlidePlaceholderInheritance(
   slide.placeholderInheritanceResolved = true;
 }
 
+export function getSlideTemplates(
+  pres: PresentationData,
+  slide: SlideData,
+): { layout?: LayoutData; master?: MasterData } {
+  const layoutPath = pres.slideToLayout.get(slide.index) || slide.layoutIndex;
+  const masterPath = layoutPath
+    ? pres.layoutToMaster.get(layoutPath)
+    : undefined;
+  return {
+    layout: layoutPath ? pres.layouts.get(layoutPath) : undefined,
+    master: masterPath ? pres.masters.get(masterPath) : undefined,
+  };
+}
+
 export function resolveSlideNodePlaceholders(
   pres: PresentationData,
   slide: SlideData,
   nodes: SlideNode[],
 ): void {
-  const layoutPath = pres.slideToLayout.get(slide.index) || slide.layoutIndex;
-  const layout = layoutPath ? pres.layouts.get(layoutPath) : undefined;
-  const masterPath = layoutPath
-    ? pres.layoutToMaster.get(layoutPath)
-    : undefined;
-  const master = masterPath ? pres.masters.get(masterPath) : undefined;
+  const { layout, master } = getSlideTemplates(pres, slide);
   resolveNodesPlaceholders(nodes, layout, master);
 }
 

@@ -1,46 +1,20 @@
-﻿import { BaseNodeData } from "../model/nodes/base";
+﻿import {
+  getIsShapeGroup,
+  placeInGroup,
+  placeNode,
+} from "../model/group-children";
+import { BaseNodeData } from "../model/nodes/base";
 import { GroupNodeData } from "../model/nodes/group";
 import { parseRenderableChild } from "../model/nodes/parser";
 import type { ShapeNodeData } from "../model/nodes/shape";
 import { resolveNodePlaceholderInheritance } from "../model/presentation";
+import type { SlideNode } from "../model/slide";
 import { emuToPx } from "../ooxml/unit";
 import { SafeXmlNode } from "../ooxml/xml";
 import { hexToRgb } from "../utils/color";
 import { RenderContext } from "./context";
+import { PPTX_ATTRS } from "./dom-attributes";
 import { resolveColor } from "./style";
-
-function shouldPropagateGroupFlip(node: BaseNodeData): boolean {
-  return node.nodeType !== "table" && node.nodeType !== "chart";
-}
-
-function rotationSwapsAxes(rotation: number): boolean {
-  const normalized = ((rotation % 360) + 360) % 360;
-  return (
-    Math.abs(normalized - 90) < 0.0001 || Math.abs(normalized - 270) < 0.0001
-  );
-}
-
-function remapShapeTextBoxBounds(
-  node: BaseNodeData,
-  scaleX: number,
-  scaleY: number,
-  swapsAxes: boolean,
-): void {
-  if (node.nodeType !== "shape") return;
-  const shapeNode = node as ShapeNodeData;
-  if (!shapeNode.textBoxBounds) return;
-
-  const tbScaleX = swapsAxes ? scaleY : scaleX;
-  const tbScaleY = swapsAxes ? scaleX : scaleY;
-  const tb = shapeNode.textBoxBounds;
-  shapeNode.textBoxBounds = {
-    ...tb,
-    x: tb.x * tbScaleX,
-    y: tb.y * tbScaleY,
-    w: tb.w * tbScaleX,
-    h: tb.h * tbScaleY,
-  };
-}
 
 function resolveEffectColor(
   node: SafeXmlNode,
@@ -247,59 +221,7 @@ export function renderGroup(
       const childNode = parseByIndex(index);
       if (!childNode) continue;
 
-      if (chExt.w > 0 && chExt.h > 0) {
-        const scaleX = groupW / chExt.w;
-        const scaleY = groupH / chExt.h;
-        const swapsAxes = rotationSwapsAxes(childNode.rotation);
-        const originalPosition = childNode.position;
-        const originalSize = childNode.size;
-        if (swapsAxes) {
-          const rotatedBBoxX =
-            originalPosition.x + (originalSize.w - originalSize.h) / 2;
-          const rotatedBBoxY =
-            originalPosition.y + (originalSize.h - originalSize.w) / 2;
-          const nextSize = {
-            w: originalSize.w * scaleY,
-            h: originalSize.h * scaleX,
-          };
-          childNode.position = {
-            x:
-              (rotatedBBoxX - chOff.x) * scaleX - (nextSize.w - nextSize.h) / 2,
-            y:
-              (rotatedBBoxY - chOff.y) * scaleY - (nextSize.h - nextSize.w) / 2,
-          };
-          childNode.size = nextSize;
-        } else {
-          childNode.position = {
-            x: (originalPosition.x - chOff.x) * scaleX,
-            y: (originalPosition.y - chOff.y) * scaleY,
-          };
-          childNode.size = {
-            w: originalSize.w * scaleX,
-            h: originalSize.h * scaleY,
-          };
-        }
-        remapShapeTextBoxBounds(childNode, scaleX, scaleY, swapsAxes);
-      }
-
-      if (node.flipH) {
-        childNode.position = {
-          ...childNode.position,
-          x: groupW - childNode.position.x - childNode.size.w,
-        };
-        if (shouldPropagateGroupFlip(childNode)) {
-          childNode.flipH = !childNode.flipH;
-        }
-      }
-      if (node.flipV) {
-        childNode.position = {
-          ...childNode.position,
-          y: groupH - childNode.position.y - childNode.size.h,
-        };
-        if (shouldPropagateGroupFlip(childNode)) {
-          childNode.flipV = !childNode.flipV;
-        }
-      }
+      placeNode(childNode as SlideNode, placeInGroup(node, childNode));
 
       if (pieCommon && index < 3 && childNode.nodeType === "shape") {
         const origW = childNode.size.w;
@@ -324,6 +246,8 @@ export function renderGroup(
       }
 
       const element = renderNode(childNode, childCtx);
+      if (ctx.isSlideNode && getIsShapeGroup(node))
+        element.setAttribute(PPTX_ATTRS.childId, childNode.id);
       wrapper.appendChild(element);
     } catch {
       const errDiv = document.createElement("div");
