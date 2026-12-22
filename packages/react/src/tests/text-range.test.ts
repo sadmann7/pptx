@@ -304,3 +304,60 @@ describe("replaceTextRange", () => {
     expect(result.caret).toEqual({ paragraphIndex: 1, offset: 1 });
   });
 });
+
+describe("text typed after a link", () => {
+  const TYPED = `<div data-pptx-p="0"><a href="https://a.com" data-pptx-r="0">Site</a><span data-pptx-r="0" data-presentation-unlinked=""> and</span><br>more</div>`;
+
+  it("keeps the break after it out of the link", () => {
+    const container = textContainer(TYPED);
+    expect(
+      readBackTextBody(container)[0].runs.map(({ text, link }) => [text, link]),
+    ).toEqual([
+      ["Site", undefined],
+      [" and", null],
+      ["\n", null],
+      ["more", null],
+    ]);
+    container.remove();
+  });
+
+  it("keeps lines pasted into it out of the link", () => {
+    const container = textContainer(TYPED);
+    const { paragraphs } = replaceTextRange(
+      readBackTextBody(container),
+      {
+        start: { paragraphIndex: 0, offset: 7 },
+        end: { paragraphIndex: 0, offset: 8 },
+      },
+      ["x", "y"],
+    );
+    expect(paragraphs.map(({ runs }) => runs.map(({ link }) => link))).toEqual([
+      [undefined, null, null],
+      [null, null, null],
+    ]);
+    container.remove();
+  });
+});
+
+describe("lines of an exact height", () => {
+  it("reads the breaks between them", () => {
+    const container = textContainer(
+      `<div data-pptx-p="0"><div><span data-pptx-r="0">one</span><br></div><div><br></div><div><span data-pptx-r="3">two</span></div></div>`,
+    );
+    expect(
+      readBackTextBody(container)[0].runs.map(({ text, sourceRun }) => [
+        text,
+        sourceRun?.[1],
+      ]),
+    ).toEqual([
+      ["one", 0],
+      ["\n", 0],
+      ["\n", 0],
+      ["two", 3],
+    ]);
+    expect(getParagraphText(container.children[0] as HTMLElement)).toBe(
+      "one\n\ntwo",
+    );
+    container.remove();
+  });
+});

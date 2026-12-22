@@ -341,3 +341,51 @@ test("keeps the saved scale of text that already shrinks", async ({ page }) => {
     .poll(() => readBox(page, "3"))
     .toMatchObject({ anchor: "b", fontScale: 55 });
 });
+
+test("a press in the text wins over the selection it had", async ({ page }) => {
+  await open(page);
+  await edit(page, "4");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.getByTestId("popover-input").focus();
+  const run = page.locator('[data-pptx-node-id="4"] [data-pptx-r]');
+  const box = (await run.boundingBox())!;
+  await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
+  await page.keyboard.type("!");
+  await expect(run).toHaveText("Stays!");
+});
+
+test("keeps line breaks of an exact height, and typing out of the link after them", async ({
+  page,
+}) => {
+  await open(page);
+  await edit(page, "5");
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(" more");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("last");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => readRuns(page, "5"))
+    .toEqual([
+      "Plain",
+      "one",
+      "two|https://pptx.diceui.com/docs",
+      " more",
+      "last",
+    ]);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            window
+              .__editStore!.getActiveSlide()!
+              .nodes.find(({ id }) => id === "5") as unknown as {
+              source: { element: Element };
+            }
+          ).source.element.getElementsByTagName("a:br").length,
+      ),
+    )
+    .toBe(1);
+});

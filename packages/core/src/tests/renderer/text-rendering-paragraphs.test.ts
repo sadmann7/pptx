@@ -155,7 +155,6 @@ describe("line breaks (a:br)", () => {
       </a:p>`,
     );
     const [paragraph] = paragraphsOf(element);
-    expect(paragraph.querySelectorAll("br")).toHaveLength(0);
     const lines = [...paragraph.children].filter(
       (c) => c.tagName.toLowerCase() === "div",
     );
@@ -163,6 +162,8 @@ describe("line breaks (a:br)", () => {
     for (const line of lines as HTMLElement[]) {
       expect(line.style.height).toBe("24pt");
     }
+    expect(lines[0].lastElementChild?.tagName).toBe("BR");
+    expect(lines[1].querySelector("br")).toBeNull();
     expect((lines[0] as HTMLElement).textContent).toBe("first");
     expect((lines[1] as HTMLElement).textContent).toBe("second");
   });

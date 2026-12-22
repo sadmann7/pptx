@@ -449,8 +449,11 @@ const UNLINKED_ATTRIBUTE = "data-presentation-unlinked";
 
 // Typing next to a link continues its formatting, but not the link.
 export function cloneRunTemplate(template: HTMLElement): HTMLElement {
-  if (!(template instanceof HTMLAnchorElement))
-    return template.cloneNode(false) as HTMLElement;
+  if (!(template instanceof HTMLAnchorElement)) {
+    const clone = template.cloneNode(false) as HTMLElement;
+    clone.setAttribute(UNLINKED_ATTRIBUTE, "");
+    return clone;
+  }
   const span = document.createElement("span");
   span.style.cssText = template.style.cssText;
   span.style.removeProperty("color");
@@ -463,6 +466,16 @@ export function cloneRunTemplate(template: HTMLElement): HTMLElement {
   return span;
 }
 
+// Lines with an exact height are in blocks of their own.
+function getParagraphNodes(paragraph: HTMLElement): Node[] {
+  return Array.from(paragraph.childNodes).flatMap((child) =>
+    child instanceof HTMLDivElement &&
+    child.querySelector(`[${PPTX_ATTRS.run}], br`)
+      ? Array.from(child.childNodes)
+      : [child],
+  );
+}
+
 function readRunsFromParagraphElement(
   paragraphDiv: HTMLElement,
   defaultSourceParagraph: number,
@@ -472,7 +485,7 @@ function readRunsFromParagraphElement(
   // Browsers put what is typed at the end of a link after it.
   let afterLink: { link?: null } = {};
 
-  for (const child of Array.from(paragraphDiv.childNodes)) {
+  for (const child of getParagraphNodes(paragraphDiv)) {
     if (
       child instanceof HTMLElement &&
       child.dataset[PPTX_DATASET.bullet] !== undefined
@@ -487,10 +500,11 @@ function readRunsFromParagraphElement(
       const runIndex = Number(child.dataset[PPTX_DATASET.run]);
       const sourceRun: [number, number] = [defaultSourceParagraph, runIndex];
       lastSourceRun = sourceRun;
-      afterLink = child instanceof HTMLAnchorElement ? { link: null } : {};
       const unlinked = child.hasAttribute(UNLINKED_ATTRIBUTE)
         ? { link: null }
         : {};
+      afterLink =
+        child instanceof HTMLAnchorElement ? { link: null } : unlinked;
       let text = "";
       for (const leaf of getTextLeaves(paragraphDiv, child)) {
         if (leaf instanceof HTMLBRElement) {
@@ -542,9 +556,7 @@ function sliceRuns(
     position += run.text.length;
     return text ? [{ ...run, text }] : [];
   });
-  return sliced.length > 0
-    ? sliced
-    : [{ text: "", sourceRun: runs[0]?.sourceRun }];
+  return sliced.length > 0 ? sliced : [{ ...runs[0], text: "" }];
 }
 
 /** Replaces a range with lines of text, each after the first in a paragraph of its own. */
@@ -557,12 +569,12 @@ export function replaceTextRange(
   const last = paragraphs[end.paragraphIndex];
   const before = sliceRuns(first.runs, 0, start.offset);
   const after = sliceRuns(last.runs, end.offset, Infinity);
-  const { sourceRun } = before[before.length - 1];
+  const template = before[before.length - 1];
 
   const inserted = lines.map((line, index) => {
     const runs = [
       ...(index === 0 ? before : []),
-      { text: line, sourceRun },
+      { ...template, text: line },
       ...(index === lines.length - 1 ? after : []),
     ];
     const visible = runs.filter((run) => run.text);

@@ -3025,12 +3025,24 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     React.useLayoutEffect(() => {
       if (!isTextMode) return;
+      let isPressingText = false;
+
+      function onDocMouseDown(event: MouseEvent): void {
+        const currentState = stateRef.current;
+        isPressingText =
+          currentState.mode === "text" &&
+          currentState.editingElement.contains(event.target as Node);
+      }
+
+      function onDocMouseUp(): void {
+        isPressingText = false;
+      }
 
       // Focus coming back from a menu or popover would put the caret at the start.
       function onDocFocusIn(event: FocusEvent): void {
         const currentState = stateRef.current;
         const saved = savedRangeRef.current;
-        if (currentState.mode !== "text" || !saved) return;
+        if (isPressingText || currentState.mode !== "text" || !saved) return;
         const container = currentState.editingElement;
         if (
           event.target !== container ||
@@ -3061,9 +3073,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         publishSelectionRef.current();
       }
 
+      document.addEventListener("mousedown", onDocMouseDown, true);
+      document.addEventListener("mouseup", onDocMouseUp, true);
       document.addEventListener("focusin", onDocFocusIn);
       document.addEventListener("selectionchange", onSelectionChange);
       return () => {
+        document.removeEventListener("mousedown", onDocMouseDown, true);
+        document.removeEventListener("mouseup", onDocMouseUp, true);
         document.removeEventListener("focusin", onDocFocusIn);
         document.removeEventListener("selectionchange", onSelectionChange);
       };

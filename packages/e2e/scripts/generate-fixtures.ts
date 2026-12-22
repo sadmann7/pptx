@@ -389,6 +389,12 @@ async function buildTextBox(): Promise<ArrayBuffer> {
           `<a:bodyPr wrap="square" anchor="b"><a:noAutofit/></a:bodyPr>`,
           `<a:p>${run("Stays")}</a:p>`,
         ),
+        textBox(
+          5,
+          4572000,
+          `<a:bodyPr wrap="square"><a:noAutofit/></a:bodyPr>`,
+          `<a:p>${run("Plain")}</a:p><a:p><a:pPr><a:lnSpc><a:spcPts val="2400"/></a:lnSpc></a:pPr>${run("one")}<a:br><a:rPr lang="en-US" sz="1800"/></a:br>${run("two", '<a:hlinkClick r:id="rId2"/>')}</a:p>`,
+        ),
       ].join("\n"),
     ],
     contentTypesXml: contentTypesXml(1),
