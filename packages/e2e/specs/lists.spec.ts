@@ -323,7 +323,28 @@ test("Tab still moves between table cells, and lists work inside one", async ({
   );
   await page.keyboard.type("A");
   await page.keyboard.press("Tab");
+  // Saving a cell renders the table again, and shortcuts pressed within that frame are lost.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const table = window
+          .__editStore!.getActiveSlide()!
+          .nodes.at(-1) as unknown as {
+          rows: {
+            cells: {
+              textBody?: { paragraphs: { runs: { text: string }[] }[] };
+            }[];
+          }[];
+        };
+        const [cell] = table.rows[0].cells;
+        return cell.textBody?.paragraphs[0].runs[0]?.text;
+      }),
+    )
+    .toBe("A");
   await page.keyboard.type("B");
+  await expect
+    .poll(async () => (await readLines(page, nodeId)).slice(0, 2))
+    .toEqual(["|A", "|B"]);
   await page.keyboard.press("ControlOrMeta+Shift+Digit8");
   await page.keyboard.press("Enter");
   await page.keyboard.type("C");
@@ -929,5 +950,8 @@ test("each line that mixes fonts is as tall as its tallest one", async ({
   expect(await measure()).toBeLessThan(4.5);
 
   await setSpacedFont(page, [2, 5]);
+  await expect(
+    page.locator('[data-pptx-node-id="3"] [data-pptx-r]').nth(1),
+  ).toHaveCSS("font-family", /Tall/);
   await expect.poll(measure).toBeGreaterThan(3.9);
 });

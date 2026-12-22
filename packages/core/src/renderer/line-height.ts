@@ -6,7 +6,8 @@ import { PPTX_ATTRS } from "./dom-attributes";
 const DEFAULT_LINE_HEIGHT = 1.2;
 
 const lineHeights = new Map<string, number>();
-let hasFontListener = false;
+const probes = new Map<string, HTMLElement>();
+let probeObserver: ResizeObserver | undefined;
 
 const LINE_SPACING_ATTR = "data-pptx-line-spacing";
 
@@ -52,7 +53,7 @@ export function trackLineSpacing(
   };
 }
 
-// Adding or deleting a loaded face fires no `loadingdone`, so the font loader calls this.
+// The font loader calls this too, so a deck's fonts count before the next frame.
 export function refreshLineHeights(): void {
   lineHeights.clear();
   for (const ref of spacedSlides) {
@@ -70,6 +71,32 @@ export function refreshLineHeights(): void {
   }
 }
 
+const readLineHeight = (probe: HTMLElement): number =>
+  probe.offsetHeight / 100 || DEFAULT_LINE_HEIGHT;
+
+// Until a font loads, its fallback is what gets measured, so probes stay on the page and
+// change size once it does. Safari fires no `loadingdone`.
+function createProbe(fontFamily: string): HTMLElement {
+  const probe = document.createElement("div");
+  probe.style.cssText =
+    "all: initial; position: fixed; visibility: hidden; font-size: 100px; line-height: normal;";
+  probe.style.fontFamily = fontFamily;
+  probe.textContent = "x";
+  probes.set(fontFamily, probe);
+  if (typeof ResizeObserver !== "undefined") {
+    probeObserver ??= new ResizeObserver(() => {
+      const hasChanged = [...lineHeights].some(([family, lineHeight]) => {
+        const measured = probes.get(family);
+        return measured?.isConnected && readLineHeight(measured) !== lineHeight;
+      });
+      // Resizing text here would make observers report a loop.
+      if (hasChanged) requestAnimationFrame(refreshLineHeights);
+    });
+    probeObserver.observe(probe);
+  }
+  return probe;
+}
+
 // The height of a single-spaced line, as a multiple of the font size.
 export function getFontLineHeight(fontFamily: string): number {
   const known = lineHeights.get(fontFamily);
@@ -77,20 +104,9 @@ export function getFontLineHeight(fontFamily: string): number {
   if (typeof document === "undefined" || !document.body)
     return DEFAULT_LINE_HEIGHT;
 
-  if (!hasFontListener) {
-    hasFontListener = true;
-    // Until a font loads, its fallback is what gets measured.
-    document.fonts?.addEventListener?.("loadingdone", refreshLineHeights);
-  }
-
-  const probe = document.createElement("div");
-  probe.style.cssText =
-    "all: initial; position: fixed; visibility: hidden; font-size: 100px; line-height: normal;";
-  probe.style.fontFamily = fontFamily;
-  probe.textContent = "x";
-  document.body.append(probe);
-  const lineHeight = probe.offsetHeight / 100 || DEFAULT_LINE_HEIGHT;
-  probe.remove();
+  const probe = probes.get(fontFamily) ?? createProbe(fontFamily);
+  if (!probe.isConnected) document.body.append(probe);
+  const lineHeight = readLineHeight(probe);
   lineHeights.set(fontFamily, lineHeight);
   return lineHeight;
 }
