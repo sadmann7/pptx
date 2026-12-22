@@ -508,3 +508,120 @@ test("reaches the spacing menu from the keyboard", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menuitemradio", { name: "1.5" })).toBeVisible();
 });
+
+test("Tab while composing leaves the item where it is", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Only Chromium can script an IME");
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 0, LINE_END);
+  await page.keyboard.press("Enter");
+  const ime = await page.context().newCDPSession(page);
+  await ime.send("Input.imeSetComposition", {
+    text: "に",
+    selectionStart: 1,
+    selectionEnd: 1,
+  });
+  await page.keyboard.press("Tab");
+  await ime.send("Input.insertText", { text: "日" });
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Next");
+  await expect
+    .poll(() => readLines(page, "3"))
+    .toEqual(["1.|First", "2.|日", "3.|Next", ">a.|Nested", "4.|Second"]);
+});
+
+test("a triple-clicked item is changed alone", async ({ page }) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 0, LINE_START);
+  const text = (await page
+    .locator('[data-pptx-node-id="3"] [data-pptx-r]')
+    .first()
+    .boundingBox())!;
+  await page.mouse.click(text.x + 10, text.y + text.height / 2, {
+    clickCount: 3,
+  });
+  await page.keyboard.press("ControlOrMeta+Shift+Digit8");
+  await expect
+    .poll(() => readLines(page, "3"))
+    .toEqual(["•|First", ">a.|Nested", "1.|Second"]);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("New");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => readModel(page, "3"))
+    .toEqual(["", "New", ">Nested", "Second"]);
+});
+
+test("line spacing grows from what the text already has", async ({ page }) => {
+  await open(page);
+  await page.addStyleTag({
+    content: `@font-face {
+      font-family: "Tall";
+      src: local("Liberation Sans"), local("DejaVu Sans"), local("Arial"), local("Helvetica");
+      ascent-override: 120%;
+      descent-override: 40%;
+    }`,
+  });
+  const heights = await page.evaluate(async () => {
+    await document.fonts.load('16px "Tall"');
+    const store = window.__editStore!;
+    const slideId = store.getActiveSlide()!.id;
+    const measured: number[] = [];
+    // Its lines are naturally taller than the usual 1.2 times the font size.
+    await store.edit({
+      type: "setTextStyle",
+      slideId,
+      nodeId: "3",
+      style: { fontFamily: "Tall" },
+    });
+    for (const lineSpacing of [null, 1, 1.15, 1.5]) {
+      await store.edit({
+        type: "setParagraphStyle",
+        slideId,
+        nodeId: "3",
+        style: { lineSpacing },
+      });
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      const line = document.querySelector(
+        '[data-pptx-node-id="3"] [data-pptx-p]',
+      )!;
+      measured.push(line.getBoundingClientRect().height);
+    }
+    return measured;
+  });
+  expect(heights[1]).toBeCloseTo(heights[0], 1);
+  expect(heights[2]).toBeGreaterThan(heights[1] * 1.1);
+  expect(heights[3]).toBeGreaterThan(heights[2] * 1.2);
+});
+
+test("pastes a long list in one undo step", async ({ page, browserName }) => {
+  test.skip(browserName === "firefox", "Firefox drops synthetic paste data");
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 0, LINE_END);
+  const before = await readModel(page, "3");
+  await page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData(
+      "text/plain",
+      Array.from({ length: 200 }, (_, index) => `Line ${index}`).join("\n"),
+    );
+    document.activeElement!.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect
+    .poll(async () => (await readModel(page, "3")).length)
+    .toBe(before.length + 199);
+  await expect(overlay).toHaveAttribute("data-mode", "text");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => readModel(page, "3")).toEqual(before);
+});

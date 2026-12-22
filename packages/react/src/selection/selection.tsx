@@ -329,6 +329,7 @@ const LIST_KEYS: Record<string, ParagraphList | undefined> = {
   Digit8: "bullet",
 };
 
+const MAX_TYPED_LINES = 20;
 const MIN_TABLE_TRACK = 12;
 const TABLE_BORDER_SIZE = 8;
 const TABLE_EDGE_SIZE = 5;
@@ -774,6 +775,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         return;
       }
 
+      // A re-render mid-composition removes the element that would have ended it.
+      isComposingRef.current = false;
       if (editedWhiteSpaceRef.current?.element !== textElement) {
         const { whiteSpace } = textElement.style;
         editedWhiteSpaceRef.current = { element: textElement, whiteSpace };
@@ -849,6 +852,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         selectionAnchor: selection?.anchorNode?.nodeName,
         isContentEditable: textElement.isContentEditable,
       });
+
+      // Firefox may report no selection change until the caret first moves.
+      if (selection?.rangeCount) {
+        const range = selection.getRangeAt(0);
+        if (textElement.contains(range.commonAncestorContainer))
+          savedRangeRef.current = range.cloneRange();
+      }
 
       entryTextRef.current = {
         element: textElement,
@@ -926,8 +936,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     // Firefox can't undo a split that also joined paragraphs, and drops the paragraph
-    // elements when all the text is deleted, so those cases go through the deck. Returns
-    // whether they did, since the text is then about to be rendered again.
+    // elements when all the text is deleted, so those cases go through the deck, as do long
+    // pastes, which browsers insert slowly. Returns whether it rendered the text again.
     function insertLines(
       current: Extract<InternalState, { mode: "text" }>,
       lines: string[],
@@ -939,7 +949,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const isFlattened = getParagraphElements(container)[0] === container;
       if (
         range &&
-        (isFlattened || range.start.paragraphIndex !== range.end.paragraphIndex)
+        (isFlattened ||
+          lines.length > MAX_TYPED_LINES ||
+          getParagraphElements(container).filter((paragraph) =>
+            domRange.intersectsNode(paragraph),
+          ).length > 1)
       ) {
         const { paragraphs, caret } = replaceTextRange(
           readBackTextBody(container),
@@ -969,6 +983,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         if (index > 0) runRichCommand(container, "insertParagraph");
         if (line) runRichCommand(container, "insertText", line);
       });
+      repairRunStyling(container, current.nodeId);
       syncMarkers(container);
       return false;
     }
@@ -3134,6 +3149,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const isEdited =
           isDetached || currentState.editingElement.contains(target);
 
+        // Safari ends the composition before the Enter that confirms it, sent as 229.
+        const isComposing = event.isComposing || event.keyCode === 229;
+        if (isComposing) {
+          if (event.key === "Tab" && isEdited) event.preventDefault();
+          return;
+        }
+
         if (
           event.key === "Tab" &&
           !event.ctrlKey &&
@@ -3175,15 +3197,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
         const isPlain =
           !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-        // Safari ends the composition before the Enter that confirms it, sent as 229.
-        const isComposing = event.isComposing || event.keyCode === 229;
         if (
           currentState.rangeEnd &&
           event.key.length === 1 &&
           !event.ctrlKey &&
           !event.metaKey &&
-          !event.altKey &&
-          !event.isComposing
+          !event.altKey
         ) {
           event.preventDefault();
           typeOverCellsRef.current(currentState, event.key);
@@ -3195,18 +3214,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           clearCellRangeRef
             .current(currentState)
             .catch((error) => console.warn("[pptx] edit failed:", error));
-        } else if (
-          event.key === "Enter" &&
-          !isComposing &&
-          !currentState.rangeEnd
-        ) {
+        } else if (event.key === "Enter" && !currentState.rangeEnd) {
           event.preventDefault();
           if (isDetached) heldKeysRef.current += event.shiftKey ? "\v" : "\n";
           else insertBreakRef.current(currentState, event.shiftKey);
         } else if (
           event.key === "Backspace" &&
           isPlain &&
-          !isComposing &&
           leaveListRef.current(currentState, "Backspace")
         ) {
           event.preventDefault();
@@ -3333,7 +3347,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       function onDocInput(event: Event): void {
         const currentState = stateRef.current;
-        if (currentState.mode !== "text") return;
+        if (currentState.mode !== "text" || isRunningCommandRef.current) return;
         repairRunStyling(currentState.editingElement, currentState.nodeId);
         syncMarkersRef.current(currentState.editingElement);
         const target = event.target as HTMLElement;
