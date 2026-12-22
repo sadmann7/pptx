@@ -528,7 +528,7 @@ function readRunsFromParagraphElement(
           runs.push({ text: "\n", sourceRun, ...unlinked });
           text = "";
         } else {
-          // Firefox types the first space here as a non-breaking one.
+          // The first space here is typed as a non-breaking one.
           text += child.hasAttribute(UNLINKED_ATTRIBUTE)
             ? cleanText(leaf.data).replace(/\u00a0/g, " ")
             : cleanText(leaf.data);

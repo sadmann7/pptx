@@ -1324,7 +1324,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           ? (anchor as HTMLElement)
           : anchor.parentElement;
 
-      // Left to type after a link, WebKit can drop what it typed before.
+      // WebKit drops a plain space at the start of a run once more is typed. Read-back
+      // turns the non-breaking one into a plain one.
       const link = anchorElement?.closest<HTMLAnchorElement>(
         `a[${PPTX_ATTRS.run}]`,
       );
@@ -1338,7 +1339,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         span.appendChild(host);
         link.after(span);
         setCaret(host, host.length);
-        if (document.execCommand("insertText", false, event.data))
+        const data = event.data.replace(/^ /, "\u00a0");
+        if (document.execCommand("insertText", false, data))
           event.preventDefault();
         else span.remove();
         return;
