@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   expandToWord,
+  expandToLink,
   getActiveTextStyle,
   getDomPoint,
   getParagraphText,
@@ -118,6 +119,20 @@ describe("expandToWord", () => {
   it("returns null between words", () => {
     expect(expandToWord("a  b", 2)).toBeNull();
     expect(expandToWord("", 0)).toBeNull();
+  });
+});
+
+describe("expandToLink", () => {
+  it("counts the line breaks before the link", () => {
+    const container = textContainer(
+      `<div data-pptx-p="0"><span data-pptx-r="0">One</span><br><span data-pptx-r="1">see </span>` +
+        `<a data-pptx-r="2" href="https://a.com">my docs</a><span data-pptx-r="3"> end</span></div>`,
+    );
+    const paragraph = container.firstElementChild as HTMLElement;
+    expect(expandToLink(paragraph, 10)).toEqual([8, 15]);
+    expect(expandToLink(paragraph, 15)).toEqual([8, 15]);
+    expect(expandToLink(paragraph, 2)).toBeNull();
+    container.remove();
   });
 });
 

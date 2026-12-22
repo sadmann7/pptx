@@ -228,15 +228,11 @@ export function expandToLink(
 ): [start: number, end: number] | null {
   let position = 0;
   let span: { href: string; start: number; end: number } | null = null;
-  for (const run of paragraph.querySelectorAll<HTMLElement>(
-    `[${PPTX_ATTRS.run}]`,
-  )) {
-    const href = run.getAttribute("href");
+  for (const leaf of getTextLeaves(paragraph)) {
+    const run = leaf.parentElement?.closest(`[${PPTX_ATTRS.run}]`);
+    const href = run?.getAttribute("href") ?? null;
     const start = position;
-    position += getTextLeaves(paragraph, run).reduce(
-      (length, leaf) => length + getLeafLength(leaf),
-      0,
-    );
+    position += getLeafLength(leaf);
     if (span && href === span.href) {
       span.end = position;
       continue;
