@@ -2792,10 +2792,10 @@ export function renderShape(
         const autofit: AutofitJob = {
           prepare: () => {
             // Measuring relocates the wrapper, which is only safe while it has no parent.
-            // A deferred pass may find its slide detached for minutes (an off-screen
+            // A deferred pass may find its slide detached or hidden for minutes (an off-screen
             // thumbnail keeps its DOM), where relocating would delete the shape for good
             // and measuring in place reads zero, so it waits for the slide to come back.
-            if (!wrapper.isConnected && wrapper.parentNode) {
+            if (wrapper.parentNode && !isMeasurable()) {
               waitForReattach();
               return false;
             }

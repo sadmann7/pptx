@@ -771,49 +771,76 @@ test("line spacing follows a font that loads after the slide", async ({
   await expect.poll(readLineHeight).toBeCloseTo(2.4, 1);
 });
 
-test("text fits its box again when a font loads after the slide", async ({
-  page,
-}) => {
-  await open(page);
-  await setSpacedFont(page);
-  await page.evaluate(async () => {
-    const store = window.__editStore!;
-    const slide = store.getActiveSlide()!;
-    const node = slide.nodes.find(({ id }) => id === "3") as unknown as {
-      size: { w: number };
-      source: { element: Element };
-    };
-    const bodyPr = node.source.element.getElementsByTagName("a:bodyPr")[0];
-    bodyPr.replaceChildren(
-      bodyPr.ownerDocument.createElementNS(
-        bodyPr.namespaceURI,
-        "a:normAutofit",
-      ),
-    );
-    const text = [
-      ...document.querySelectorAll('[data-pptx-node-id="3"] [data-pptx-p]'),
-    ].reduce((sum, line) => sum + line.getBoundingClientRect().height, 0);
-    await store.edit({
-      type: "setNodeTransform",
-      slideId: slide.id,
-      nodeId: "3",
-      size: { w: node.size.w, h: text + 12 },
-    });
-    const bytes = await store.save();
-    await store.load(bytes, { readOnly: false, embedFonts: false });
-  });
-  const readScaled = () =>
-    page
-      .locator('[data-pptx-node-id="3"] *')
-      .evaluateAll((elements) =>
-        elements.some((element) =>
-          (element as HTMLElement).style.transform.includes("scale("),
+for (const isHidden of [false, true]) {
+  test(`text fits its box again when a font loads after the slide${isHidden ? " while it's hidden" : ""}`, async ({
+    page,
+  }) => {
+    await open(page);
+    await setSpacedFont(page);
+    await page.evaluate(async () => {
+      const store = window.__editStore!;
+      const slide = store.getActiveSlide()!;
+      const node = slide.nodes.find(({ id }) => id === "3") as unknown as {
+        size: { w: number };
+        source: { element: Element };
+      };
+      const bodyPr = node.source.element.getElementsByTagName("a:bodyPr")[0];
+      bodyPr.replaceChildren(
+        bodyPr.ownerDocument.createElementNS(
+          bodyPr.namespaceURI,
+          "a:normAutofit",
         ),
       );
-  expect(await readScaled()).toBe(false);
-  await addTallFont(page);
-  await expect.poll(readScaled).toBe(true);
-});
+      const text = [
+        ...document.querySelectorAll('[data-pptx-node-id="3"] [data-pptx-p]'),
+      ].reduce((sum, line) => sum + line.getBoundingClientRect().height, 0);
+      await store.edit({
+        type: "setNodeTransform",
+        slideId: slide.id,
+        nodeId: "3",
+        size: { w: node.size.w, h: text + 12 },
+      });
+      const bytes = await store.save();
+      await store.load(bytes, { readOnly: false, embedFonts: false });
+    });
+    const readScaled = () =>
+      page
+        .locator('[data-pptx-node-id="3"] *')
+        .evaluateAll((elements) =>
+          elements.some((element) =>
+            (element as HTMLElement).style.transform.includes("scale("),
+          ),
+        );
+    expect(await readScaled()).toBe(false);
+    if (!isHidden) {
+      await addTallFont(page);
+      await expect.poll(readScaled).toBe(true);
+      return;
+    }
+
+    const setDisplay = (display: string) =>
+      page
+        .locator('[data-pptx-node-id="3"]')
+        .first()
+        .evaluate((element, value) => {
+          element.parentElement!.style.display = value;
+        }, display);
+    await setDisplay("none");
+    await addTallFont(page);
+    await page.evaluate(async () => {
+      await document.fonts.load('16px "Tall"');
+      const line = document.querySelector<HTMLElement>(
+        '[data-pptx-node-id="3"] [data-pptx-p]',
+      )!;
+      const waitForFrame = () =>
+        new Promise((resolve) => requestAnimationFrame(resolve));
+      while (Number(line.style.lineHeight) < 2.3) await waitForFrame();
+      for (let frame = 0; frame < 4; frame++) await waitForFrame();
+    });
+    await setDisplay("");
+    await expect.poll(readScaled).toBe(true);
+  });
+}
 
 test("a slide off the page follows the fonts its deck brings", async ({
   page,
@@ -854,6 +881,28 @@ test("each line that mixes fonts is as tall as its tallest one", async ({
         );
       });
   expect(await measure()).toBeGreaterThan(2.35);
+
+  await page.evaluate(() => {
+    const store = window.__editStore!;
+    return store.edit({
+      type: "setParagraphStyle",
+      slideId: store.getActiveSlide()!.id,
+      nodeId: "3",
+      style: { list: { type: "bullet" } },
+    });
+  });
+  const marker = page
+    .locator('[data-pptx-node-id="3"] [data-pptx-bullet]')
+    .first();
+  await expect
+    .poll(() =>
+      marker.evaluate(
+        (element) =>
+          Number(getComputedStyle(element).lineHeight.replace("px", "")) /
+          Number.parseFloat(getComputedStyle(element).fontSize),
+      ),
+    )
+    .toBeGreaterThan(2.35);
 
   // The second line has none of the tall font.
   await page.evaluate(async () => {

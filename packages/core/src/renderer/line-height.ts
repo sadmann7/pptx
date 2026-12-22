@@ -17,15 +17,17 @@ function applyLineSpacing(element: HTMLElement): void {
   const runs = [
     ...element.querySelectorAll<HTMLElement>(`[${PPTX_ATTRS.run}]`),
   ];
-  // The element's own height is the least a line takes, so taller fonts set theirs on a run.
-  const height = Math.min(
-    ...(runs.length > 0 ? runs : [element]).map((text) =>
-      getFontLineHeight(text.style.fontFamily || element.style.fontFamily),
-    ),
+  const heights = (runs.length > 0 ? runs : [element]).map((text) =>
+    getFontLineHeight(text.style.fontFamily || element.style.fontFamily),
   );
   const spacing = Number(element.getAttribute(LINE_SPACING_ATTR));
   // Unitless, since a percentage resolves once and larger runs inside would overlap.
-  element.style.lineHeight = (spacing * height).toFixed(3);
+  const toLineHeight = (height: number) => (spacing * height).toFixed(3);
+  // The element's own height is the least a line takes, so taller fonts set theirs on a run.
+  element.style.lineHeight = toLineHeight(Math.min(...heights));
+  const marker = element.querySelector<HTMLElement>(`[${PPTX_ATTRS.bullet}]`);
+  // A hanging marker sits beside the first line, not on it.
+  if (marker) marker.style.lineHeight = toLineHeight(heights[0]);
 }
 
 export function setLineSpacing(element: HTMLElement, spacing: number): void {
