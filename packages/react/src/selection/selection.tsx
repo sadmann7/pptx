@@ -936,9 +936,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       container.contentEditable = contentEditable;
     }
 
-    // Firefox can't undo a split that also joined paragraphs, and drops the paragraph
-    // elements when all the text is deleted, so those cases go through the deck, as do long
-    // pastes, which browsers insert slowly. Returns whether it rendered the text again.
+    // Firefox can't undo a split that also joined paragraphs, and WebKit loses the caret when
+    // a split replaces a whole one, so those cases go through the deck, as do long pastes,
+    // which browsers insert slowly. Returns whether it rendered the text again.
     function insertLines(
       current: Extract<InternalState, { mode: "text" }>,
       lines: string[],
@@ -952,6 +952,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         range &&
         (isFlattened ||
           lines.length > MAX_TYPED_LINES ||
+          (lines.length > 1 && !domRange.collapsed) ||
           getParagraphElements(container).filter((paragraph) =>
             domRange.intersectsNode(paragraph),
           ).length > 1)
