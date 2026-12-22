@@ -660,6 +660,32 @@ function getPhBodyPr(phNode: SafeXmlNode): SafeXmlNode | undefined {
   return bodyPr.exists() ? bodyPr : undefined;
 }
 
+const AUTOFIT_NAMES = new Set(["noAutofit", "normAutofit", "spAutoFit"]);
+
+// A layout placeholder often has an empty bodyPr and leaves its values to the master.
+function mergeBodyProperties(
+  layout: SafeXmlNode | undefined,
+  master: SafeXmlNode | undefined,
+): SafeXmlNode | undefined {
+  if (!layout?.element || !master?.element) return layout ?? master;
+  const merged = master.element.cloneNode(true) as Element;
+  for (const { name, value } of Array.from(layout.element.attributes)) {
+    if (!name.startsWith("xmlns")) merged.setAttribute(name, value);
+  }
+  for (const child of Array.from(layout.element.children)) {
+    for (const inherited of Array.from(merged.children)) {
+      if (
+        inherited.localName === child.localName ||
+        (AUTOFIT_NAMES.has(inherited.localName) &&
+          AUTOFIT_NAMES.has(child.localName))
+      )
+        inherited.remove();
+    }
+    merged.appendChild(merged.ownerDocument.importNode(child, true));
+  }
+  return new SafeXmlNode(merged);
+}
+
 function inheritPlaceholderType(
   target: PlaceholderInfo,
   sourceNode: SafeXmlNode,
@@ -747,10 +773,11 @@ export function resolveNodePlaceholderInheritance(
 
       // A placeholder's bodyPr (anchor, insets) comes from its layout placeholder.
       if ("textBody" in node && node.textBody) {
-        const layoutBodyPr = getPhBodyPr(layoutMatch.node);
-        if (layoutBodyPr) {
-          node.textBody.layoutBodyProperties = layoutBodyPr;
-        }
+        const masterEntry = findMasterMatch();
+        node.textBody.layoutBodyProperties = mergeBodyProperties(
+          getPhBodyPr(layoutMatch.node),
+          masterEntry && getPhBodyPr(masterEntry.node),
+        );
       }
 
       if (rawXfrm) {

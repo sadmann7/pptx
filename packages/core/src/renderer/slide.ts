@@ -196,7 +196,7 @@ function getMeasurementHost(): HTMLElement {
 }
 
 // Inherited typography such as Tailwind's base styles or `.prose` would skew autofit metrics.
-function resetTypography(container: HTMLElement): void {
+export function resetTypography(container: HTMLElement): void {
   container.style.fontSize = "initial";
   container.style.fontFamily = "initial";
   container.style.fontWeight = "normal";
@@ -208,7 +208,7 @@ function resetTypography(container: HTMLElement): void {
   container.style.textAlign = "start";
 }
 
-function temporarilyConnectForMeasurement(container: HTMLElement): () => void {
+export function mountForMeasurement(container: HTMLElement): () => void {
   if (container.isConnected) return () => undefined;
 
   const host = getMeasurementHost();
@@ -395,7 +395,7 @@ export function renderSlide(
   ctx.measurementRoot = container;
   const autofitJobs: AutofitJob[] = [];
   ctx.autofitJobs = autofitJobs;
-  const restoreMeasurementMount = temporarilyConnectForMeasurement(container);
+  const restoreMeasurementMount = mountForMeasurement(container);
 
   try {
     try {

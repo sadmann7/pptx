@@ -14,6 +14,7 @@ export {
   applyEdit,
   copyNodes,
   getParagraphStyles,
+  getTextBoxStyle,
   getTableCellOrigin,
   getTableCellRange,
 } from "./edit/operation";
@@ -59,6 +60,7 @@ export type {
   SetTextBodyParagraph,
   SetTextBodyRun,
   SetTextRunOperation,
+  SetTextBoxStyleOperation,
   SetTextStyleOperation,
   TableCellAddress,
   TextPosition,
@@ -72,6 +74,12 @@ export type {
   ParagraphStyle,
   ResolvedParagraphStyle,
 } from "./edit/paragraph-style";
+export type {
+  ResolvedTextBoxStyle,
+  TextAutofit,
+  TextBoxStyle,
+  TextVerticalAlign,
+} from "./edit/text-box-style";
 export type { MediaResolver, ResolvedMedia } from "./media/resolve";
 export { PptxPackage } from "./ooxml/package";
 export type { PptxSaveOptions } from "./ooxml/package";
