@@ -795,7 +795,7 @@ for (const isBodyReplaced of [false, true]) {
     if (isBodyReplaced) {
       // As routers do that swap the body and keep an element of it.
       await paragraph.evaluate((element) => {
-        let root: HTMLElement = element;
+        let root: Element = element;
         while (root.parentElement !== document.body) root = root.parentElement!;
         const body = document.createElement("body");
         body.append(root);
