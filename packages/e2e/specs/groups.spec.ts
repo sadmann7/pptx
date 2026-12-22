@@ -1,6 +1,9 @@
 /** Grouping, ungrouping, and working on a shape inside a group. */
 import { expect, test, type Page } from "@playwright/test";
 
+// Room for the whole slide below the harness toolbar, which WebKit wraps more.
+test.use({ viewport: { width: 1280, height: 1000 } });
+
 async function open(page: Page) {
   await page.goto("/editing.html?file=groups.pptx");
   await page.waitForFunction(() => window.__editingReady === true);

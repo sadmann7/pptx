@@ -129,7 +129,10 @@ export function renderGroup(
   const groupH = node.size.h;
 
   const grpSpPr = node.source.child("grpSpPr");
-  const childCtx: RenderContext = { ...ctx };
+  const childCtx: RenderContext = {
+    ...ctx,
+    isSlideNode: ctx.isSlideNode && getIsShapeGroup(node),
+  };
   if (grpSpPr.exists()) {
     applyGroupEffects(wrapper, node, ctx, grpSpPr);
 
@@ -246,7 +249,7 @@ export function renderGroup(
       }
 
       const element = renderNode(childNode, childCtx);
-      if (ctx.isSlideNode && getIsShapeGroup(node))
+      if (childCtx.isSlideNode)
         element.setAttribute(PPTX_ATTRS.childId, childNode.id);
       wrapper.appendChild(element);
     } catch {

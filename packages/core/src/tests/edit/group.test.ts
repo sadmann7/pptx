@@ -467,3 +467,109 @@ describe("ungrouping", () => {
     expect(readTree(pres)).toBe(before);
   });
 });
+
+describe("a table inside a group", () => {
+  const table = (id: number) =>
+    `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>${xfrm(box(0, 0, 100, 50)).replaceAll("a:xfrm", "p:xfrm")}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="${50 * PX}"/><a:gridCol w="${50 * PX}"/></a:tblGrid><a:tr h="${50 * PX}">${"<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>Cell</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>".repeat(2)}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+  const rowsOf = (pres: PresentationData) =>
+    (
+      findSlideNode(pres, pres.slides[0].id, "11")!.node as unknown as {
+        rows: unknown[];
+      }
+    ).rows.length;
+
+  it.each([1, 2])("keeps every edit, %i deep", async (depth) => {
+    const inner = group(10, box(0, 0, 100, 50), box(0, 0, 100, 50), [
+      table(11),
+    ]);
+    const pres = await open(
+      depth === 1
+        ? inner
+        : group(20, box(0, 0, 100, 50), box(0, 0, 100, 50), [inner]),
+    );
+    const slideId = pres.slides[0].id;
+    const first = await applyEdit(pres, {
+      type: "insertTableRow",
+      slideId,
+      nodeId: "11",
+      index: 1,
+    });
+    await edit(
+      pres,
+      { type: "insertTableRow", nodeId: "11", index: 2 },
+      (deck) => {
+        expect(rowsOf(deck)).toBe(3);
+        expect(read(deck, "10").h).toBe(150);
+        if (depth === 2) expect(read(deck, "20").h).toBe(150);
+      },
+    );
+    await edit(
+      pres,
+      {
+        type: "setTextBody",
+        nodeId: "11",
+        cell: { row: 1, column: 0 },
+        paragraphs: [{ sourceParagraphIndex: 0, runs: [{ text: "Typed" }] }],
+      },
+      (deck) => expect(readTree(deck)).toContain("Typed"),
+    );
+    first.undo();
+    expect(rowsOf(pres)).toBe(1);
+  });
+});
+
+describe("content the renderer leaves out", () => {
+  const INK = `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14"><p:contentPart r:id="rId9"><p14:nvContentPartPr><p14:cNvPr id="30" name="Ink"/></p14:nvContentPartPr><p14:xfrm><a:off x="0" y="0"/><a:ext cx="${50 * PX}" cy="${50 * PX}"/></p14:xfrm></p:contentPart></mc:Choice><mc:Fallback>${shape(30, box(0, 0, 50, 50))}</mc:Fallback></mc:AlternateContent>`;
+  const OLE = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="31" name="Object"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>${xfrm(box(50, 0, 50, 50)).replaceAll("a:xfrm", "p:xfrm")}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"/></a:graphic></p:graphicFrame>`;
+  const holder = (...children: string[]) =>
+    group(10, box(300, 300, 200, 100), box(0, 0, 100, 50), children);
+  const at = (x: number, y: number) => `x="${x * PX}" y="${y * PX}"`;
+
+  it("moves out of a group where it was", async () => {
+    const pres = await open(holder(shape(11, box(0, 0, 50, 50)), INK, OLE));
+    await edit(pres, { type: "ungroupNode", nodeId: "10" }, (deck) => {
+      const tree = readTree(deck);
+      expect(tree).not.toContain("grpSp>");
+      // The shape, and both forms of the ink.
+      expect(tree.split(at(300, 300))).toHaveLength(4);
+      expect(tree.split(at(400, 300))).toHaveLength(2);
+    });
+  });
+
+  it("stays when the last shape beside it is deleted", async () => {
+    const pres = await open(holder(shape(11, box(0, 0, 50, 50)), INK));
+    await edit(pres, { type: "deleteNode", nodeId: "11" }, (deck) => {
+      expect(readTree(deck)).toContain("contentPart");
+      expect(outline(deck)).toEqual([["10"]]);
+    });
+  });
+});
+
+it("keeps the other shapes of a turned group in a stretched one in place", async () => {
+  const pres = await open(
+    group(10, box(0, 0, 800, 200), box(0, 0, 400, 200), [
+      group(
+        11,
+        box(100, 50, 100, 100),
+        box(0, 0, 100, 100),
+        [shape(12, box(0, 0, 40, 40)), shape(13, box(60, 60, 40, 40))],
+        ` rot="${45 * 60000}"`,
+      ),
+    ]),
+  );
+  const sibling = read(pres, "13");
+  const { x, y } = read(pres, "12");
+  await edit(
+    pres,
+    {
+      type: "setNodeTransform",
+      nodeId: "12",
+      position: { x: x + 100, y },
+    },
+    (deck) => {
+      expect(read(deck, "12").x).toBeCloseTo(x + 100, 1);
+      expect(read(deck, "12").y).toBeCloseTo(y, 1);
+      expect(read(deck, "13")).toEqual(sibling);
+    },
+  );
+});

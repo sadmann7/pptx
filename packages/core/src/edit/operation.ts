@@ -55,11 +55,14 @@ import {
 import { isAllowedExternalUrl } from "../utils/url";
 import {
   bakeGroupFill,
+  contentsOf,
   createGroup,
   fitGroup,
+  framesIn,
   getGroupFill,
   getIsLocked,
   getUnionBounds,
+  SHAPE_NAMES,
   shapesIn,
   undoAll,
   writeFrame,
@@ -2009,10 +2012,10 @@ function applyDeleteNode(
   const match = findMatch(pres, slide, op.nodeId);
   const parents = [...match.parents];
   let { node } = match;
-  // A group goes along with its last shape.
+  // A group goes along with the last thing in it.
   while (
     parents.length > 0 &&
-    shapesIn(shapeElementOf(parents[parents.length - 1])).length === 1
+    contentsOf(shapeElementOf(parents[parents.length - 1])).length === 1
   ) {
     node = parents.pop()!;
   }
@@ -2377,25 +2380,28 @@ function applyUngroupNode(
   const parentElement = group.parentElement!;
   const space = parseGroupNode(new SafeXmlNode(group));
   const fill = getGroupFill(group);
-  const elements = shapesIn(group);
+  const elements = contentsOf(group);
   const undos: (() => void)[] = [];
-  for (const element of elements) {
+  for (const element of elements.flatMap((content) =>
+    SHAPE_NAMES.has(content.localName) ? [content] : framesIn(content),
+  )) {
     const child = parseGroupChildAt(
       pres,
       slide,
       space,
       new SafeXmlNode(element),
     );
-    if (child) {
-      const { flipH, flipV } = child;
-      const frame = toParentSpace(space, child);
-      const isMirrored =
-        child.nodeType !== "table" && child.nodeType !== "chart";
-      undos.push(
-        writeFrame(element, isMirrored ? frame : { ...frame, flipH, flipV }),
-      );
-      undos.push(bakeGroupFill(element, fill));
-    }
+    if (!child && framesIn(element).length === 0) continue;
+    const placed = child ?? parseBaseProps(new SafeXmlNode(element));
+    const { flipH, flipV } = placed;
+    const frame = toParentSpace(space, placed);
+    const isMirrored = child
+      ? child.nodeType !== "table" && child.nodeType !== "chart"
+      : element.localName !== "graphicFrame";
+    undos.push(
+      writeFrame(element, isMirrored ? frame : { ...frame, flipH, flipV }),
+    );
+    undos.push(bakeGroupFill(element, fill));
   }
 
   const originalNext = elements.map((element) => element.nextElementSibling);
@@ -3287,7 +3293,7 @@ function rewriteTable(
 ): EditResult {
   const sourcePackage = requirePkg(pres);
   const slide = findSlide(pres, slideId);
-  const node = findNode(pres, slide, nodeId);
+  const { node, parents } = findMatch(pres, slide, nodeId);
   const original = requireElement(node.source, "table frame");
   if (node.nodeType !== "table" || original.localName !== "graphicFrame") {
     throw new Error(`applyEdit: node "${nodeId}" is not a table.`);
@@ -3318,15 +3324,17 @@ function rewriteTable(
   removeChild(original);
   const next = parseAddedNode(pres, slide, clone);
   const index = slide.nodes.indexOf(node);
-  slide.nodes[index] = next;
+  const undoFit = parents.length > 0 ? fitGroups(slide, parents) : null;
+  if (!undoFit) slide.nodes[index] = next;
   sourcePackage.markDirty(slide.id);
 
   return {
     affectedSlideIds: [slide.id],
     undo: () => {
+      undoFit?.();
       insertChild(parent, original, clone);
       removeChild(clone);
-      slide.nodes[index] = node;
+      if (!undoFit) slide.nodes[index] = node;
       sourcePackage.markDirty(slide.id);
     },
   };

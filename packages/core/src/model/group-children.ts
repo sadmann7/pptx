@@ -32,6 +32,11 @@ export function rotationSwapsAxes(rotation: number): boolean {
   return Math.abs(normalized - 90) < 0.0001;
 }
 
+export function getIsUpright(rotation: number): boolean {
+  const normalized = normalizeRotation(rotation) % 90;
+  return Math.min(normalized, 90 - normalized) < 0.0001;
+}
+
 function getScale({ size, childExtent }: GroupSpace): NodePosition {
   return {
     x: childExtent.w > 0 ? size.w / childExtent.w : 1,

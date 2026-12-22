@@ -1,5 +1,9 @@
 import type { NodeFrame } from "../model/group-children";
-import { rotationSwapsAxes, toParentSpace } from "../model/group-children";
+import {
+  getIsUpright,
+  rotationSwapsAxes,
+  toParentSpace,
+} from "../model/group-children";
 import { parseBaseProps } from "../model/nodes/base";
 import { parseGroupNode } from "../model/nodes/group";
 import { degToAngle, emuToPx, pxToEmu } from "../ooxml/unit";
@@ -39,6 +43,29 @@ export function shapesIn(parent: Element): Element[] {
   );
 }
 
+const GROUP_PARTS: ReadonlySet<string> = new Set([
+  "nvGrpSpPr",
+  "grpSpPr",
+  "extLst",
+]);
+
+// Everything a group holds, with content that isn't rendered, such as ink and equations.
+export function contentsOf(group: Element): Element[] {
+  return Array.from(group.children).filter(
+    (child) => !GROUP_PARTS.has(child.localName),
+  );
+}
+
+// The elements that carry the position of a group's content. Newer kinds of content come
+// as a choice and a fallback, placed on their own.
+export function framesIn(content: Element): Element[] {
+  if (content.localName === "AlternateContent")
+    return Array.from(content.children).flatMap((branch) =>
+      Array.from(branch.children).flatMap(framesIn),
+    );
+  return xfrmOf(content) ? [content] : [];
+}
+
 export function undoAll(undos: (() => void)[]): () => void {
   return () => {
     for (const undo of [...undos].reverse()) undo();
@@ -46,7 +73,7 @@ export function undoAll(undos: (() => void)[]): () => void {
 }
 
 function propertiesOf(shape: Element): Element | null {
-  return shape.localName === "graphicFrame"
+  return shape.localName === "graphicFrame" || shape.localName === "contentPart"
     ? shape
     : childNamed(shape, shape.localName === "grpSp" ? "grpSpPr" : "spPr");
 }
@@ -176,11 +203,34 @@ export function getUnionBounds(frames: NodeFrame[]): EmuRect {
   return { x, y, cx: pxToEmu(right) - x, cy: pxToEmu(bottom) - y };
 }
 
+// Moving the center of a turned group moves its shapes when a group around it stretches
+// one axis more than the other, so its box stays as it is.
+function getCanFit(group: Element): boolean {
+  if (getIsUpright(parseBaseProps(new SafeXmlNode(group)).rotation))
+    return true;
+  for (
+    let outer = group.parentElement;
+    outer?.localName === "grpSp";
+    outer = outer.parentElement
+  ) {
+    const { size, childExtent } = parseGroupNode(new SafeXmlNode(outer));
+    const skew = size.w * childExtent.h - size.h * childExtent.w;
+    if (Math.abs(skew) > 1e-3 * Math.max(1, size.w * childExtent.h))
+      return false;
+  }
+  return true;
+}
+
 // PowerPoint keeps a group's box tight around its shapes. The shapes stay where they are.
 export function fitGroup(group: Element): () => void {
   const xfrm = xfrmOf(group);
   const shapes = shapesIn(group);
-  if (!xfrm || shapes.length === 0 || shapes.some((shape) => !xfrmOf(shape)))
+  if (
+    !xfrm ||
+    shapes.length === 0 ||
+    shapes.some((shape) => !xfrmOf(shape)) ||
+    !getCanFit(group)
+  )
     return () => {};
 
   const bounds = getUnionBounds(
