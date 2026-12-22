@@ -2,6 +2,7 @@
 import { RelEntry } from "../ooxml/rel";
 import { parseXml, SafeXmlNode } from "../ooxml/xml";
 import { parseRenderableChild, type RenderableNode } from "./nodes/parser";
+import { makeShapeIdsUnique } from "./shape-ids";
 
 export { parseOleFrameAsPicture } from "./nodes/parser";
 
@@ -50,6 +51,7 @@ export function parseSlide(
   slidePath: string = "",
   diagramDrawings?: Map<string, string>,
 ): SlideData {
+  makeShapeIdsUnique(root);
   const cSld = root.child("cSld");
 
   const bg = cSld.child("bg");

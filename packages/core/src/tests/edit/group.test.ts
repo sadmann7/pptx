@@ -13,6 +13,7 @@ import { findSlideNode, getGroupChildren } from "../../model/group-children";
 import { buildPresentation, PresentationData } from "../../model/presentation";
 import type { SlideNode } from "../../model/slide";
 import { writePptx } from "../../ooxml/writer";
+import { parseXml } from "../../ooxml/xml";
 import { readPptx } from "../../ooxml/zip";
 import { buildCustomPptx } from "../fixtures/fixture-extras";
 
@@ -626,5 +627,219 @@ it("moves a grouped shape past a sibling that isn't rendered", async () => {
     pres,
     { type: "reorderNode", nodeId: "11", order: "forward" },
     (deck) => expect(outline(deck)).toEqual([["10", "12", "11"]]),
+  );
+});
+
+describe("shape ids", () => {
+  it("are made unique, so edits reach the shape that was picked", async () => {
+    const slide = [
+      group(10, box(0, 0, 90, 30), box(0, 0, 90, 30), [
+        shape(5, box(0, 0, 10, 10)),
+        shape(6, box(20, 0, 10, 10)),
+      ]),
+      shape(5, box(200, 0, 10, 10)),
+      shape(1, box(300, 0, 10, 10)),
+    ];
+    const pres = await open(...slide);
+    expect(outline(pres)).toEqual([["10", "5", "6"], "11", "1"]);
+    await edit(pres, { type: "deleteNode", nodeId: "5" }, (deck) => {
+      expect(outline(deck)).toEqual([["10", "6"], "11", "1"]);
+      expect(read(deck, "11")).toMatchObject({ x: 200 });
+    });
+  });
+
+  it("stay shared between a choice and its fallback", async () => {
+    const versions = (id: number, x: number) =>
+      `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="p14">${shape(id, box(x, 0, 10, 10))}</mc:Choice><mc:Fallback>${shape(id, box(x, 0, 10, 10))}</mc:Fallback></mc:AlternateContent>`;
+    const pres = await open(versions(4, 0), versions(4, 50));
+    const ids = [
+      ...readTree(pres).matchAll(/<p:cNvPr id="(\d+)" name="Shape/g),
+    ];
+    expect(ids.map(([, id]) => id)).toEqual(["4", "4", "5", "5"]);
+  });
+});
+
+describe("animations", () => {
+  let timeId = 0;
+  const cTn = (attrs: string, children: string) =>
+    `<p:cTn id="${++timeId}" ${attrs}>${children}</p:cTn>`;
+  const step = (...children: string[]) =>
+    `<p:par>${cTn('fill="hold"', `<p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst>${children.join("")}</p:childTnLst>`)}</p:par>`;
+  const effect = (spid: number, nodeType: string) =>
+    `<p:par>${cTn(
+      `presetID="10" presetClass="entr" grpId="0" nodeType="${nodeType}"`,
+      `<p:childTnLst><p:set><p:cBhvr>${cTn('dur="1"', "")}<p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl></p:cBhvr></p:set><p:animEffect filter="fade"><p:cBhvr>${cTn('dur="500"', "")}<p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst>`,
+    )}</p:par>`;
+  const mainSequence = (...steps: string[]) =>
+    `<p:seq>${cTn('nodeType="mainSeq"', `<p:childTnLst>${steps.join("")}</p:childTnLst>`)}<p:nextCondLst><p:cond evt="onNext"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>`;
+  const onClickOf = (spid: number, ...steps: string[]) => {
+    const condition = `<p:cond evt="onClick"><p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl></p:cond>`;
+    return `<p:seq>${cTn('nodeType="interactiveSeq"', `<p:stCondLst>${condition}</p:stCondLst><p:childTnLst>${steps.join("")}</p:childTnLst>`)}<p:nextCondLst>${condition}</p:nextCondLst></p:seq>`;
+  };
+  const build = (spid: number) => `<p:bldP spid="${spid}" grpId="0"/>`;
+
+  async function openAnimated(
+    shapes: string[],
+    nodes: string,
+    builds: string,
+  ): Promise<PresentationData> {
+    const pres = await open(...shapes);
+    const root = pres.sourcePackage!.getXmlRoot(pres.slides[0].id)!.element!;
+    const timing = parseXml(
+      `<p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:tnLst><p:par>${cTn('nodeType="tmRoot"', `<p:childTnLst>${nodes}</p:childTnLst>`)}</p:par></p:tnLst>${builds && `<p:bldLst>${builds}</p:bldLst>`}</p:timing>`,
+    ).element!;
+    root.append(root.ownerDocument.importNode(timing, true));
+    return pres;
+  }
+
+  function timingOf(pres: PresentationData): Element | undefined {
+    const root = pres.sourcePackage!.getXmlRoot(pres.slides[0].id)!.element!;
+    return root.getElementsByTagName("p:timing")[0];
+  }
+
+  function readTargets(pres: PresentationData) {
+    const read = (name: string) =>
+      Array.from(timingOf(pres)?.getElementsByTagName(name) ?? []).map(
+        (element) => element.getAttribute("spid"),
+      );
+    return { targets: [...new Set(read("p:spTgt"))], builds: read("p:bldP") };
+  }
+
+  function expectNoEmptyLists(pres: PresentationData) {
+    for (const name of ["p:tnLst", "p:childTnLst", "p:bldLst"]) {
+      for (const list of timingOf(pres)?.getElementsByTagName(name) ?? [])
+        expect(list.children.length).toBeGreaterThan(0);
+    }
+  }
+
+  async function editAnimated(
+    pres: PresentationData,
+    op: Edit,
+    check: (pres: PresentationData) => void,
+  ) {
+    const before = timingOf(pres)!.outerHTML;
+    await edit(pres, op, (deck) => {
+      check(deck);
+      expectNoEmptyLists(deck);
+    });
+    expect(timingOf(pres)!.outerHTML).toBe(before);
+  }
+
+  const pair = group(10, box(0, 0, 90, 30), box(0, 0, 90, 30), [
+    shape(11, box(0, 0, 10, 10)),
+    shape(12, box(20, 0, 10, 10)),
+  ]);
+
+  it("of a group go when it is ungrouped, and the others stay", async () => {
+    const pres = await openAnimated(
+      [pair, shape(2, box(100, 0, 10, 10))],
+      mainSequence(
+        step(effect(10, "clickEffect"), effect(2, "withEffect")),
+        step(effect(10, "clickEffect")),
+      ),
+      build(10) + build(2),
+    );
+    await editAnimated(pres, { type: "ungroupNode", nodeId: "10" }, (deck) => {
+      expect(readTargets(deck)).toEqual({ targets: ["2"], builds: ["2"] });
+      const timing = timingOf(deck)!.outerHTML;
+      // What played along with the group still waits for the click.
+      expect(timing).toContain('nodeType="clickEffect"');
+      expect(timing).not.toContain('nodeType="withEffect"');
+      expect(timing.match(/delay="indefinite"/g)).toHaveLength(1);
+    });
+  });
+
+  it("go with the last animated shape", async () => {
+    const pres = await openAnimated(
+      [pair],
+      mainSequence(step(effect(10, "clickEffect"))),
+      "",
+    );
+    await editAnimated(pres, { type: "ungroupNode", nodeId: "10" }, (deck) =>
+      expect(timingOf(deck)).toBeUndefined(),
+    );
+  });
+
+  it("of shapes go when they are grouped, but media still plays", async () => {
+    const video = `<p:pic><p:nvPicPr><p:cNvPr id="4" name="Video"/><p:cNvPicPr/><p:nvPr><a:videoFile r:link="rId9"/></p:nvPr></p:nvPicPr><p:blipFill/><p:spPr>${xfrm(box(50, 0, 10, 10))}</p:spPr></p:pic>`;
+    const pres = await openAnimated(
+      [shape(2, box(0, 0, 10, 10)), shape(3, box(20, 0, 10, 10)), video],
+      mainSequence(step(effect(2, "clickEffect"))) +
+        `<p:video><p:cMediaNode>${cTn("", "")}<p:tgtEl><p:spTgt spid="4"/></p:tgtEl></p:cMediaNode></p:video>`,
+      build(2),
+    );
+    await editAnimated(
+      pres,
+      { type: "groupNodes", nodeIds: ["2", "3", "4"] },
+      (deck) =>
+        expect(readTargets(deck)).toEqual({ targets: ["4"], builds: [] }),
+    );
+  });
+
+  it("go when their shape or their trigger is deleted", async () => {
+    const pres = await openAnimated(
+      [pair, shape(2, box(100, 0, 10, 10)), shape(3, box(120, 0, 10, 10))],
+      mainSequence(
+        step(effect(3, "clickEffect")),
+        step(effect(12, "clickEffect")),
+      ) + onClickOf(2, step(effect(3, "clickEffect"))),
+      build(3),
+    );
+    await editAnimated(pres, { type: "deleteNode", nodeId: "2" }, (deck) =>
+      expect(readTargets(deck)).toEqual({
+        targets: ["3", "12"],
+        builds: ["3"],
+      }),
+    );
+    await editAnimated(pres, { type: "deleteNode", nodeId: "10" }, (deck) =>
+      expect(readTargets(deck)).toEqual({ targets: ["3", "2"], builds: ["3"] }),
+    );
+  });
+});
+
+it("keeps a table's own flips when it moves in a flipped group", async () => {
+  const table = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="11" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>${xfrm(box(0, 0, 50, 50)).replaceAll("a:xfrm", "p:xfrm")}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="${50 * PX}"/></a:tblGrid></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+  const pres = await open(
+    group(
+      10,
+      box(0, 0, 100, 50),
+      box(0, 0, 100, 50),
+      [table, shape(12, box(50, 0, 50, 50))],
+      ' flipH="1"',
+    ),
+  );
+  for (const x of [60, 70]) {
+    const move = {
+      type: "setNodeTransform" as const,
+      nodeId: "11",
+      position: { x, y: 0 },
+    };
+    await edit(pres, move, (deck) => {
+      expect(readTree(deck).match(/flipH/g)).toHaveLength(1);
+      expect(read(deck, "11")).toMatchObject({ x, flips: "" });
+    });
+  }
+});
+
+it("passes a shared fill on to a new group inside the group", async () => {
+  const pres = await open(
+    group(
+      10,
+      box(0, 0, 90, 30),
+      box(0, 0, 90, 30),
+      [
+        shape(11, box(0, 0, 10, 10), "", "<a:grpFill/>"),
+        shape(12, box(20, 0, 10, 10)),
+        shape(13, box(40, 0, 10, 10)),
+      ],
+      "",
+      GREEN,
+    ),
+  );
+  await edit(pres, { type: "groupNodes", nodeIds: ["11", "12"] }, (deck) =>
+    expect(readTree(deck)).toMatch(/<\/a:xfrm><a:grpFill\/><\/p:grpSpPr>/),
+  );
+  await edit(pres, { type: "groupNodes", nodeIds: ["12", "13"] }, (deck) =>
+    expect(readTree(deck).match(/grpFill/g)).toHaveLength(1),
   );
 });

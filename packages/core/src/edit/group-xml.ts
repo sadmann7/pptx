@@ -273,6 +273,7 @@ export function createGroup(
   parent: Element,
   id: number,
   bounds: EmuRect,
+  shapes: Element[],
 ): Element {
   const doc = parent.ownerDocument;
   const create = (
@@ -311,6 +312,8 @@ export function createGroup(
         create("a:chOff", { x, y }),
         create("a:chExt", { cx, cy }),
       ),
+      // Passes on the fill the shapes share with the group around this one.
+      ...(shapes.some(getUsesGroupFill) ? [create("a:grpFill")] : []),
     ),
   );
 }

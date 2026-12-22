@@ -54,6 +54,7 @@ import {
   mergeParagraphStyle,
 } from "../renderer/paragraph-style";
 import { isAllowedExternalUrl } from "../utils/url";
+import { getIsMedia, removeAnimations } from "./animation";
 import {
   bakeGroupFill,
   contentsOf,
@@ -1333,6 +1334,9 @@ function transformGroupedNode(
     flipV: op.flipV ?? flipV,
   };
   const own = toChildSpace(parents[parents.length - 1], frame);
+  // Tables and charts don't mirror with their group, so their own flips stay.
+  if (node.nodeType === "table" || node.nodeType === "chart")
+    Object.assign(own, { flipH: frame.flipH, flipV: frame.flipV });
   const undos = [writeFrame(shapeElementOf(node), own)];
   if (op.size && node.nodeType === "table") {
     const undoGrid = scaleTableGrid(node as TableNodeData, own.size);
@@ -2004,6 +2008,27 @@ export function getParagraphStyles(
   );
 }
 
+function shapeIdsIn(element: Element): string[] {
+  return descendantsNamed(element, "cNvPr").flatMap(
+    (properties) => properties.getAttribute("id") || [],
+  );
+}
+
+// Takes an element that has left the slide.
+function removeAnimationsOf(
+  pres: PresentationData,
+  slide: SlideData,
+  removed: Element,
+): () => void {
+  const spTree = requireSpTree(pres, slide);
+  // Embedded objects can repeat the id of a shape that stays.
+  const remaining = new Set(shapeIdsIn(spTree));
+  return removeAnimations(
+    spTree.ownerDocument.documentElement,
+    new Set(shapeIdsIn(removed).filter((id) => !remaining.has(id))),
+  );
+}
+
 function applyDeleteNode(
   pres: PresentationData,
   op: DeleteNodeOperation,
@@ -2030,6 +2055,7 @@ function applyDeleteNode(
 
   const domRef = element.nextElementSibling;
   removeChild(element);
+  const undoAnimations = removeAnimationsOf(pres, slide, element);
 
   const modelIndex = slide.nodes.indexOf(node);
   const undoModel =
@@ -2043,6 +2069,7 @@ function applyDeleteNode(
     affectedSlideIds: [slide.id],
     undo: () => {
       undoModel();
+      undoAnimations();
       insertChild(parentElement, element, domRef);
       sourcePackage.markDirty(slide.id);
     },
@@ -2319,6 +2346,7 @@ function applyGroupNodes(
     getUnionBounds(
       elements.map((element) => parseBaseProps(new SafeXmlNode(element))),
     ),
+    elements,
   );
   insertChild(
     parentElement,
@@ -2329,6 +2357,16 @@ function applyGroupNodes(
     removeChild(element);
     insertChild(group, element, null);
   }
+
+  // As in PowerPoint, only the group can be animated. Media needs its timing to play.
+  const undoAnimations = removeAnimations(
+    group.ownerDocument.documentElement,
+    new Set(
+      elements
+        .filter((element) => !getIsMedia(element))
+        .map((element) => shapeIdsIn(element)[0]),
+    ),
+  );
 
   const node = parseAddedNode(pres, slide, group);
   const previousNodes = [...slide.nodes];
@@ -2357,6 +2395,7 @@ function applyGroupNodes(
     createdNodeIds: [node.id],
     undo: () => {
       undoModel();
+      undoAnimations();
       removeChild(group);
       for (let index = elements.length - 1; index >= 0; index--) {
         removeChild(elements[index]);
@@ -2418,6 +2457,7 @@ function applyUngroupNode(
     insertChild(parentElement, element, group);
   }
   removeChild(group);
+  const undoAnimations = removeAnimationsOf(pres, slide, group);
 
   const previousNodes = [...slide.nodes];
   let undoModel = () => {
@@ -2435,6 +2475,7 @@ function applyUngroupNode(
     createdNodeIds: added.map((child) => child.id),
     undo: () => {
       undoModel();
+      undoAnimations();
       insertChild(parentElement, group, groupNext);
       for (let index = elements.length - 1; index >= 0; index--) {
         removeChild(elements[index]);
@@ -4674,7 +4715,10 @@ async function applySetSlideLayout(
       SKIPPED_PLACEHOLDER_TYPES.has(node.placeholder?.type ?? "") ||
       (node.nodeType === "shape" && !hasVisibleText(node))
     ) {
-      undos.push(detachElement(element));
+      undos.push(
+        detachElement(element),
+        removeAnimationsOf(pres, slide, element),
+      );
     } else {
       // A kept placeholder sharing an idx with one of the new layout's would
       // inherit that placeholder's styles and prompt.
