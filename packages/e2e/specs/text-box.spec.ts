@@ -289,6 +289,8 @@ test("keeps typing after a link out of it", async ({ page }) => {
   await expect
     .poll(() => readState(page).then(({ link }) => link))
     .toBe(EXAMPLE);
+  // The text loses focus while the edit renders it again.
+  await expect(page.locator("[contenteditable]:focus")).toBeAttached();
   await page.keyboard.press("End");
   await page.keyboard.type(" and");
   await page.keyboard.press("Enter");
