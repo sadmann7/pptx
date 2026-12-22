@@ -1022,11 +1022,18 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           doExitTextMode(current);
           return;
         }
-        if (key !== "\n" && key !== "\v") {
+        const isBreak = key === "\n" || key === "\v";
+        if (!isBreak && key !== "\b") {
           document.execCommand("insertText", false, key);
-        } else if (insertBreak(current, key === "\v")) {
+        } else if (
+          isBreak
+            ? insertBreak(current, key === "\v")
+            : leaveList(current, "Backspace")
+        ) {
           heldKeysRef.current = keys.slice(index + 1);
           return;
+        } else if (!isBreak) {
+          document.execCommand("delete");
         }
       }
     }
@@ -1415,7 +1422,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         ? placeholderPromptOf(shapeElement)
         : null;
       if (placeholderPrompt) placeholderPrompt.style.display = "";
-      if (replacedTextRef.current === editingElement) return;
+      if (replacedTextRef.current === editingElement) {
+        heldKeysRef.current = "";
+        return;
+      }
 
       const node = slide!.nodes.find((node) => node.id === nodeId);
       if (!node) return;
@@ -1514,6 +1524,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         readBackTextBody(current.editingElement),
         current.cell,
       );
+      const isReplaced = replacedTextRef.current === current.editingElement;
       commitTextEdits(current);
       enterTextMode(
         current.nodeId,
@@ -1537,7 +1548,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const range =
         container && domRange ? getTextRange(container, domRange) : null;
       pendingRestoreRef.current =
-        changed && range
+        (changed || isReplaced) && range
           ? { nodeId: current.nodeId, cell, range, focus: true }
           : null;
     }
@@ -3249,6 +3260,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           event.preventDefault();
           if (isDetached) heldKeysRef.current += event.shiftKey ? "\v" : "\n";
           else insertBreakRef.current(currentState, event.shiftKey);
+        } else if (event.key === "Backspace" && isDetached) {
+          event.preventDefault();
+          heldKeysRef.current += "\b";
         } else if (
           event.key === "Backspace" &&
           isPlain &&
@@ -3361,8 +3375,14 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         if (!editingElement.contains(event.target as Node)) return;
         if (replacedTextRef.current === editingElement) {
           event.preventDefault();
-          if (inputType === "insertText")
-            heldKeysRef.current += (event as InputEvent).data ?? "";
+          heldKeysRef.current +=
+            inputType === "insertParagraph" || inputType === "insertLineBreak"
+              ? "\n"
+              : inputType === "deleteContentBackward"
+                ? "\b"
+                : inputType === "insertText"
+                  ? ((event as InputEvent).data ?? "")
+                  : "";
           return;
         }
         // On-screen keyboards send no key for Enter and Backspace.

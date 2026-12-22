@@ -458,7 +458,9 @@ test("keeps typing and Escape pressed before a split shows", async ({
     };
   });
   await page.keyboard.press("Enter");
-  await page.keyboard.type("New");
+  await page.keyboard.type("Nex");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("w");
   await page.keyboard.press("Escape");
   await page.evaluate(() => window.dispatchEvent(new Event("release")));
   await expect
