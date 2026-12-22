@@ -554,6 +554,22 @@ test("a triple-clicked item is changed alone", async ({ page }) => {
     .toEqual(["", "New", ">Nested", "Second"]);
 });
 
+test("select all includes an empty last item", async ({ page }) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 2, LINE_END);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+Shift+Digit8");
+  await expect
+    .poll(async () => (await readLines(page, "3"))[2])
+    .toBe("•|Second");
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("Third");
+  await expect
+    .poll(async () => (await readLines(page, "3"))[3])
+    .toBe("•|Third");
+});
+
 test("line spacing grows from what the text already has", async ({ page }) => {
   await open(page);
   await page.addStyleTag({
@@ -624,4 +640,45 @@ test("pastes a long list in one undo step", async ({ page, browserName }) => {
   await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => readModel(page, "3")).toEqual(before);
+});
+
+test("measures line heights again once a deck brings its fonts", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(async () => {
+    const store = window.__editStore!;
+    const slideId = store.getActiveSlide()!.id;
+    await store.edit({
+      type: "setTextStyle",
+      slideId,
+      nodeId: "3",
+      style: { fontFamily: "Cormorant Soft Editorial" },
+    });
+    await store.edit({
+      type: "setParagraphStyle",
+      slideId,
+      nodeId: "3",
+      style: { lineSpacing: 1.5 },
+    });
+    const deck = await fetch("/the-good-room-soft-editorial.pptx");
+    await store.load(await deck.arrayBuffer(), { defaultSlideIndex: 1 });
+  });
+  const paragraph = page
+    .locator("[data-pptx-p]")
+    .filter({ hasText: /^room begins/ });
+  const natural = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.cssText =
+      'font: 100px/normal "Cormorant Soft Editorial"; position: fixed';
+    probe.textContent = "x";
+    document.body.append(probe);
+    const height = probe.offsetHeight / 100;
+    probe.remove();
+    return height;
+  });
+  const lineHeight = await paragraph.evaluate((element) =>
+    Number(element.style.lineHeight),
+  );
+  expect(lineHeight).toBeCloseTo(natural * 1.22, 2);
 });

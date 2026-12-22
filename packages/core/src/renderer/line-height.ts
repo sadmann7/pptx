@@ -4,7 +4,12 @@ const DEFAULT_LINE_HEIGHT = 1.2;
 const lineHeights = new Map<string, number>();
 let hasFontListener = false;
 
-/** The height of a single-spaced line in a font, as a multiple of the font size. */
+// Adding or deleting a loaded face fires no `loadingdone`, so the font loader calls this.
+export function clearFontLineHeights(): void {
+  lineHeights.clear();
+}
+
+// The height of a single-spaced line, as a multiple of the font size.
 export function getFontLineHeight(fontFamily: string): number {
   const known = lineHeights.get(fontFamily);
   if (known !== undefined) return known;
@@ -14,9 +19,7 @@ export function getFontLineHeight(fontFamily: string): number {
   if (!hasFontListener) {
     hasFontListener = true;
     // Until a font loads, its fallback is what gets measured.
-    document.fonts?.addEventListener?.("loadingdone", () =>
-      lineHeights.clear(),
-    );
+    document.fonts?.addEventListener?.("loadingdone", clearFontLineHeights);
   }
 
   const probe = document.createElement("div");
