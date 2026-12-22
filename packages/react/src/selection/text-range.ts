@@ -168,19 +168,31 @@ export function getTextRange(
     range.startContainer,
     range.startOffset,
   );
-  let end = getTextPosition(container, range.endContainer, range.endOffset);
-  if (!start || !end) return null;
-  // Chrome ends a triple-click at the start of the next paragraph, which isn't selected.
-  if (end.offset === 0 && end.paragraphIndex > start.paragraphIndex) {
-    const paragraphIndex = end.paragraphIndex - 1;
-    const text = getParagraphText(
-      getParagraphElements(container)[paragraphIndex],
-    );
-    const isBreakOnly =
-      paragraphIndex === start.paragraphIndex && start.offset === text.length;
-    if (!isBreakOnly) end = { paragraphIndex, offset: text.length };
-  }
-  return { start, end };
+  const end = getTextPosition(container, range.endContainer, range.endOffset);
+  return start && end ? { start, end } : null;
+}
+
+// Chrome ends a triple-click at the start of the next paragraph, which then counts as selected.
+export function trimTripleClick(container: HTMLElement): void {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!container.contains(range.commonAncestorContainer)) return;
+  const text = getTextRange(container, range);
+  if (
+    !text ||
+    text.end.offset !== 0 ||
+    text.end.paragraphIndex === text.start.paragraphIndex
+  )
+    return;
+  const paragraphIndex = text.end.paragraphIndex - 1;
+  const paragraph = getParagraphElements(container)[paragraphIndex];
+  const end = getDomPoint(container, {
+    paragraphIndex,
+    offset: getParagraphText(paragraph).length,
+  });
+  if (end)
+    selection.setBaseAndExtent(range.startContainer, range.startOffset, ...end);
 }
 
 export function getDomPoint(
@@ -331,9 +343,8 @@ export function getRangeRuns(
   live.setStart(range.startContainer, range.startOffset);
   live.setEnd(range.endContainer, range.endOffset);
 
-  const last = getTextRange(container, range)?.end.paragraphIndex ?? Infinity;
-  const paragraphs = getParagraphElements(container).filter(
-    (paragraph, index) => index <= last && live.intersectsNode(paragraph),
+  const paragraphs = getParagraphElements(container).filter((paragraph) =>
+    live.intersectsNode(paragraph),
   );
   const allRuns = Array.from(
     container.querySelectorAll<HTMLElement>(`[${PPTX_ATTRS.run}]`),

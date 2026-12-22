@@ -98,6 +98,7 @@ import {
   restoreMarkers,
   textBodyChanged,
   textContainerOf,
+  trimTripleClick,
 } from "./text-range";
 
 const SELECTION_NAME = "Presentation.Selection";
@@ -3234,6 +3235,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         }
       }
 
+      function onDocClick(event: MouseEvent): void {
+        const currentState = stateRef.current;
+        if (currentState.mode === "text" && event.detail >= 3)
+          trimTripleClick(currentState.editingElement);
+      }
+
       function onDocCopy(event: ClipboardEvent): void {
         const currentState = stateRef.current;
         if (currentState.mode !== "text" || !currentState.rangeEnd) return;
@@ -3393,6 +3400,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       document.addEventListener("pointermove", onDocPointerMove, true);
       document.addEventListener("pointerup", onDocPointerUp, true);
       document.addEventListener("keydown", onDocKeyDown, true);
+      document.addEventListener("click", onDocClick, true);
       document.addEventListener("copy", onDocCopy, true);
       document.addEventListener("cut", onDocCopy, true);
       document.addEventListener("paste", onDocPaste, true);
@@ -3407,6 +3415,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         document.removeEventListener("pointermove", onDocPointerMove, true);
         document.removeEventListener("pointerup", onDocPointerUp, true);
         document.removeEventListener("keydown", onDocKeyDown, true);
+        document.removeEventListener("click", onDocClick, true);
         document.removeEventListener("copy", onDocCopy, true);
         document.removeEventListener("cut", onDocCopy, true);
         document.removeEventListener("paste", onDocPaste, true);
