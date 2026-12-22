@@ -148,6 +148,8 @@ describe("getActiveTextStyle", () => {
       lineSpacing: null,
       spaceBefore: null,
       spaceAfter: null,
+      highlight: null,
+      link: null,
     });
     expect(getActiveTextStyle(runs.slice(0, 1), paragraphs)).toMatchObject({
       underline: true,
