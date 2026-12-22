@@ -208,6 +208,20 @@ const COLORS = [
   { name: "Pink", value: "#E60076" },
 ];
 
+// Light, so dark text stays readable on them.
+const HIGHLIGHT_COLORS = [
+  { name: "Bright yellow", value: "#FFFF00" },
+  { name: "Yellow", value: "#FFF085" },
+  { name: "Orange", value: "#FFD6A8" },
+  { name: "Red", value: "#FFC9C9" },
+  { name: "Pink", value: "#FCCEE8" },
+  { name: "Violet", value: "#DDD6FF" },
+  { name: "Blue", value: "#BEDBFF" },
+  { name: "Cyan", value: "#A2F4FD" },
+  { name: "Green", value: "#B9F8CF" },
+  { name: "Gray", value: "#E5E5E5" },
+];
+
 const ALIGNMENTS = [
   { align: "left", label: "Align left", icon: TextAlignStartIcon },
   { align: "center", label: "Align center", icon: TextAlignCenterIcon },
@@ -589,6 +603,7 @@ interface ColorMenuProps {
   icon: React.ComponentType<{ className?: string }>;
   disabled?: boolean;
   value?: string | null;
+  colors?: readonly { name: string; value: string }[];
   onSelect: (color: string) => void;
   noneLabel?: string;
   onNone?: () => void;
@@ -599,6 +614,7 @@ function ColorMenu({
   icon: Icon,
   disabled,
   value,
+  colors = COLORS,
   onSelect,
   noneLabel,
   onNone,
@@ -629,7 +645,7 @@ function ColorMenu({
           </>
         )}
         <div className="grid grid-cols-5 gap-1.5 p-1">
-          {COLORS.map((color) => (
+          {colors.map((color) => (
             <DropdownMenuItem
               key={color.value}
               aria-label={color.name}
@@ -1203,6 +1219,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
                 label="Highlight color"
                 icon={HighlighterIcon}
                 value={textStyle.highlight}
+                colors={HIGHLIGHT_COLORS}
                 onSelect={(highlight) => onFormat({ highlight })}
                 noneLabel="No highlight"
                 onNone={() => onFormat({ highlight: null })}
