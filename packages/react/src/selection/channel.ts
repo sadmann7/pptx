@@ -15,6 +15,11 @@ import type {
   TextStyle,
   TextVerticalAlign,
 } from "@diceui/pptx-core";
+import {
+  canGroupNodes,
+  canUngroupNode,
+  findSlideNode,
+} from "@diceui/pptx-core";
 
 import {
   useActiveSlide,
@@ -95,6 +100,8 @@ export interface SelectionController {
   duplicate: () => Promise<void>;
   remove: () => Promise<void>;
   reorder: (order: NodeOrder) => Promise<void>;
+  group: () => Promise<void>;
+  ungroup: () => Promise<void>;
   setTextStyle: (style: TextStyle) => Promise<void>;
   setParagraphStyle: (style: ParagraphStyle) => Promise<void>;
   changeIndent: (step: 1 | -1) => Promise<void>;
@@ -282,6 +289,18 @@ export interface UseSelectionResult {
   /** Moves the selected shapes in the stacking order, keeping their order among themselves. */
   reorder: (order: NodeOrder) => Promise<void>;
 
+  /** Whether `group` can group the selected shapes. Placeholders and tables can't be grouped. */
+  canGroup: boolean;
+
+  /** Groups the selected shapes, like Ctrl/Cmd+G, and selects the group. */
+  group: () => Promise<void>;
+
+  /** Whether a group is selected that `ungroup` can take apart. */
+  canUngroup: boolean;
+
+  /** Ungroups the selected groups, like Ctrl/Cmd+Shift+G, and selects the shapes that were inside. */
+  ungroup: () => Promise<void>;
+
   /**
    * Adds a text box to the active slide, centered unless `position` is given,
    * and starts editing it. Resolves with the new node's id.
@@ -383,6 +402,7 @@ export function useSelection(): UseSelectionResult {
     () => IDLE_SNAPSHOT,
   );
   const slideId = useStoreSelector(store, (s) => s.activeSlideId, null);
+  const presentation = useStoreSelector(store, (s) => s.presentation, null);
   const slide = useActiveSlide(store);
   // Edits mutate nodes in place; the revision is what tells the hook to re-read them.
   const revision = useSlideRevision(store, slideId);
@@ -391,13 +411,25 @@ export function useSelection(): UseSelectionResult {
     snapshot.slideId === slideId ? snapshot.nodeIds : IDLE_SNAPSHOT.nodeIds;
   const nodes = React.useMemo(
     () =>
-      slide
+      presentation && slide
         ? nodeIds
-            .map((id) => slide.nodes.find((node) => node.id === id))
+            .map((id) => findSlideNode(presentation, slide.id, id)?.node)
             .filter((node): node is SlideNode => node !== undefined)
         : [],
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- revision is the change signal for in-place edits
-    [slide, nodeIds, revision],
+    [presentation, slide, nodeIds, revision],
+  );
+  const [canGroup, canUngroup] = React.useMemo(
+    () =>
+      presentation && slide
+        ? [
+            nodeIds.length > 1 &&
+              canGroupNodes(presentation, slide.id, nodeIds),
+            nodeIds.some((id) => canUngroupNode(presentation, slide.id, id)),
+          ]
+        : [false, false],
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- revision is the change signal for in-place edits
+    [presentation, slide, nodeIds, revision],
   );
 
   const mode = snapshot.slideId === slideId ? snapshot.mode : "idle";
@@ -458,6 +490,16 @@ export function useSelection(): UseSelectionResult {
     ),
     reorder: React.useCallback(
       async (order: NodeOrder) => requireController(channel).reorder(order),
+      [channel],
+    ),
+    canGroup,
+    group: React.useCallback(
+      async () => requireController(channel).group(),
+      [channel],
+    ),
+    canUngroup,
+    ungroup: React.useCallback(
+      async () => requireController(channel).ungroup(),
       [channel],
     ),
     insertTextBox: React.useCallback(

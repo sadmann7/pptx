@@ -12,6 +12,7 @@
  * - pictures.pptx       one embedded PNG picture (media blob URL lifecycle)
  * - text-box.pptx      a link, highlighted text, and each autofit mode
  * - lists.pptx          bullets from a list style, nested numbers, right-to-left bullets
+ * - groups.pptx        three loose shapes, a scaled and turned group, a group in a group
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -479,6 +480,71 @@ async function buildTableBorders(): Promise<ArrayBuffer> {
   });
 }
 
+async function buildGroups(): Promise<ArrayBuffer> {
+  const px = 9525;
+  const rect = (
+    id: number,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    color: string,
+  ) => `<p:sp>
+<p:nvSpPr><p:cNvPr id="${id}" name="Rect ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+<p:spPr>
+<a:xfrm><a:off x="${x * px}" y="${y * px}"/><a:ext cx="${w * px}" cy="${h * px}"/></a:xfrm>
+<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+<a:solidFill><a:srgbClr val="${color}"/></a:solidFill>
+</p:spPr>
+<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/>
+<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="1600"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>Shape ${id}</a:t></a:r></a:p>
+</p:txBody>
+</p:sp>`;
+  const group = (
+    id: number,
+    attrs: string,
+    [x, y, w, h]: number[],
+    [childX, childY, childW, childH]: number[],
+    children: string,
+  ) => `<p:grpSp>
+<p:nvGrpSpPr><p:cNvPr id="${id}" name="Group ${id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+<p:grpSpPr>
+<a:xfrm${attrs}><a:off x="${x * px}" y="${y * px}"/><a:ext cx="${w * px}" cy="${h * px}"/><a:chOff x="${childX * px}" y="${childY * px}"/><a:chExt cx="${childW * px}" cy="${childH * px}"/></a:xfrm>
+</p:grpSpPr>
+${children}
+</p:grpSp>`;
+
+  const loose = [2, 3, 4].map((id, index) =>
+    rect(id, 80 + 220 * index, 40, 180, 100, "4472C4"),
+  );
+  const turned = group(
+    10,
+    ` rot="${30 * 60000}"`,
+    [120, 280, 400, 240],
+    [0, 0, 200, 120],
+    rect(11, 0, 0, 90, 50, "C00000") + rect(12, 110, 70, 90, 50, "00B050"),
+  );
+  const nested = group(
+    20,
+    "",
+    [700, 280, 400, 240],
+    [700, 280, 400, 240],
+    rect(21, 700, 280, 160, 100, "7030A0") +
+      group(
+        22,
+        ` flipH="1"`,
+        [900, 400, 200, 120],
+        [900, 400, 200, 120],
+        rect(23, 900, 400, 90, 50, "ED7D31") +
+          rect(24, 1010, 470, 90, 50, "264478"),
+      ),
+  );
+  return buildCustomPptx({
+    slides: [[...loose, turned, nested].join("\n")],
+    contentTypesXml: contentTypesXml(1),
+  });
+}
+
 async function buildPictures(): Promise<ArrayBuffer> {
   return buildCustomPptx({
     slides: [picture(2, "rId2")],
@@ -502,6 +568,7 @@ async function main(): Promise<void> {
     ["pictures.pptx", buildPictures()],
     ["lists.pptx", buildLists()],
     ["text-box.pptx", buildTextBox()],
+    ["groups.pptx", buildGroups()],
   ];
 
   for (const [name, bufferPromise] of decks) {

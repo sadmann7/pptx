@@ -3,6 +3,7 @@ import * as React from "react";
 import type {
   EditOperation,
   EditResult,
+  GroupNodeData,
   NodeOrder,
   NodePosition,
   ParagraphList,
@@ -20,7 +21,10 @@ import type {
   TextStyle,
 } from "@diceui/pptx-core";
 import {
+  canUngroupNode,
   copyNodes,
+  findSlideNode,
+  getGroupChildren,
   getParagraphStyles,
   getTextBoxStyle,
   getTableCellOrigin,
@@ -187,6 +191,7 @@ function getAnnouncement(
   state: InternalState,
   selectedNodes: SlideNode[],
   isMultiSelect: boolean,
+  parent?: SlideNode,
 ): string {
   const name = selectedNodes[0]?.name;
   if (state.mode === "text") return `Editing text in ${name || "shape"}`;
@@ -197,7 +202,25 @@ function getAnnouncement(
     return selectedNodes.length === 1
       ? "1 shape selected"
       : "No shapes selected";
-  return selectedNodes.length === 1 ? `${name || "Shape"} selected` : "";
+  if (selectedNodes.length === 0) return "";
+  return parent
+    ? `${name || "Shape"} in ${parent.name || "group"} selected`
+    : `${name || "Shape"} selected`;
+}
+
+function getNodePath(element: Element): string[] {
+  const path: string[] = [];
+  for (
+    let current: Element | null = element;
+    current;
+    current = current.parentElement
+  ) {
+    const childId = current.getAttribute(PPTX_ATTRS.childId);
+    const nodeId = current.getAttribute(PPTX_ATTRS.nodeId);
+    if (childId !== null) path.unshift(childId);
+    if (nodeId !== null) return [nodeId, ...path];
+  }
+  return [];
 }
 
 const VISUALLY_HIDDEN: React.CSSProperties = {
@@ -553,6 +576,37 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     // contentEditable to the fresh DOM.
     const slideRevision = useSlideRevision(store, slideId);
 
+    function findNode(nodeId: string): SlideNode | undefined {
+      return presentation && slideId
+        ? findSlideNode(presentation, slideId, nodeId)?.node
+        : undefined;
+    }
+
+    // The groups around a node, outermost first.
+    function getParents(nodeId: string): GroupNodeData[] {
+      return presentation && slideId
+        ? (findSlideNode(presentation, slideId, nodeId)?.parents ?? [])
+        : [];
+    }
+
+    function getParent(nodeId: string): GroupNodeData | undefined {
+      return getParents(nodeId).at(-1);
+    }
+
+    function getSiblings(nodeId: string): SlideNode[] {
+      const parent = getParent(nodeId);
+      return parent && presentation && slideId
+        ? getGroupChildren(presentation, slideId, parent.id)
+        : (slide?.nodes ?? []);
+    }
+
+    // A group stands for the shapes inside it, so an edit never reaches one twice.
+    function dropNested(nodeIds: string[]): string[] {
+      return nodeIds.filter(
+        (id) => !getParents(id).some((parent) => nodeIds.includes(parent.id)),
+      );
+    }
+
     const selectedIds: string[] =
       state.mode === "selected" ||
       state.mode === "move" ||
@@ -565,16 +619,22 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             state.mode === "marquee"
             ? state.baseIds
             : [];
-    const selectedNodes: SlideNode[] = slide
-      ? selectedIds
-          .map((id) => slide.nodes.find((node) => node.id === id))
-          .filter((node): node is SlideNode => node !== undefined)
-      : [];
+    const selectedNodes = selectedIds
+      .map(findNode)
+      .filter((node): node is SlideNode => node !== undefined);
     const selectedNode = selectedNodes[0] ?? null;
     const isSoloSelection = selectedNodes.length === 1;
 
     const isTextMode = state.mode === "text";
-    const announcement = getAnnouncement(state, selectedNodes, isMultiSelect);
+    const selectedParent = selectedNode
+      ? getParent(selectedNode.id)
+      : undefined;
+    const announcement = getAnnouncement(
+      state,
+      selectedNodes,
+      isMultiSelect,
+      selectedParent,
+    );
     const mode = getReportedMode(state);
     const publicState: SelectionState = { mode, selectedNode, selectedNodes };
 
@@ -649,10 +709,14 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function getShapeElement(nodeId: string): HTMLElement | null {
+      const wrapper = getSlideWrapper();
+      const id = CSS.escape(nodeId);
       return (
-        getSlideWrapper()?.querySelector<HTMLElement>(
-          `[${PPTX_ATTRS.nodeId}="${CSS.escape(nodeId)}"]`,
-        ) ?? null
+        wrapper?.querySelector<HTMLElement>(`[${PPTX_ATTRS.nodeId}="${id}"]`) ??
+        wrapper?.querySelector<HTMLElement>(
+          `[${PPTX_ATTRS.childId}="${id}"]`,
+        ) ??
+        null
       );
     }
 
@@ -672,30 +736,74 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       };
     }
 
-    function hitTest(clientX: number, clientY: number): string | null {
+    // The node under a point and the groups around it, outermost first.
+    function getHitPath(clientX: number, clientY: number): string[] {
       const root = rootRef.current;
       const wrapper = getSlideWrapper();
-      if (!root || !wrapper) return null;
+      if (!root || !wrapper) return [];
       for (const element of document.elementsFromPoint(clientX, clientY)) {
         if (root.contains(element)) continue;
         if (!wrapper.contains(element)) continue;
-        const nodeElement = (element as HTMLElement).closest<HTMLElement>(
-          `[${PPTX_ATTRS.nodeId}]`,
-        );
-        if (nodeElement) return nodeElement.getAttribute(PPTX_ATTRS.nodeId);
+        const path = getNodePath(element);
+        if (path.length > 0) return path;
       }
-      return null;
+      return [];
+    }
+
+    // A press picks a whole group, unless the selection is already inside it.
+    function getPressTarget(path: string[]): string | null {
+      const selected = path.find((id) => selectedIds.includes(id));
+      if (selected) return selected;
+      const scope = new Set(
+        selectedIds.flatMap((id) => getParents(id).map((parent) => parent.id)),
+      );
+      return (
+        path.find(
+          (id, index) =>
+            index > 0 && scope.has(path[index - 1]) && !scope.has(id),
+        ) ??
+        path[0] ??
+        null
+      );
+    }
+
+    function hitTest(clientX: number, clientY: number): string | null {
+      return getPressTarget(getHitPath(clientX, clientY));
+    }
+
+    // Previews a move without waiting for the edit to render.
+    function offsetShape(
+      node: SlideNode,
+      element: HTMLElement | null,
+      dx: number,
+      dy: number,
+    ): void {
+      if (!element) return;
+      const parent = getParent(node.id);
+      if (!parent) {
+        element.style.left = `${node.position.x + dx}px`;
+        element.style.top = `${node.position.y + dy}px`;
+        return;
+      }
+      // The element is placed along the axes of its group, which can be turned.
+      const radians = (-parent.rotation * Math.PI) / 180;
+      const cos = Math.cos(radians);
+      const sin = Math.sin(radians);
+      element.style.translate =
+        dx === 0 && dy === 0
+          ? ""
+          : `${dx * cos - dy * sin}px ${dx * sin + dy * cos}px`;
     }
 
     function getIsCellPress(nodeId: string): boolean {
       if (isMultiSelect) return false;
-      const node = slide?.nodes.find((n) => n.id === nodeId);
+      const node = findNode(nodeId);
       const isInGroup = selectedIds.length > 1 && selectedIds.includes(nodeId);
       return node?.nodeType === "table" && !isInGroup && nodeHasText(nodeId);
     }
 
     function nodeHasText(nodeId: string): boolean {
-      const node = slide!.nodes.find((node) => node.id === nodeId);
+      const node = findNode(nodeId);
       if (node?.nodeType === "table") return getTableCells(node).length > 0;
       return (
         node?.nodeType === "shape" && Boolean((node as ShapeNodeData).textBody)
@@ -728,7 +836,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       clientX?: number,
       clientY?: number,
     ): TableCellAddress {
-      const node = slide?.nodes.find((n) => n.id === nodeId);
+      const node = findNode(nodeId);
       const cells = node ? getTableCells(node) : [];
       const shapeElement = getShapeElement(nodeId);
       if (shapeElement && clientX !== undefined && clientY !== undefined) {
@@ -764,10 +872,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       cell?: TableCellAddress,
     ): void {
       const shapeElement = getShapeElement(nodeId);
-      if (
-        !cell &&
-        slide?.nodes.find((n) => n.id === nodeId)?.nodeType === "table"
-      ) {
+      if (!cell && findNode(nodeId)?.nodeType === "table") {
         cell = resolveCell(nodeId, clientX, clientY);
       }
       const textHost = getTextHost(nodeId, cell);
@@ -1469,7 +1574,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         return;
       }
 
-      const node = slide!.nodes.find((node) => node.id === nodeId);
+      const node = findNode(nodeId);
       if (!node) return;
       const readBack = readBackTextBody(editingElement);
       debugLog("commitTextEdits", {
@@ -1508,7 +1613,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       current: Extract<InternalState, { mode: "text" }>,
     ): boolean {
       const { nodeId, editingElement } = current;
-      const node = slide?.nodes.find((n) => n.id === nodeId);
+      const node = findNode(nodeId);
       if (
         !slideId ||
         node?.nodeType !== "shape" ||
@@ -1555,7 +1660,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       clientY?: number,
       caret: "start" | "end" | "all" = "end",
     ): void {
-      const node = slide?.nodes.find((n) => n.id === current.nodeId);
+      const node = findNode(current.nodeId);
       if (
         !node ||
         !getTableCells(node).some((editable) => getIsSameCell(editable, cell))
@@ -1599,7 +1704,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       current: Extract<InternalState, { mode: "text" }>,
       key: string,
     ): boolean {
-      const table = slide?.nodes.find((n) => n.id === current.nodeId);
+      const table = findNode(current.nodeId);
       const container = getEditingContainer(current);
       if (
         !current.cell ||
@@ -1669,10 +1774,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function getRangeGrid(): string[][] | null {
       const current = stateRef.current;
-      const table =
-        current.mode === "text"
-          ? slide?.nodes.find((n) => n.id === current.nodeId)
-          : null;
+      const table = current.mode === "text" ? findNode(current.nodeId) : null;
       const range = getCellRange();
       if (!range || table?.nodeType !== "table") return null;
       const rows: string[][] = [];
@@ -1720,7 +1822,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       current: Extract<InternalState, { mode: "text" }>,
       rows: string[][],
     ): Promise<void> {
-      const table = slide?.nodes.find((n) => n.id === current.nodeId);
+      const table = findNode(current.nodeId);
       if (!current.cell || !slideId || table?.nodeType !== "table") return;
       const tableData = table as TableNodeData;
       const start =
@@ -1782,7 +1884,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     function selectWholeTable(
       current: Extract<InternalState, { mode: "text" }>,
     ): boolean {
-      const table = slide?.nodes.find((n) => n.id === current.nodeId);
+      const table = findNode(current.nodeId);
       if (!current.cell || !current.rangeEnd || table?.nodeType !== "table")
         return false;
       const { rows, columns } = table as TableNodeData;
@@ -1827,7 +1929,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     function saveDetachedTyping(
       current: Extract<InternalState, { mode: "text" }>,
     ): boolean {
-      const node = slide?.nodes.find((n) => n.id === current.nodeId);
+      const node = findNode(current.nodeId);
       const entry = entryTextRef.current;
       if (
         !node ||
@@ -1869,7 +1971,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       current: Extract<InternalState, { mode: "text" }>,
       step: 1 | -1,
     ): boolean {
-      const node = slide?.nodes.find((n) => n.id === current.nodeId);
+      const node = findNode(current.nodeId);
       if (!node || !current.cell) return false;
       const cells = getTableCells(node);
       const next =
@@ -1889,7 +1991,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const current = stateRef.current;
       if (current.mode !== "text" || !current.cell || !current.rangeEnd)
         return null;
-      const table = slide?.nodes.find((n) => n.id === current.nodeId);
+      const table = findNode(current.nodeId);
       if (table?.nodeType !== "table") return null;
       return getTableCellRange(
         table as TableNodeData,
@@ -1901,7 +2003,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     function getRangeCells(
       current: Extract<InternalState, { mode: "text" }>,
     ): TableCellAddress[] | null {
-      const table = slide?.nodes.find((n) => n.id === current.nodeId);
+      const table = findNode(current.nodeId);
       if (!current.cell || !current.rangeEnd || table?.nodeType !== "table")
         return null;
       const { start, end } = getTableCellRange(
@@ -1939,9 +2041,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (current.mode !== "text" || !current.cell || !slide || !slideId)
         return;
       const { nodeId, cell } = current;
-      const table = slide.nodes.find((n) => n.id === nodeId) as
-        | TableNodeData
-        | undefined;
+      const table = findNode(nodeId) as TableNodeData | undefined;
       const origin = table?.rows[cell.row]?.cells[cell.column];
       if (!table || !origin) return;
 
@@ -2045,7 +2145,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           ? { row: cell.row + shift, column: cell.column }
           : { row: cell.row, column: cell.column + shift };
       } else {
-        const updated = slide.nodes.find((n) => n.id === nodeId);
+        const updated = findNode(nodeId);
         const cells = updated ? getTableCells(updated) : [];
         const row = isRow
           ? Math.min(cell.row, (updated as TableNodeData).rows.length - 1)
@@ -2115,16 +2215,14 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const byText = new Map<Element, ResolvedParagraphStyle[]>();
       return paragraphs.flatMap((paragraph) => {
         const host = paragraph.closest(
-          `[${PPTX_ATTRS.cell}], [${PPTX_ATTRS.nodeId}]`,
+          `[${PPTX_ATTRS.cell}], [${PPTX_ATTRS.childId}], [${PPTX_ATTRS.nodeId}]`,
         );
-        const nodeId = host
-          ?.closest(`[${PPTX_ATTRS.nodeId}]`)
-          ?.getAttribute(PPTX_ATTRS.nodeId);
+        const nodeId = host && getNodePath(host).at(-1);
         if (!host || !nodeId) return [];
         let styles = byText.get(host);
         if (!styles) {
           const cell = getCellAddress(host);
-          const node = slide?.nodes.find((n) => n.id === nodeId);
+          const node = findNode(nodeId);
           styles =
             node && getTextBody(node, cell)
               ? getParagraphStyles(presentation, slideId, nodeId, cell)
@@ -2304,9 +2402,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function selectNodes(nodeIds: string[], focus = false): void {
-      const ids = nodeIds.filter((id) =>
-        slide?.nodes.some((node) => node.id === id),
-      );
+      const ids = dropNested(nodeIds.filter((id) => findNode(id)));
       const current = stateRef.current;
       if (current.mode === "text") commitTextEdits(current);
       setState(
@@ -2334,7 +2430,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (current.mode !== "text" || !slide || !(target instanceof Node))
         return false;
       const container = getEditingContainer(current);
-      const node = slide.nodes.find((n) => n.id === current.nodeId);
+      const node = findNode(current.nodeId);
       if (!container || !node || !container.contains(target)) return false;
       if (textBodyChanged(node, readBackTextBody(container), current.cell))
         return false;
@@ -2374,7 +2470,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       const { nodeId, cell } = current;
       const container = getEditingContainer(current);
-      const node = slide.nodes.find((n) => n.id === nodeId);
+      const node = findNode(nodeId);
       if (!cell || !container || node?.nodeType !== "table") return;
       const readBack = readBackTextBody(container);
       const operations: EditOperation[] = [];
@@ -2470,7 +2566,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     async function changeIndent(step: 1 | -1): Promise<void> {
       if (!slide || !slideId) return;
       await formatText("paragraph", (nodeId, cell, range, readBack) => {
-        const node = slide.nodes.find((n) => n.id === nodeId);
+        const node = findNode(nodeId);
         const source = (node && getTextBody(node, cell)?.paragraphs) ?? [];
         const levels = readBack
           ? readBack.map(
@@ -2532,7 +2628,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       const { nodeId, cell } = current;
       const container = getEditingContainer(current);
-      const node = slide.nodes.find((n) => n.id === nodeId);
+      const node = findNode(nodeId);
       if (!container || !node || replacedTextRef.current === container) return;
 
       let readBack = readBackTextBody(container);
@@ -2750,7 +2846,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const current = stateRef.current;
       if (current.mode === "text") {
         const container = getEditingContainer(current);
-        const node = slide.nodes.find((n) => n.id === current.nodeId);
+        const node = findNode(current.nodeId);
         if (container && node) {
           const readBack = readBackTextBody(container);
           if (textBodyChanged(node, readBack, current.cell)) {
@@ -2931,6 +3027,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const selectWholeTableRef = useLatestRef(selectWholeTable);
     const typeOverCellsRef = useLatestRef(typeOverCells);
     const typeHeldKeysRef = useLatestRef(typeHeldKeys);
+    const getPressTargetRef = useLatestRef(getPressTarget);
 
     // Keys pressed while editing still pointed at a replaced cell are held until
     // the re-entered state renders, which can be after the repair frame.
@@ -2973,6 +3070,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const duplicateSelectionRef = useLatestRef(duplicateSelection);
     const deleteSelectionRef = useLatestRef(deleteSelection);
     const reorderSelectionRef = useLatestRef(reorderSelection);
+    const groupSelectionRef = useLatestRef(groupSelection);
+    const ungroupSelectionRef = useLatestRef(ungroupSelection);
     const applyTextBoxStyleRef = useLatestRef(applyTextBoxStyle);
     const applyFormatRef = useLatestRef(applyFormat);
     const changeIndentRef = useLatestRef(changeIndent);
@@ -2996,6 +3095,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           duplicate: () => duplicateSelectionRef.current(),
           remove: () => deleteSelectionRef.current(),
           reorder: (order) => reorderSelectionRef.current(order),
+          group: () => groupSelectionRef.current(),
+          ungroup: () => ungroupSelectionRef.current(),
           setTextStyle: (style) => applyFormatRef.current("text", style),
           setParagraphStyle: (style) =>
             applyFormatRef.current("paragraph", style),
@@ -3016,6 +3117,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         duplicateSelectionRef,
         deleteSelectionRef,
         reorderSelectionRef,
+        groupSelectionRef,
+        ungroupSelectionRef,
         applyFormatRef,
         applyTextBoxStyleRef,
         changeIndentRef,
@@ -3177,13 +3280,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const wrapper = rootRef.current?.parentElement?.parentElement;
         if (!wrapper) return;
         const target = event.target as HTMLElement;
-        const nodeElement = target.closest?.(
-          `[${PPTX_ATTRS.nodeId}]`,
-        ) as HTMLElement | null;
-        const hitNodeId =
-          nodeElement && wrapper.contains(nodeElement)
-            ? nodeElement.getAttribute(PPTX_ATTRS.nodeId)
-            : null;
+        const hitNodeId = wrapper.contains(target)
+          ? getPressTargetRef.current(getNodePath(target))
+          : null;
 
         const hitCell =
           hitNodeId === currentState.nodeId
@@ -3318,9 +3417,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const wrapper = rootRef.current?.parentElement?.parentElement;
         const isInEditedNode =
           wrapper?.contains(target) === true &&
-          target
-            .closest(`[${PPTX_ATTRS.nodeId}]`)
-            ?.getAttribute(PPTX_ATTRS.nodeId) === currentState.nodeId;
+          getNodePath(target).includes(currentState.nodeId);
         const isDetached =
           isReplaced && (target === document.body || isInEditedNode);
         const isEdited =
@@ -3650,6 +3747,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       getIsCellPressRef,
       pressIntoCellRef,
       selectWholeTableRef,
+      getPressTargetRef,
       typeOverCellsRef,
     ]);
 
@@ -4161,7 +4259,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const original = rotateOriginRef.current.get(node.id) ?? "";
         const flips = original.replace(/rotate\([^)]*\)\s*/, "");
         shapeElement.style.transform =
-          `rotate(${normalizeAngle(node.rotation + delta)}deg) ${flips}`.trim();
+          `rotate(${normalizeAngle(node.rotation - (getParent(node.id)?.rotation ?? 0) + delta)}deg) ${flips}`.trim();
       }
     }
 
@@ -4214,6 +4312,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const copy = shapeElement.cloneNode(true) as HTMLElement;
       for (const element of [copy, ...copy.querySelectorAll("*")]) {
         element.removeAttribute(PPTX_ATTRS.nodeId);
+        element.removeAttribute(PPTX_ATTRS.childId);
       }
       const canvases = shapeElement.querySelectorAll("canvas");
       copy.querySelectorAll("canvas").forEach((canvas, index) => {
@@ -4240,8 +4339,18 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const targets: Rect[] = [
         { x: 0, y: 0, w: presentation!.width, h: presentation!.height },
       ];
-      for (const node of slide!.nodes) {
-        if (!draggedIds.includes(node.id)) targets.push(getNodeBounds(node));
+      const skippedIds = new Set(
+        draggedIds.flatMap((id) => [
+          id,
+          ...getParents(id).map((parent) => parent.id),
+        ]),
+      );
+      const nodes = new Set([
+        ...slide!.nodes,
+        ...selectedIds.flatMap(getSiblings),
+      ]);
+      for (const node of nodes) {
+        if (!skippedIds.has(node.id)) targets.push(getNodeBounds(node));
       }
       return targets;
     }
@@ -4332,14 +4441,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           for (const node of selectedNodes) {
             let shapeElement = getShapeElement(node.id);
             if (duplicate && shapeElement) {
-              shapeElement.style.left = `${node.position.x}px`;
-              shapeElement.style.top = `${node.position.y}px`;
+              offsetShape(node, shapeElement, 0, 0);
               shapeElement = getDragCopy(node.id);
             }
-            if (shapeElement) {
-              shapeElement.style.left = `${node.position.x + next.dx}px`;
-              shapeElement.style.top = `${node.position.y + next.dy}px`;
-            }
+            offsetShape(node, shapeElement, next.dx, next.dy);
           }
         }
         setDragState({
@@ -4453,7 +4558,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             );
           })
           .map((node) => node.id);
-        const nextIds = mergeSelection(baseIds, contained);
+        const nextIds = dropNested(mergeSelection(baseIds, contained));
         setState(
           nextIds.length > 0
             ? { mode: "selected", nodeIds: nextIds }
@@ -4526,11 +4631,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
               ),
             () => {
               for (const node of movingNodes) {
-                const shapeElement = getShapeElement(node.id);
-                if (shapeElement) {
-                  shapeElement.style.left = `${node.position.x}px`;
-                  shapeElement.style.top = `${node.position.y}px`;
-                }
+                offsetShape(node, getShapeElement(node.id), 0, 0);
               }
             },
             () => {
@@ -4542,11 +4643,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           );
         } else {
           for (const node of selectedNodes) {
-            const shapeElement = getShapeElement(node.id);
-            if (shapeElement) {
-              shapeElement.style.left = `${node.position.x}px`;
-              shapeElement.style.top = `${node.position.y}px`;
-            }
+            offsetShape(node, getShapeElement(node.id), 0, 0);
           }
 
           // As in Google Slides, clicking the selected shape again edits its text,
@@ -4562,7 +4659,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           } else if (wasSelected && !isHeldTouch && nodeHasText(primaryId)) {
             enterTextMode(primaryId, drag.startX, drag.startY);
           } else {
-            setState({ mode: "selected", nodeIds: [primaryId] });
+            const path = getHitPath(drag.startX, drag.startY);
+            // As in PowerPoint, clicking a selected group again picks the shape inside.
+            const childId =
+              wasSelected && !isHeldTouch
+                ? path[path.indexOf(primaryId) + 1]
+                : undefined;
+            setState({ mode: "selected", nodeIds: [childId ?? primaryId] });
           }
         }
       } else if (drag.mode === "rotate") {
@@ -4666,7 +4769,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     function onDoubleClick(event: React.MouseEvent<HTMLDivElement>): void {
       debugLog("double click", { isTextMode });
       if (isTextMode || isMultiSelect) return;
-      const nodeId = hitTest(event.clientX, event.clientY);
+      const nodeId = getHitPath(event.clientX, event.clientY).at(-1);
       if (nodeId && nodeHasText(nodeId)) {
         enterTextMode(nodeId, event.clientX, event.clientY);
       }
@@ -4691,11 +4794,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       debugLog("pointercancel", { mode: state.mode });
       if (state.mode === "move") {
         for (const node of selectedNodes) {
-          const shapeElement = getShapeElement(node.id);
-          if (shapeElement) {
-            shapeElement.style.left = `${node.position.x}px`;
-            shapeElement.style.top = `${node.position.y}px`;
-          }
+          offsetShape(node, getShapeElement(node.id), 0, 0);
         }
         setState({ mode: "selected", nodeIds: state.nodeIds });
       } else if (state.mode === "resize") {
@@ -4884,8 +4983,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (!slide || !slideId) return;
       // Moving one at a time from the end they travel toward keeps the selected
       // nodes' order among themselves.
+      const getIndex = (node: SlideNode) => getSiblings(node.id).indexOf(node);
       const stacked = [...selectedNodesRef.current].sort(
-        (a, b) => slide.nodes.indexOf(a) - slide.nodes.indexOf(b),
+        (a, b) => getIndex(a) - getIndex(b),
       );
       if (order === "back" || order === "forward") stacked.reverse();
       const operations = stacked.map((node) => ({
@@ -4898,6 +4998,38 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       await store.edit(
         operations.length === 1 ? operations[0] : { type: "batch", operations },
       );
+    }
+
+    async function groupSelection(): Promise<void> {
+      const nodeIds = selectedNodesRef.current.map((node) => node.id);
+      if (!slideId || nodeIds.length < 2) return;
+      const { createdNodeIds } = await store.edit({
+        type: "groupNodes",
+        slideId,
+        nodeIds,
+      });
+      if (createdNodeIds) selectNodes(createdNodeIds);
+    }
+
+    async function ungroupSelection(): Promise<void> {
+      if (!presentation || !slideId) return;
+      const nodeIds = selectedNodesRef.current.map((node) => node.id);
+      const groupIds = nodeIds.filter((id) =>
+        canUngroupNode(presentation, slideId, id),
+      );
+      if (groupIds.length === 0) return;
+      const { createdNodeIds } = await store.edit({
+        type: "batch",
+        operations: groupIds.map((nodeId) => ({
+          type: "ungroupNode",
+          slideId,
+          nodeId,
+        })),
+      });
+      selectNodes([
+        ...nodeIds.filter((id) => !groupIds.includes(id)),
+        ...(createdNodeIds ?? []),
+      ]);
     }
 
     function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
@@ -4929,7 +5061,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         slide &&
         slide.nodes.length > 0
       ) {
-        const nodes = slide.nodes;
+        const nodes =
+          isSoloSelection && selectedParent
+            ? getSiblings(selectedNodes[0].id)
+            : slide.nodes;
         const step = event.shiftKey ? -1 : 1;
         const current = isSoloSelection ? nodes.indexOf(selectedNodes[0]) : -1;
         const next =
@@ -4939,7 +5074,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
               : 0
             : current + step;
         if (next < 0 || next >= nodes.length) {
-          setState({ mode: "idle" });
+          if (selectedParent) {
+            event.preventDefault();
+            setState({ mode: "selected", nodeIds: [selectedParent.id] });
+          } else {
+            setState({ mode: "idle" });
+          }
           return;
         }
         event.preventDefault();
@@ -4959,6 +5099,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (mod && key === "d") {
         event.preventDefault();
         runShortcut(duplicateSelection);
+        return;
+      }
+
+      if (mod && key === "g" && !event.altKey) {
+        event.preventDefault();
+        runShortcut(event.shiftKey ? ungroupSelection : groupSelection);
         return;
       }
 
@@ -4997,6 +5143,19 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         return;
       }
 
+      if (event.key === "Enter" && isSoloSelection && presentation) {
+        const [child] = getGroupChildren(
+          presentation,
+          slideId!,
+          selectedNodes[0].id,
+        );
+        if (child) {
+          event.preventDefault();
+          setState({ mode: "selected", nodeIds: [child.id] });
+          return;
+        }
+      }
+
       // PowerPoint starts text editing with the typed key as the first character.
       if (
         event.key.length === 1 &&
@@ -5011,7 +5170,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       }
 
       if (event.key === "Escape") {
-        setState({ mode: "idle" });
+        setState(
+          selectedParent
+            ? { mode: "selected", nodeIds: [selectedParent.id] }
+            : { mode: "idle" },
+        );
         return;
       }
       if (event.key === "Delete" || event.key === "Backspace") {
@@ -5079,6 +5242,23 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
                     </React.Fragment>
                   ))}
                   {tableNode && renderCellRange(tableNode)}
+                  {selectedParent && (
+                    <div
+                      data-presentation-group-outline=""
+                      style={{
+                        position: "absolute",
+                        left: selectedParent.position.x * zoom,
+                        top: selectedParent.position.y * zoom,
+                        width: selectedParent.size.w * zoom,
+                        height: selectedParent.size.h * zoom,
+                        transform: selectedParent.rotation
+                          ? `rotate(${selectedParent.rotation}deg)`
+                          : undefined,
+                        outline:
+                          "1px dashed var(--presentation-selection, #1a73e8)",
+                      }}
+                    />
+                  )}
                   <SelectionPartsContext.Provider
                     value={{
                       state,
