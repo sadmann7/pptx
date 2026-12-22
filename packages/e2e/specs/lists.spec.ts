@@ -3,6 +3,7 @@
  * browser's own editing pipeline, which happy-dom doesn't have.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
 
 const LINE_START = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
 const LINE_END = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
@@ -719,16 +720,18 @@ test("measures line heights again once a deck brings its fonts", async ({
 });
 
 // A font whose lines are 1.6 times its size.
-const addTallFont = (page: Page) =>
-  page.addStyleTag({
-    content: `@font-face {
-      font-family: "Tall";
-      src: local("Liberation Sans"), local("DejaVu Sans"), local("Arial"), local("Helvetica");
-      ascent-override: 120%;
-      descent-override: 40%;
-      line-gap-override: 0%;
-    }`,
+async function addTallFont(page: Page) {
+  await page.route("**/tall.ttf", (route) =>
+    route.fulfill({
+      path: fileURLToPath(
+        new URL("../fixtures/fonts/tall.ttf", import.meta.url),
+      ),
+    }),
+  );
+  await page.addStyleTag({
+    content: '@font-face { font-family: "Tall"; src: url("/tall.ttf"); }',
   });
+}
 
 async function setSpacedFont(page: Page, characters?: [number, number]) {
   await page.evaluate(async (offsets) => {
@@ -888,7 +891,7 @@ test("each line that mixes fonts is as tall as its tallest one", async ({
       type: "setParagraphStyle",
       slideId: store.getActiveSlide()!.id,
       nodeId: "3",
-      style: { list: { type: "bullet" } },
+      style: { list: "bullet" },
     });
   });
   const marker = page
