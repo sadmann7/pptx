@@ -32,7 +32,6 @@ import { RenderContext } from "./context";
 import { PPTX_ATTRS } from "./dom-attributes";
 import { cssFontFamilyStack, resolveThemeFontStack } from "./font";
 import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
-import { SINGLE_LINE_HEIGHT } from "./paragraph-style";
 import {
   getFocusedGradientStops,
   resolveColor,
@@ -341,6 +340,8 @@ const WRAPPED_AUTOFIT_HEIGHT_TOLERANCE = 1.1;
 // Single-paragraph CJK spAutoFit boxes are especially sensitive to browser font
 // metric overhang; allow a larger margin without applying one-line shrink.
 const SINGLE_PARAGRAPH_WRAPPED_AUTOFIT_HEIGHT_TOLERANCE = 1.25;
+// The saved scale is PowerPoint's own fit, so only a clear overflow means the fonts differ.
+const NORM_AUTOFIT_HEIGHT_TOLERANCE = 1.2;
 const WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX = 1;
 const NO_AUTOFIT_TITLE_METRIC_SCALE_FLOOR = 0.9;
 const SP_AUTOFIT_UNWRAPPED_WIDTH_SCALE_FLOOR = 0.9;
@@ -2585,16 +2586,9 @@ export function renderShape(
       let needsDynamicAutofit = false;
       if (hasNormAutofit && normAutofit) {
         textContainer.style.overflowY = "hidden";
-        const lnSpcReduction = normAutofit.numAttr("lnSpcReduction") ?? 0;
         // renderTextBody already applies normAutofit@fontScale to font sizes; the
         // container transform is reserved for additional browser-measured shrink.
         needsDynamicAutofit = true;
-        if (lnSpcReduction > 0) {
-          const lnFactor = 1 - lnSpcReduction / 100000;
-          textContainer.style.lineHeight = (
-            lnFactor * SINGLE_LINE_HEIGHT
-          ).toFixed(3);
-        }
       }
       // spAutoFit asks PowerPoint to grow the shape, but the absolutely positioned
       // shape cannot resize here, so bounded scaling keeps text from bleeding
@@ -2843,7 +2837,9 @@ export function renderShape(
                 containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX;
             const wrappedHeightTolerance = isSingleLineSpAutoFit
               ? SINGLE_PARAGRAPH_WRAPPED_AUTOFIT_HEIGHT_TOLERANCE
-              : WRAPPED_AUTOFIT_HEIGHT_TOLERANCE;
+              : hasNormAutofit
+                ? NORM_AUTOFIT_HEIGHT_TOLERANCE
+                : WRAPPED_AUTOFIT_HEIGHT_TOLERANCE;
             wrappedHeightFits =
               containerH > 0 &&
               (wrappedContentH <= containerH ||
@@ -2872,6 +2868,8 @@ export function renderShape(
               !isVerticalText &&
               !spAutoFitAllowsHorizontalOverflow &&
               !wrappedFits &&
+              // Fitting the text on one line would shrink a wrapped paragraph to nothing.
+              !(hasNormAutofit && wrappedWidthFits && textWrap !== "none") &&
               (!wrappedWidthFits ||
                 !wrappedHeightFits ||
                 isSingleLineSpAutoFit ||

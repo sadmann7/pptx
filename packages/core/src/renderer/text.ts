@@ -8,11 +8,11 @@ import { isAllowedExternalUrl } from "../utils/url";
 import { RenderContext } from "./context";
 import { PPTX_ATTRS, PPTX_DATASET } from "./dom-attributes";
 import { cssFontFamilyStack, resolveThemeFont } from "./font";
+import { getFontLineHeight } from "./line-height";
 import { updateListMarkers } from "./list-marker";
 import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
 import type { MergedParagraphStyle } from "./paragraph-style";
 import {
-  SINGLE_LINE_HEIGHT,
   findStyleAtLevel,
   getParagraphFontSize,
   mergeParagraphStyle,
@@ -445,17 +445,6 @@ interface RenderTextBodyOptions {
   compactSingleLineSpacing?: boolean;
 }
 
-// Undefined for single spacing, which is the font's own line height.
-function getLineHeight(
-  { lineHeight, lineHeightAbsolute }: MergedParagraphStyle,
-  reduction: number,
-): string | undefined {
-  if (lineHeight === undefined) return undefined;
-  const value = Number.parseFloat(lineHeight) * (1 - reduction);
-  if (lineHeightAbsolute) return `${Number(value.toFixed(2))}pt`;
-  return value === 1 ? undefined : (value * SINGLE_LINE_HEIGHT).toFixed(3);
-}
-
 // Styles merge from presentation defaults through master, layout, and shape lstStyle to paragraph pPr and run rPr.
 export function renderTextBody(
   textBody: TextBody,
@@ -539,16 +528,18 @@ export function renderTextBody(
     if (merged.textIndent !== undefined) {
       paraDiv.style.textIndent = `${merged.textIndent}px`;
     }
-    let effectiveLineHeight = getLineHeight(merged, lnSpcReduction);
-    effectiveLineHeight ??= options?.defaultLineHeight;
-    if (effectiveLineHeight) {
-      if (options?.isVerticalText && !merged.lineHeightAbsolute) {
-        effectiveLineHeight = "1";
-      } else if (isSingleLineAutoFitParagraph && merged.lineHeightAbsolute) {
-        effectiveLineHeight = "normal";
-      }
-      paraDiv.style.lineHeight = effectiveLineHeight!;
+    const lineSpacing =
+      Number.parseFloat(merged.lineHeight ?? "1") * (1 - lnSpcReduction);
+    // Single spacing is the font's own line height. Other multiples need the font, below.
+    let effectiveLineHeight = merged.lineHeightAbsolute
+      ? `${Number(lineSpacing.toFixed(2))}pt`
+      : options?.defaultLineHeight;
+    if (options?.isVerticalText && !merged.lineHeightAbsolute) {
+      if (merged.lineHeight || effectiveLineHeight) effectiveLineHeight = "1";
+    } else if (isSingleLineAutoFitParagraph && merged.lineHeightAbsolute) {
+      effectiveLineHeight = "normal";
     }
+    if (effectiveLineHeight) paraDiv.style.lineHeight = effectiveLineHeight;
     // Percentage-based spacing is relative to defRPr or the first run's size.
     const effectiveFontSize = getParagraphFontSize(merged, paragraph);
     const defaultRunStyle = getParagraphDefaultRunStyle(merged, ctx);
@@ -1022,6 +1013,17 @@ export function renderTextBody(
           target.appendChild(spacer);
         }
       }
+    }
+
+    const isMultiple =
+      !merged.lineHeightAbsolute && Math.abs(lineSpacing - 1) > 0.001;
+    if (isMultiple && !options?.isVerticalText) {
+      const run = paraDiv.querySelector<HTMLElement>(`[${PPTX_ATTRS.run}]`);
+      const fontFamily = run?.style.fontFamily || paraDiv.style.fontFamily;
+      // Unitless, since a percentage resolves once and larger runs inside would overlap.
+      paraDiv.style.lineHeight = (
+        lineSpacing * getFontLineHeight(fontFamily)
+      ).toFixed(3);
     }
 
     container.appendChild(paraDiv);

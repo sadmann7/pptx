@@ -95,10 +95,6 @@ const UNBULLETED_PLACEHOLDERS = new Set([
   "subTitle",
 ]);
 
-// PowerPoint spaces single lines at about 1.2 times the font size. CSS gets a unitless
-// number, since a percentage resolves once and larger runs inside would overlap.
-export const SINGLE_LINE_HEIGHT = 1.2;
-
 export interface MergedParagraphStyle {
   align?: string;
   rtl?: boolean;
