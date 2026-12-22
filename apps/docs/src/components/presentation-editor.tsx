@@ -1779,6 +1779,7 @@ function TextBoxMenu({
 // Completes what people type, such as "example.com" or "hi@example.com".
 function toLink(text: string): string | null {
   const address = text.trim();
+  if (/^(?!https?:)[a-z][a-z\d+.-]*:\/\//i.test(address)) return null;
   const link = /^(https?:|mailto:)/i.test(address)
     ? address
     : /^[^\s@/]+@[^\s@/]+$/.test(address)
@@ -1803,8 +1804,9 @@ function LinkMenu({
 
   function onOpenChange(open: boolean) {
     setIsOpen(open);
-    if (!open) return;
-    setText(value?.replace(/^mailto:/, "") ?? "");
+    if (!open || isOpen) return;
+    const short = value?.replace(/^mailto:/, "") ?? "";
+    setText(value && toLink(short) !== value ? value : short);
     setIsInvalid(false);
   }
 
