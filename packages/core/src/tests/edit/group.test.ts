@@ -573,3 +573,58 @@ it("keeps the other shapes of a turned group in a stretched one in place", async
     },
   );
 });
+
+it("ungroups a turned group in a stretched one without moving its shapes", async () => {
+  const pres = await open(
+    group(10, box(0, 0, 400, 200), box(0, 0, 200, 200), [
+      group(
+        11,
+        box(20, 20, 100, 60),
+        box(0, 0, 100, 60),
+        [shape(12, box(0, 0, 40, 40)), shape(13, box(60, 20, 40, 40))],
+        ` rot="${45 * 60000}"`,
+      ),
+    ]),
+  );
+  const before = ["12", "13"].map((id) => read(pres, id));
+  await edit(pres, { type: "ungroupNode", nodeId: "11" }, (deck) => {
+    ["12", "13"].forEach((id, index) => {
+      const { x, y } = read(deck, id);
+      expect(x).toBeCloseTo(before[index].x, 1);
+      expect(y).toBeCloseTo(before[index].y, 1);
+    });
+  });
+});
+
+it("undoes a move in a group that leaves out its child space", async () => {
+  const pres = await open(
+    group(10, box(0, 0, 100, 100), box(0, 0, 100, 100), [
+      shape(11, box(0, 0, 40, 40)),
+      shape(12, box(60, 60, 40, 40)),
+    ]).replace(/<a:chOff[^>]*><a:chExt[^>]*>/, ""),
+  );
+  // Only the slide's own tree has one.
+  expect(readTree(pres).match(/chOff/g)).toHaveLength(1);
+  // `edit` compares the XML after the undo.
+  await edit(
+    pres,
+    { type: "setNodeTransform", nodeId: "11", position: { x: 200, y: 0 } },
+    (deck) => expect(read(deck, "12").x).toBe(60),
+  );
+});
+
+it("moves a grouped shape past a sibling that isn't rendered", async () => {
+  const hidden = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="30" name="Object"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>${xfrm(box(0, 0, 5, 5)).replaceAll("a:xfrm", "p:xfrm")}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"/></a:graphic></p:graphicFrame>`;
+  const pres = await open(
+    group(10, box(0, 0, 50, 50), box(0, 0, 50, 50), [
+      shape(11, box(0, 0, 50, 50)),
+      hidden,
+      shape(12, box(0, 0, 50, 50)),
+    ]),
+  );
+  await edit(
+    pres,
+    { type: "reorderNode", nodeId: "11", order: "forward" },
+    (deck) => expect(outline(deck)).toEqual([["10", "12", "11"]]),
+  );
+});

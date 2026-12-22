@@ -3,6 +3,7 @@ import {
   findNodeOnSlide,
   forgetGroupChildren,
   getIsShapeGroup,
+  getShapeGroupChildren,
   parseGroupChildAt,
   placeNode,
   toChildSpace,
@@ -2192,7 +2193,9 @@ function applyReorderNode(
 
   const isGrouped = parents.length > 0;
   const siblings = isGrouped
-    ? shapesIn(parentElement)
+    ? getShapeGroupChildren(pres, slide, parents[parents.length - 1]).map(
+        shapeElementOf,
+      )
     : slide.nodes.map(shapeElementOf);
   const fromIndex = siblings.indexOf(element);
   const last = siblings.length - 1;
@@ -2394,7 +2397,11 @@ function applyUngroupNode(
     if (!child && framesIn(element).length === 0) continue;
     const placed = child ?? parseBaseProps(new SafeXmlNode(element));
     const { flipH, flipV } = placed;
-    const frame = toParentSpace(space, placed);
+    // Going through the slide is exact where a group further out is stretched unevenly.
+    const frame =
+      parents.length > 0
+        ? toChildSpace(parents[parents.length - 1], toParentSpace(node, placed))
+        : toParentSpace(space, placed);
     const isMirrored = child
       ? child.nodeType !== "table" && child.nodeType !== "chart"
       : element.localName !== "graphicFrame";

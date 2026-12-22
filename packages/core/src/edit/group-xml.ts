@@ -116,12 +116,18 @@ function setPair(
   });
 }
 
-function getOrAppend(xfrm: Element, name: string): Element {
-  const existing = childNamed(xfrm, name);
-  if (existing) return existing;
-  const element = xfrm.ownerDocument.createElementNS(A_NS, `a:${name}`);
+function setChildPair(
+  xfrm: Element,
+  child: string,
+  names: [string, string],
+  values: [number, number],
+): () => void {
+  const existing = childNamed(xfrm, child);
+  if (existing) return setPair(existing, names, values);
+  const element = xfrm.ownerDocument.createElementNS(A_NS, `a:${child}`);
+  setPair(element, names, values);
   insertChild(xfrm, element, null);
-  return element;
+  return () => removeChild(element);
 }
 
 export function writeFrame(shape: Element, frame: NodeFrame): () => void {
@@ -144,13 +150,15 @@ export function writeFrame(shape: Element, frame: NodeFrame): () => void {
   }
   const element = xfrm;
   const undos = [
-    setPair(
-      getOrAppend(element, "off"),
+    setChildPair(
+      element,
+      "off",
       ["x", "y"],
       [pxToEmu(frame.position.x), pxToEmu(frame.position.y)],
     ),
-    setPair(
-      getOrAppend(element, "ext"),
+    setChildPair(
+      element,
+      "ext",
       ["cx", "cy"],
       [pxToEmu(frame.size.w), pxToEmu(frame.size.h)],
     ),
@@ -244,18 +252,20 @@ export function fitGroup(group: Element): () => void {
     flipV: false,
   });
   return undoAll([
-    setPair(
-      getOrAppend(xfrm, "off"),
+    setChildPair(
+      xfrm,
+      "off",
       ["x", "y"],
       [pxToEmu(frame.position.x), pxToEmu(frame.position.y)],
     ),
-    setPair(
-      getOrAppend(xfrm, "ext"),
+    setChildPair(
+      xfrm,
+      "ext",
       ["cx", "cy"],
       [pxToEmu(frame.size.w), pxToEmu(frame.size.h)],
     ),
-    setPair(getOrAppend(xfrm, "chOff"), ["x", "y"], [bounds.x, bounds.y]),
-    setPair(getOrAppend(xfrm, "chExt"), ["cx", "cy"], [bounds.cx, bounds.cy]),
+    setChildPair(xfrm, "chOff", ["x", "y"], [bounds.x, bounds.y]),
+    setChildPair(xfrm, "chExt", ["cx", "cy"], [bounds.cx, bounds.cy]),
   ]);
 }
 
