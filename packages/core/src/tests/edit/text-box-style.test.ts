@@ -60,7 +60,7 @@ async function edit(slide: string, edits: Edit[]) {
   const links = readLinks(pres);
 
   const saved = await writePptx(pres);
-  const reopened = await buildPresentation(
+  const reopened = buildPresentation(
     await readPptx(saved.slice().buffer, { keepSourcePackage: true }),
   );
   expect(readText(reopened)).toBe(text);
@@ -207,7 +207,7 @@ describe("text box", () => {
           `<a:bodyPr anchor="ctr"><a:normAutofit/></a:bodyPr>`,
         ),
       });
-      const pres = await buildPresentation(
+      const pres = buildPresentation(
         await readPptx(buffer, { keepSourcePackage: true }),
       );
       return getTextBoxStyle(pres, pres.slides[0].id, "2");

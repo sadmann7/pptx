@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import type {
+  ActiveTextBoxStyle,
   ActiveTextStyle,
   NodeOrder,
   ParagraphAlign,
@@ -13,7 +14,10 @@ import type {
   TableCellVerticalAlign,
   TableChange,
   TableOptions,
+  TextAutofit,
+  TextBoxStyle,
   TextStyle,
+  TextVerticalAlign,
   UseSelectionResult,
 } from "@diceui/pptx";
 import {
@@ -86,8 +90,13 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@pptx/ui/components/empty";
+import { Input } from "@pptx/ui/components/input";
 import { Kbd, KbdGroup } from "@pptx/ui/components/kbd";
-import { Popover, PopoverContent } from "@pptx/ui/components/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@pptx/ui/components/popover";
 import {
   Presentation,
   PresentationContent,
@@ -145,10 +154,12 @@ import {
   DownloadIcon,
   FolderOpenIcon,
   Grid2x2PlusIcon,
+  HighlighterIcon,
   ImageIcon,
   ItalicIcon,
   LayersIcon,
   LayoutTemplateIcon,
+  LinkIcon,
   ListChevronsUpDownIcon,
   ListIcon,
   ListIndentDecreaseIcon,
@@ -863,6 +874,8 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
     setTextStyle,
     setParagraphStyle,
     changeIndent,
+    textBoxStyle,
+    setTextBoxStyle,
     drawTool,
     startDrawing,
     insertTable,
@@ -1186,6 +1199,18 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
                 value={textStyle.color}
                 onSelect={(color) => onFormat({ color })}
               />
+              <ColorMenu
+                label="Highlight color"
+                icon={HighlighterIcon}
+                value={textStyle.highlight}
+                onSelect={(highlight) => onFormat({ highlight })}
+                noneLabel="No highlight"
+                onNone={() => onFormat({ highlight: null })}
+              />
+              <LinkMenu
+                value={textStyle.link}
+                onChange={(link) => onFormat({ link })}
+              />
               <AlignMenu
                 value={textStyle.align}
                 onSelect={(align) => run(() => setParagraphStyle({ align }))}
@@ -1228,6 +1253,12 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
                 value={textStyle}
                 onSelect={(style) => run(() => setParagraphStyle(style))}
               />
+              {textBoxStyle && (
+                <TextBoxMenu
+                  value={textBoxStyle}
+                  onSelect={(style) => run(() => setTextBoxStyle(style))}
+                />
+              )}
             </>
           )}
 
@@ -1547,12 +1578,12 @@ function TableEditMenu({
   );
 }
 
-const CELL_ALIGNMENTS = [
+const VERTICAL_ALIGNMENTS = [
   { align: "top", label: "Top", icon: AlignVerticalJustifyStartIcon },
   { align: "middle", label: "Middle", icon: AlignVerticalJustifyCenterIcon },
   { align: "bottom", label: "Bottom", icon: AlignVerticalJustifyEndIcon },
 ] as const satisfies readonly {
-  align: TableCellVerticalAlign;
+  align: TextVerticalAlign;
   label: string;
   icon: React.ElementType;
 }[];
@@ -1568,7 +1599,7 @@ function CellAlignMenu({
         <AlignVerticalJustifyCenterIcon />
       </ToolbarMenuTrigger>
       <DropdownMenuContent aria-label="Vertical align" className="w-36">
-        {CELL_ALIGNMENTS.map(({ align, label, icon: Icon }) => (
+        {VERTICAL_ALIGNMENTS.map(({ align, label, icon: Icon }) => (
           <DropdownMenuItem key={align} onClick={() => onSelect(align)}>
             <Icon />
             {label}
@@ -1667,6 +1698,209 @@ function SpacingMenu({
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+const AUTOFITS = [
+  { autofit: "none", label: "Do not autofit" },
+  { autofit: "shrink", label: "Shrink text on overflow" },
+  { autofit: "resize", label: "Resize shape to fit text" },
+] as const satisfies readonly { autofit: TextAutofit; label: string }[];
+
+function TextBoxMenu({
+  value,
+  onSelect,
+}: {
+  value: ActiveTextBoxStyle;
+  onSelect: (style: TextBoxStyle) => void;
+}) {
+  const current =
+    VERTICAL_ALIGNMENTS.find(({ align }) => align === value.verticalAlign) ??
+    VERTICAL_ALIGNMENTS[0];
+  return (
+    <DropdownMenu modal={false}>
+      <ToolbarMenuTrigger label="Vertical align and autofit" chevron>
+        <current.icon />
+      </ToolbarMenuTrigger>
+      <DropdownMenuContent
+        aria-label="Vertical align and autofit"
+        className="w-56"
+      >
+        <DropdownMenuRadioGroup
+          value={value.verticalAlign ?? ""}
+          onValueChange={(verticalAlign) =>
+            onSelect({ verticalAlign: verticalAlign as TextVerticalAlign })
+          }
+        >
+          <DropdownMenuLabel>Vertical align</DropdownMenuLabel>
+          {VERTICAL_ALIGNMENTS.map(({ align, label, icon: Icon }) => (
+            <DropdownMenuRadioItem key={align} value={align}>
+              <Icon />
+              {label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup
+          value={value.autofit ?? ""}
+          onValueChange={(autofit) =>
+            onSelect({ autofit: autofit as TextAutofit })
+          }
+        >
+          <DropdownMenuLabel>Autofit</DropdownMenuLabel>
+          {AUTOFITS.map(({ autofit, label }) => (
+            <DropdownMenuRadioItem key={autofit} value={autofit}>
+              {label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+// Completes what people type, such as "example.com" or "hi@example.com".
+function toLink(text: string): string | null {
+  const address = text.trim();
+  const link = /^(https?:|mailto:)/i.test(address)
+    ? address
+    : /^[^\s@/]+@[^\s@/]+$/.test(address)
+      ? `mailto:${address}`
+      : `https://${address}`;
+  if (!address || /\s/.test(address) || !URL.canParse(link)) return null;
+  return link;
+}
+
+function LinkMenu({
+  value,
+  onChange,
+}: {
+  value: string | null;
+  onChange: (link: string | null) => void;
+}) {
+  const [isOpen, setIsOpen] = React.useState(false);
+  const [text, setText] = React.useState("");
+  const [isInvalid, setIsInvalid] = React.useState(false);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const inputId = React.useId();
+
+  function onOpenChange(open: boolean) {
+    setIsOpen(open);
+    if (!open) return;
+    setText(value?.replace(/^mailto:/, "") ?? "");
+    setIsInvalid(false);
+  }
+
+  const onOpenChangeRef = React.useRef(onOpenChange);
+  React.useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  });
+
+  React.useEffect(() => {
+    // Captured, since the site opens its search with the same keys.
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key.toLowerCase() !== "k" || event.shiftKey || event.altKey)
+        return;
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onOpenChangeRef.current(true);
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  function change(link: string | null) {
+    // The edited text takes focus back only when no field holds it.
+    inputRef.current?.blur();
+    setIsOpen(false);
+    onChange(link);
+  }
+
+  function onSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const link = toLink(text);
+    if (link) change(link);
+    else setIsInvalid(true);
+  }
+
+  return (
+    <Popover open={isOpen} onOpenChange={onOpenChange}>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              render={
+                <ToolbarButton
+                  aria-label="Link"
+                  aria-pressed={value !== null}
+                  render={
+                    <Button
+                      variant={value !== null ? "secondary" : "ghost"}
+                      size="icon-sm"
+                    />
+                  }
+                />
+              }
+            />
+          }
+        >
+          <LinkIcon />
+        </TooltipTrigger>
+        <TooltipContent>
+          Link
+          <Shortcut keys={["mod", "K"]} className="ml-1.5" />
+        </TooltipContent>
+      </Tooltip>
+      <PopoverContent
+        align="start"
+        aria-label="Link"
+        initialFocus={inputRef}
+        finalFocus={() =>
+          document.querySelector<HTMLElement>(
+            "[data-slot=presentation] [contenteditable]:not([contenteditable=false])",
+          ) ?? true
+        }
+      >
+        <form className="flex flex-col gap-2" onSubmit={onSubmit}>
+          <label htmlFor={inputId} className="font-medium">
+            Web or email address
+          </label>
+          <Input
+            ref={inputRef}
+            id={inputId}
+            inputMode="url"
+            autoComplete="off"
+            placeholder="https://example.com"
+            value={text}
+            aria-invalid={isInvalid}
+            aria-describedby={isInvalid ? `${inputId}-error` : undefined}
+            onChange={(event) => {
+              setText(event.target.value);
+              setIsInvalid(false);
+            }}
+          />
+          {isInvalid && (
+            <p id={`${inputId}-error`} className="text-xs text-destructive">
+              Enter an address such as https://example.com.
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => change(null)}
+            >
+              Remove link
+            </Button>
+            <Button type="submit" size="sm">
+              Apply
+            </Button>
+          </div>
+        </form>
+      </PopoverContent>
+    </Popover>
   );
 }
 

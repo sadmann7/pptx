@@ -10,7 +10,10 @@ import type {
   TableCellAddress,
   TableCellRange,
   TableCellStyle,
+  TextAutofit,
+  TextBoxStyle,
   TextStyle,
+  TextVerticalAlign,
 } from "@diceui/pptx-core";
 
 import {
@@ -70,8 +73,17 @@ export interface SelectionSnapshot {
   cell: TableCellAddress | null;
   cellRange: TableCellRange | null;
   textStyle: ActiveTextStyle | null;
+  textBoxStyle: ActiveTextBoxStyle | null;
   drawTool: DrawTool | null;
   isMultiSelect: boolean;
+}
+
+/** How text sits in the selected shapes, as a toolbar shows it. */
+export interface ActiveTextBoxStyle {
+  /** Vertical alignment, or `null` when the selected shapes differ. */
+  verticalAlign: TextVerticalAlign | null;
+  /** How shape and text adapt to each other, or `null` when the selected shapes differ. */
+  autofit: TextAutofit | null;
 }
 
 export interface SelectionController {
@@ -86,6 +98,7 @@ export interface SelectionController {
   setTextStyle: (style: TextStyle) => Promise<void>;
   setParagraphStyle: (style: ParagraphStyle) => Promise<void>;
   changeIndent: (step: 1 | -1) => Promise<void>;
+  setTextBoxStyle: (style: TextBoxStyle) => Promise<void>;
   changeTable: (change: TableChange) => Promise<void>;
   setTableCellStyle: (style: TableCellStyle) => Promise<void>;
   prepareTextHistory: (target: EventTarget | null) => boolean;
@@ -107,6 +120,7 @@ const IDLE_SNAPSHOT: SelectionSnapshot = {
   cell: null,
   cellRange: null,
   textStyle: null,
+  textBoxStyle: null,
   drawTool: null,
   isMultiSelect: false,
 };
@@ -139,6 +153,9 @@ function getIsSameSnapshot(
     a.cellRange?.end.row === b.cellRange?.end.row &&
     a.cellRange?.end.column === b.cellRange?.end.column &&
     getIsSameTextStyle(a.textStyle, b.textStyle) &&
+    a.textBoxStyle?.verticalAlign === b.textBoxStyle?.verticalAlign &&
+    a.textBoxStyle?.autofit === b.textBoxStyle?.autofit &&
+    (a.textBoxStyle === null) === (b.textBoxStyle === null) &&
     a.drawTool?.type === b.drawTool?.type &&
     (a.drawTool?.type !== "shape" ||
       a.drawTool.geometry ===
@@ -207,6 +224,9 @@ export interface UseSelectionResult {
 
   /** Formatting of the edited text in text mode, or of every selected shape's text, or `null` without text. */
   textStyle: ActiveTextStyle | null;
+
+  /** Vertical alignment and autofit of the selected shapes, or `null` without a shape that holds text. */
+  textBoxStyle: ActiveTextBoxStyle | null;
 
   /**
    * The selection's on-screen bounds for anchoring a floating toolbar, or `null` when
@@ -309,7 +329,8 @@ export interface UseSelectionResult {
 
   /**
    * Formats the selected text or the word at the caret in text mode, otherwise all text
-   * in the selected shapes, as one undo step.
+   * in the selected shapes, as one undo step. With a caret, `link` changes the link it is in,
+   * and adds the address as text where there is no word.
    */
   setTextStyle: (style: TextStyle) => Promise<void>;
 
@@ -321,6 +342,9 @@ export interface UseSelectionResult {
    * (`-1`), each from its own level, like Tab and Shift+Tab while editing text.
    */
   changeIndent: (step: 1 | -1) => Promise<void>;
+
+  /** Sets the vertical alignment and autofit of the selected shapes. For table cells, use `setTableCellStyle`. */
+  setTextBoxStyle: (style: TextBoxStyle) => Promise<void>;
 }
 
 function requireController(channel: SelectionChannel): SelectionController {
@@ -400,6 +424,7 @@ export function useSelection(): UseSelectionResult {
     cell: snapshot.slideId === slideId ? snapshot.cell : null,
     cellRange: snapshot.slideId === slideId ? snapshot.cellRange : null,
     textStyle: snapshot.slideId === slideId ? snapshot.textStyle : null,
+    textBoxStyle: snapshot.slideId === slideId ? snapshot.textBoxStyle : null,
     drawTool: snapshot.slideId === slideId ? snapshot.drawTool : null,
     isMultiSelect: snapshot.slideId === slideId && snapshot.isMultiSelect,
     select: React.useCallback(
@@ -518,6 +543,11 @@ export function useSelection(): UseSelectionResult {
     ),
     changeIndent: React.useCallback(
       async (step: 1 | -1) => requireController(channel).changeIndent(step),
+      [channel],
+    ),
+    setTextBoxStyle: React.useCallback(
+      async (style: TextBoxStyle) =>
+        requireController(channel).setTextBoxStyle(style),
       [channel],
     ),
   };

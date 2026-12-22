@@ -30,6 +30,10 @@ export interface ActiveTextStyle {
   fontFamily: string | null;
   /** Font size in points as rendered, or `null` when the selection mixes sizes. */
   fontSize: number | null;
+  /** Hex color behind the text, or `null` when there is none or the selection mixes them. */
+  highlight: string | null;
+  /** Address the text opens, or `null` when there is none, it differs, or it leads to a slide. */
+  link: string | null;
   /** Paragraph alignment, or `null` when the selected paragraphs differ. */
   align: ParagraphAlign | null;
   /** List marker, or `null` when the selected paragraphs differ. */
@@ -217,6 +221,33 @@ export function getDomPoint(
   return [paragraph, paragraph.childNodes.length];
 }
 
+// The link at a caret, across the runs that share it.
+export function expandToLink(
+  paragraph: HTMLElement,
+  offset: number,
+): [start: number, end: number] | null {
+  let position = 0;
+  let span: { href: string; start: number; end: number } | null = null;
+  for (const run of paragraph.querySelectorAll<HTMLElement>(
+    `[${PPTX_ATTRS.run}]`,
+  )) {
+    const href = run.getAttribute("href");
+    const start = position;
+    position += getTextLeaves(paragraph, run).reduce(
+      (length, leaf) => length + getLeafLength(leaf),
+      0,
+    );
+    if (span && href === span.href) {
+      span.end = position;
+      continue;
+    }
+    if (span && offset <= span.end) break;
+    span =
+      href !== null && offset >= start ? { href, start, end: position } : null;
+  }
+  return span && offset <= span.end ? [span.start, span.end] : null;
+}
+
 const WORD_CHARACTER = /[\p{L}\p{N}_'’-]/u;
 
 // PowerPoint formats the word under a collapsed caret.
@@ -298,6 +329,10 @@ export function getActiveTextStyle(
           ?.trim()
           .replace(/^["']|["']$/g, "") || null,
       fontSize: getFontSize(run),
+      highlight: run.style.backgroundColor
+        ? toHexColor(computed.backgroundColor)
+        : null,
+      link: run.getAttribute("href"),
     };
   });
 
@@ -309,6 +344,8 @@ export function getActiveTextStyle(
     color: getShared(styles.map((style) => style.color)),
     fontFamily: getShared(styles.map((style) => style.fontFamily)),
     fontSize: getShared(styles.map((style) => style.fontSize)),
+    highlight: getShared(styles.map((style) => style.highlight)),
+    link: getShared(styles.map((style) => style.link)),
     align: getShared(
       paragraphs.map((paragraph) =>
         toAlign(getComputedStyle(paragraph).textAlign),

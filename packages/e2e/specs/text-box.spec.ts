@@ -1,0 +1,280 @@
+/**
+ * Links, highlight, vertical alignment and autofit. Autofit is fitted by measuring
+ * laid-out text, which happy-dom doesn't do.
+ */
+import { expect, test, type Page } from "@playwright/test";
+
+async function open(page: Page) {
+  await page.goto("/editing.html?file=text-box.pptx");
+  await page.waitForFunction(() => window.__editingReady === true);
+  await expect(page.locator("[data-presentation-selection]")).toBeVisible();
+}
+
+const overlay = (page: Page) => page.locator("[data-presentation-selection]");
+
+async function select(page: Page, nodeId: string) {
+  const box = (await page
+    .locator(`[data-pptx-node-id="${nodeId}"]`)
+    .boundingBox())!;
+  await page.mouse.click(box.x + box.width - 6, box.y + box.height - 6);
+  await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+}
+
+async function edit(page: Page, nodeId: string) {
+  await select(page, nodeId);
+  await page.keyboard.press("Enter");
+  await expect(overlay(page)).toHaveAttribute("data-mode", "text");
+}
+
+async function clickRun(page: Page, nodeId: string, text: string) {
+  const run = page
+    .locator(`[data-pptx-node-id="${nodeId}"] [data-pptx-r]`)
+    .filter({ hasText: text });
+  const box = (await run.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+const readState = (page: Page) =>
+  page
+    .getByTestId("state")
+    .textContent()
+    .then((text) => JSON.parse(text!));
+
+// Each run as its text, followed by its link and highlight.
+const readRuns = (page: Page, nodeId: string) =>
+  page
+    .locator(`[data-pptx-node-id="${nodeId}"] [data-pptx-r]`)
+    .evaluateAll((runs) =>
+      runs.map((run) =>
+        [
+          run.textContent,
+          run.getAttribute("href"),
+          (run as HTMLElement).style.backgroundColor,
+        ]
+          .filter(Boolean)
+          .join("|"),
+      ),
+    );
+
+function readBox(page: Page, nodeId: string) {
+  return page.evaluate((id) => {
+    const node = window
+      .__editStore!.getActiveSlide()!
+      .nodes.find((candidate) => candidate.id === id) as unknown as {
+      position: { x: number; y: number };
+      size: { w: number; h: number };
+      source: { element: Element };
+    };
+    const bodyPr = node.source.element.getElementsByTagName("a:bodyPr")[0];
+    const fit = bodyPr.firstElementChild;
+    return {
+      top: node.position.y,
+      height: node.size.h,
+      bottom: node.position.y + node.size.h,
+      anchor: bodyPr.getAttribute("anchor"),
+      autofit: fit?.localName ?? null,
+      fontScale: Number(fit?.getAttribute("fontScale") ?? 100000) / 1000,
+    };
+  }, nodeId);
+}
+
+const DOCS = "the docs|https://pptx.diceui.com/docs";
+const EXAMPLE = "https://example.com/";
+const PARAGRAPH = "Several words that take up more than one line of the box. ";
+
+test("shows and keeps the links and highlight a deck has", async ({ page }) => {
+  await open(page);
+  await edit(page, "2");
+  await clickRun(page, "2", "the docs");
+  await expect
+    .poll(() => readState(page))
+    .toMatchObject({ link: "https://pptx.diceui.com/docs", highlight: null });
+  await clickRun(page, "2", "this");
+  await expect
+    .poll(() => readState(page))
+    .toMatchObject({ link: null, highlight: "#00FF00" });
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => readRuns(page, "2"))
+    .toEqual(["Read ", DOCS, " and ", "this!|rgb(0, 255, 0)"]);
+});
+
+test("a caret changes the whole link it is in", async ({ page }) => {
+  await open(page);
+  await edit(page, "2");
+  await clickRun(page, "2", "the docs");
+  await page.getByTestId("link").click();
+  await expect
+    .poll(async () => (await readRuns(page, "2"))[1])
+    .toBe(`the docs|${EXAMPLE}`);
+  await page.getByTestId("unlink").click();
+  await expect
+    .poll(async () => (await readRuns(page, "2"))[1])
+    .toBe("the docs");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await readRuns(page, "2"))[1]).toBe(DOCS);
+});
+
+test("links and highlights the word at the caret", async ({ page }) => {
+  await open(page);
+  await edit(page, "4");
+  await clickRun(page, "4", "Stays");
+  await page.getByTestId("link").click();
+  await page.getByTestId("highlight").click();
+  await expect
+    .poll(() => readRuns(page, "4"))
+    .toEqual([`Stays|${EXAMPLE}|rgb(255, 255, 0)`]);
+  await expect
+    .poll(() => readState(page))
+    .toMatchObject({ mode: "text", link: EXAMPLE, highlight: "#FFFF00" });
+});
+
+test("adds the address as text where there is no word", async ({ page }) => {
+  await open(page);
+  await edit(page, "4");
+  await page.keyboard.press("End");
+  await page.keyboard.type(" see ");
+  await page.getByTestId("link").click();
+  await expect
+    .poll(() => readRuns(page, "4"))
+    .toEqual(["Stays see ", `${EXAMPLE}|${EXAMPLE}`]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => readRuns(page, "4")).toEqual(["Stays"]);
+});
+
+test("a box that resizes grows with its text and back", async ({ page }) => {
+  await open(page);
+  await edit(page, "2");
+  const before = await readBox(page, "2");
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(` ${PARAGRAPH.repeat(2)}`);
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () => (await readBox(page, "2")).height)
+    .toBeGreaterThan(before.height * 1.5);
+  const after = await readBox(page, "2");
+  expect(after.top).toBeCloseTo(before.top, 1);
+  const shape = page.locator('[data-pptx-node-id="2"]');
+  const last = (await shape.locator("[data-pptx-p]").last().boundingBox())!;
+  const box = (await shape.boundingBox())!;
+  expect(last.y + last.height).toBeLessThanOrEqual(box.y + box.height);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => readBox(page, "2")).toEqual(before);
+});
+
+test("a text change that keeps its lines leaves the box alone", async ({
+  page,
+}) => {
+  await open(page);
+  await edit(page, "2");
+  const before = await readBox(page, "2");
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () => (await readRuns(page, "2")).at(-1))
+    .toContain("this!");
+  expect(await readBox(page, "2")).toEqual(before);
+});
+
+test("a bottom-aligned box grows upward", async ({ page }) => {
+  await open(page);
+  await select(page, "4");
+  await page.getByTestId("autofit-resize").click();
+  await expect
+    .poll(async () => (await readBox(page, "4")).autofit)
+    .toBe("spAutoFit");
+  const before = await readBox(page, "4");
+  await overlay(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(overlay(page)).toHaveAttribute("data-mode", "text");
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(` ${PARAGRAPH.repeat(2)}`);
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () => (await readBox(page, "4")).height)
+    .toBeGreaterThan(before.height * 1.5);
+  expect((await readBox(page, "4")).bottom).toBeCloseTo(before.bottom, 1);
+});
+
+test("text shrinks to its box and grows back", async ({ page }) => {
+  await open(page);
+  await edit(page, "3");
+  const before = await readBox(page, "3");
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(` ${PARAGRAPH.repeat(2)}`);
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () => (await readBox(page, "3")).fontScale)
+    .toBeLessThan(80);
+  const after = await readBox(page, "3");
+  expect(after.height).toBe(before.height);
+  const shape = page.locator('[data-pptx-node-id="3"]');
+  const text = (await shape.locator("[data-pptx-p]").boundingBox())!;
+  const box = (await shape.boundingBox())!;
+  expect(text.height).toBeLessThanOrEqual(box.height);
+
+  await page.getByTestId("autofit-none").click();
+  await expect
+    .poll(() => readBox(page, "3"))
+    .toMatchObject({ autofit: "noAutofit", fontScale: 100, anchor: "ctr" });
+});
+
+test("sets vertical alignment and autofit while editing", async ({ page }) => {
+  await open(page);
+  await edit(page, "3");
+  await expect
+    .poll(async () => (await readState(page)).textBoxStyle)
+    .toEqual({ verticalAlign: "middle", autofit: "shrink" });
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await page.getByTestId("align-bottom").click();
+  await expect
+    .poll(() => readState(page))
+    .toMatchObject({
+      mode: "text",
+      textBoxStyle: { verticalAlign: "bottom", autofit: "shrink" },
+    });
+  await expect.poll(() => readRuns(page, "3")).toEqual(["Shrinks!"]);
+});
+
+test("shapes with different values show neither", async ({ page }) => {
+  await open(page);
+  await select(page, "3");
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect
+    .poll(async () => (await readState(page)).textBoxStyle)
+    .toEqual({ verticalAlign: null, autofit: null });
+  await page.getByTestId("align-bottom").click();
+  await expect
+    .poll(async () => (await readState(page)).textBoxStyle)
+    .toEqual({ verticalAlign: "bottom", autofit: null });
+});
+
+test("a saved deck reopens with its links and fit", async ({ page }) => {
+  await open(page);
+  await edit(page, "4");
+  await clickRun(page, "4", "Stays");
+  await page.getByTestId("link").click();
+  await expect.poll(() => readRuns(page, "4")).toEqual([`Stays|${EXAMPLE}`]);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("autofit-resize").click();
+  await expect
+    .poll(async () => (await readBox(page, "4")).autofit)
+    .toBe("spAutoFit");
+  const before = await readBox(page, "4");
+  await page.evaluate(async () => {
+    const store = window.__editStore!;
+    const saved = await store.save();
+    await store.load(saved.slice().buffer, { embedFonts: false });
+  });
+  await expect.poll(() => readRuns(page, "4")).toEqual([`Stays|${EXAMPLE}`]);
+  const after = await readBox(page, "4");
+  expect(after.height).toBeCloseTo(before.height, 1);
+  expect(after.autofit).toBe("spAutoFit");
+});

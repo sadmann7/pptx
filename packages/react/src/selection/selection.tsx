@@ -16,11 +16,13 @@ import type {
   TableCellStyle,
   TableNodeData,
   TextRange,
+  TextBoxStyle,
   TextStyle,
 } from "@diceui/pptx-core";
 import {
   copyNodes,
   getParagraphStyles,
+  getTextBoxStyle,
   getTableCellOrigin,
   getTableCellRange,
   MAX_PARAGRAPH_LEVEL,
@@ -38,7 +40,7 @@ import {
 import { useLatestRef } from "../hooks";
 import type { PrimitiveProps } from "../render";
 import { mergeRefs, renderElement } from "../render";
-import type { DrawTool, TableChange } from "./channel";
+import type { ActiveTextBoxStyle, DrawTool, TableChange } from "./channel";
 import {
   getIsControlsEvent,
   getIsControlsTarget,
@@ -78,6 +80,7 @@ import { readCellGrid, writeCellGrid } from "./table-clipboard";
 import type { ActiveTextStyle } from "./text-range";
 import {
   cleanText,
+  expandToLink,
   expandToWord,
   getActiveTextStyle,
   getCellAddress,
@@ -537,9 +540,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     // WebKit sends `beforeinput` for the editor's own commands too.
     const isRunningCommandRef = React.useRef(false);
 
-    const editedWhiteSpaceRef = React.useRef<{
+    const editedStyleRef = React.useRef<{
       element: HTMLElement;
       whiteSpace: string;
+      overflowY: string;
     } | null>(null);
 
     // A bump means SlideImpl replaces the slide DOM, so text mode re-attaches
@@ -781,9 +785,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       // A re-render mid-composition removes the element that would have ended it.
       isComposingRef.current = false;
-      if (editedWhiteSpaceRef.current?.element !== textElement) {
-        const { whiteSpace } = textElement.style;
-        editedWhiteSpaceRef.current = { element: textElement, whiteSpace };
+      if (editedStyleRef.current?.element !== textElement) {
+        const { whiteSpace, overflowY } = textElement.style;
+        editedStyleRef.current = {
+          element: textElement,
+          whiteSpace,
+          overflowY,
+        };
+        // The shape only grows to fit its text once editing ends.
+        textElement.style.overflowY = "visible";
         // Otherwise the browser turns spaces at the edges of a split into non-breaking ones.
         textElement.style.whiteSpace =
           whiteSpace === "nowrap" ? "pre" : "pre-wrap";
@@ -909,9 +919,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       isComposingRef.current = false;
       container.contentEditable = "false";
       container.style.cursor = "";
-      if (editedWhiteSpaceRef.current?.element === container)
-        container.style.whiteSpace = editedWhiteSpaceRef.current.whiteSpace;
-      editedWhiteSpaceRef.current = null;
+      if (editedStyleRef.current?.element === container) {
+        container.style.whiteSpace = editedStyleRef.current.whiteSpace;
+        container.style.overflowY = editedStyleRef.current.overflowY;
+      }
+      editedStyleRef.current = null;
       restoreMarkers(container, markersRef.current, null);
     }
 
@@ -2167,6 +2179,25 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       return readActiveTextStyle(runs, paragraphs);
     }
 
+    function readTextBoxStyle(): ActiveTextBoxStyle | null {
+      if (!presentation || !slideId) return null;
+      const styles = selectedNodesRef.current
+        .filter((node) => getTextBody(node) && nodeHasText(node.id))
+        .map((node) => getTextBoxStyle(presentation, slideId, node.id));
+      if (styles.length === 0) return null;
+      const [{ verticalAlign, autofit }] = styles;
+      return {
+        verticalAlign: styles.every(
+          (style) => style.verticalAlign === verticalAlign,
+        )
+          ? verticalAlign
+          : null,
+        autofit: styles.every((style) => style.autofit === autofit)
+          ? autofit
+          : null,
+      };
+    }
+
     const selectionChannel = getSelectionChannel(store);
 
     function publishSelection(): void {
@@ -2181,6 +2212,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             : null,
         cellRange: getCellRange(),
         textStyle: readTextStyle(),
+        textBoxStyle: readTextBoxStyle(),
         drawTool,
         isMultiSelect,
       });
@@ -2364,7 +2396,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       style: TextStyle | ParagraphStyle,
     ): Promise<void> {
       if (!slideId) return;
-      await formatText(kind, (nodeId, cell, range) => [
+      const link = kind === "text" ? (style as TextStyle).link : undefined;
+      const toOperations = (
+        nodeId: string,
+        cell?: TableCellAddress,
+        range?: TextRange,
+      ): EditOperation[] => [
         kind === "text"
           ? {
               type: "setTextStyle",
@@ -2382,7 +2419,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
               style: style as ParagraphStyle,
               range,
             },
-      ]);
+      ];
+      await formatText(kind, toOperations, link);
+    }
+
+    async function applyTextBoxStyle(style: TextBoxStyle): Promise<void> {
+      if (!slideId) return;
+      await formatText("paragraph", (nodeId, cell) =>
+        cell ? [] : [{ type: "setTextBoxStyle", slideId, nodeId, style }],
+      );
     }
 
     function toggleList(list: ParagraphList): void {
@@ -2432,6 +2477,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         range?: TextRange,
         readBack?: SetTextBodyParagraph[],
       ) => EditOperation[],
+      link?: string | null,
     ): Promise<void> {
       if (!slide || !slideId) return;
       const current = stateRef.current;
@@ -2459,12 +2505,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const node = slide.nodes.find((n) => n.id === nodeId);
       if (!container || !node || replacedTextRef.current === container) return;
 
-      const readBack = readBackTextBody(container);
-      const changed = textBodyChanged(node, readBack, cell);
+      let readBack = readBackTextBody(container);
+      let changed = textBodyChanged(node, readBack, cell);
       const domRange = getEditingDomRange(container);
       const pending = pendingRestoreRef.current;
       // Text that has just been replaced has no caret yet, only the one it will get.
-      const caretRange = domRange
+      let caretRange = domRange
         ? getTextRange(container, domRange)
         : pending?.nodeId === nodeId && getIsSameCell(pending.cell, cell)
           ? pending.range
@@ -2483,13 +2529,26 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const { paragraphIndex, offset } = range.start;
         const paragraph = getParagraphElements(container)[paragraphIndex];
         const text = paragraph ? getParagraphText(paragraph) : "";
-        if (text.length > 0) {
-          const word = expandToWord(text, offset);
-          if (!word) return;
+        const word =
+          (link !== undefined && paragraph
+            ? expandToLink(paragraph, offset)
+            : null) ?? expandToWord(text, offset);
+        if (word) {
           range = {
             start: { paragraphIndex, offset: word[0] },
             end: { paragraphIndex, offset: word[1] },
           };
+        } else if (link) {
+          const { start } = range;
+          const inserted = replaceTextRange(readBack, range, [
+            link.replace(/^mailto:/, ""),
+          ]);
+          readBack = inserted.paragraphs;
+          changed = true;
+          range = { start, end: inserted.caret };
+          caretRange = { start: inserted.caret, end: inserted.caret };
+        } else if (text.length > 0) {
+          return;
         }
       }
 
@@ -2884,6 +2943,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const duplicateSelectionRef = useLatestRef(duplicateSelection);
     const deleteSelectionRef = useLatestRef(deleteSelection);
     const reorderSelectionRef = useLatestRef(reorderSelection);
+    const applyTextBoxStyleRef = useLatestRef(applyTextBoxStyle);
     const applyFormatRef = useLatestRef(applyFormat);
     const changeIndentRef = useLatestRef(changeIndent);
     const toggleListRef = useLatestRef(toggleList);
@@ -2910,6 +2970,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           setParagraphStyle: (style) =>
             applyFormatRef.current("paragraph", style),
           changeIndent: (step) => changeIndentRef.current(step),
+          setTextBoxStyle: (style) => applyTextBoxStyleRef.current(style),
           changeTable: (change) => changeTableRef.current(change),
           setTableCellStyle: (style) => applyCellStyleRef.current(style),
           prepareTextHistory: (target) => prepareTextHistoryRef.current(target),
@@ -2926,6 +2987,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         deleteSelectionRef,
         reorderSelectionRef,
         applyFormatRef,
+        applyTextBoxStyleRef,
         changeIndentRef,
         prepareTextHistoryRef,
         getSelectionRectRef,
