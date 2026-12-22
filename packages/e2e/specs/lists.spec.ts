@@ -777,23 +777,35 @@ async function setSpacedFont(page: Page, characters?: [number, number]) {
   }, characters);
 }
 
-test("line spacing follows a font that loads after the slide", async ({
-  page,
-}) => {
-  await open(page);
-  await setSpacedFont(page);
-  const paragraph = page
-    .locator('[data-pptx-node-id="3"] [data-pptx-p]')
-    .first();
-  const readLineHeight = () =>
-    paragraph.evaluate((element) => Number(element.style.lineHeight));
-  const fallback = await readLineHeight();
-  expect(fallback).toBeGreaterThan(1.5);
-  expect(fallback).toBeLessThan(2.2);
+for (const isBodyReplaced of [false, true]) {
+  test(`line spacing follows a font that loads after the slide${isBodyReplaced ? " and a new page body" : ""}`, async ({
+    page,
+  }) => {
+    await open(page);
+    await setSpacedFont(page);
+    const paragraph = page
+      .locator('[data-pptx-node-id="3"] [data-pptx-p]')
+      .first();
+    const readLineHeight = () =>
+      paragraph.evaluate((element) => Number(element.style.lineHeight));
+    const fallback = await readLineHeight();
+    expect(fallback).toBeGreaterThan(1.5);
+    expect(fallback).toBeLessThan(2.2);
 
-  await addTallFont(page);
-  await expect.poll(readLineHeight).toBeCloseTo(2.4, 1);
-});
+    if (isBodyReplaced) {
+      // As routers do that swap the body and keep an element of it.
+      await paragraph.evaluate((element) => {
+        let root: HTMLElement = element;
+        while (root.parentElement !== document.body) root = root.parentElement!;
+        const body = document.createElement("body");
+        body.append(root);
+        document.body.replaceWith(body);
+      });
+    }
+    await addTallFont(page);
+    await expect.poll(readLineHeight).toBeCloseTo(2.4, 1);
+  });
+}
 
 for (const isHidden of [false, true]) {
   test(`text fits its box again when a font loads after the slide${isHidden ? " while it's hidden" : ""}`, async ({
