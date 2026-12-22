@@ -134,7 +134,7 @@ interface SlideImplProps extends React.ComponentProps<"div"> {
   zoom: number;
   // A change forces a fresh render.
   revision: number;
-  // Unchanged by edits that only move nodes.
+  // Unchanged by edits that only move or turn nodes.
   contentRevision: number;
   onNodeError?: (nodeId: string, error: unknown) => void;
 }

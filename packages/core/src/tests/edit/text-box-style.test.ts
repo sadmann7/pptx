@@ -192,6 +192,43 @@ describe("links and highlight", () => {
     expect(retyped.links).toEqual([]);
   });
 
+  it("brings a dropped address back with undo", async () => {
+    const pres = await open(shape());
+    const slideId = pres.slides[0].id;
+    const setLink = (link: string | null) =>
+      applyEdit(pres, {
+        type: "setTextStyle",
+        slideId,
+        nodeId: "2",
+        style: { link },
+      });
+    const first = [["https://one.example", "External"]];
+    await setLink("https://one.example");
+    for (const link of ["https://two.example", null]) {
+      const { undo } = await setLink(link);
+      expect(readLinks(pres)).not.toEqual(first);
+      undo();
+      expect(readLinks(pres)).toEqual(first);
+      const saved = await writePptx(pres);
+      const reopened = buildPresentation(
+        await readPptx(saved.slice().buffer, { keepSourcePackage: true }),
+      );
+      expect(readLinks(reopened)).toEqual(first);
+      expect(readText(reopened)).toBe(readText(pres));
+    }
+  });
+
+  it("takes the link off the end of the paragraph too", async () => {
+    const { text } = await edit(
+      shape(
+        undefined,
+        `${RUN}<a:endParaRPr lang="en-US"><a:hlinkClick r:id=""/></a:endParaRPr>`,
+      ),
+      [{ type: "setTextStyle", style: { link: null } }],
+    );
+    expect(text).not.toContain("hlinkClick");
+  });
+
   it("keeps an address the shape itself links to", async () => {
     const pres = await open(shape());
     const slide = pres.slides[0];

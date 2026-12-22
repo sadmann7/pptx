@@ -1590,8 +1590,10 @@ function styleParagraph(
   style: RunStyle,
   whole: boolean,
 ): void {
-  // The paragraph mark can't be a link.
-  const { link: _, ...markStyle } = style;
+  // The paragraph mark can't become a link, but some decks give it one.
+  const { link, ...rest } = style;
+  const markStyle: RunStyle =
+    link === undefined ? rest : { ...rest, link: null };
   let position = 0;
   let hasRuns = false;
 
