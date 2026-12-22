@@ -168,6 +168,8 @@ export interface SetTextBodyRun {
    * paragraph's first run.
    */
   sourceRun?: [number, number];
+  /** Set to `null` to leave out the link copied from the source run. */
+  link?: null;
 }
 
 /** A caret position inside a text body: a paragraph and a character offset in it. */
@@ -542,7 +544,7 @@ export async function applyEdit(
   const fit = target && measureTextFit(presentation, ...target);
   const result = await applyOperation(presentation, op);
   if (!sourcePackage || !dirtyPaths) return result;
-  const undoRefit = target && refitText(presentation, op, target, fit);
+  const undoRefit = target && refitText(presentation, target, fit);
 
   return {
     ...result,
@@ -582,15 +584,12 @@ function findFitTarget(
 // opening a file doesn't.
 function refitText(
   pres: PresentationData,
-  op: EditOperation,
   [slide, shape]: FitTarget,
   before: TextFit | null,
 ): (() => void) | null {
   const after = measureTextFit(pres, slide, shape);
   if (!after) return null;
-  const isRequested =
-    op.type === "setTextBoxStyle" && Boolean(op.style.autofit);
-  if (!isRequested && !getIsFitStale(before, after)) return null;
+  if (!getIsFitStale(before, after)) return null;
 
   if (after.autofit === "resize") {
     const transform = getResizedTransform(shape, after);
@@ -1010,6 +1009,10 @@ function applySetTextBody(
         rPrElement =
           resolveDefaultRPr(opPara.sourceParagraphIndex) ??
           endParaRPrAsRPr(opPara.sourceParagraphIndex);
+      }
+      if (rPrElement && opRun.link === null) {
+        rPrElement = rPrElement.cloneNode(true) as Element;
+        childNamed(rPrElement, "hlinkClick")?.remove();
       }
 
       if (opRun.text === "\n") {

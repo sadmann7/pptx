@@ -445,12 +445,32 @@ export function readBackTextBody(
   return paragraphs;
 }
 
+const UNLINKED_ATTRIBUTE = "data-presentation-unlinked";
+
+// Typing next to a link continues its formatting, but not the link.
+export function cloneRunTemplate(template: HTMLElement): HTMLElement {
+  if (!(template instanceof HTMLAnchorElement))
+    return template.cloneNode(false) as HTMLElement;
+  const span = document.createElement("span");
+  span.style.cssText = template.style.cssText;
+  span.style.removeProperty("color");
+  span.style.removeProperty("text-decoration");
+  span.setAttribute(
+    PPTX_ATTRS.run,
+    template.getAttribute(PPTX_ATTRS.run) ?? "0",
+  );
+  span.setAttribute(UNLINKED_ATTRIBUTE, "");
+  return span;
+}
+
 function readRunsFromParagraphElement(
   paragraphDiv: HTMLElement,
   defaultSourceParagraph: number,
 ): SetTextBodyParagraph["runs"] {
   const runs: SetTextBodyParagraph["runs"] = [];
   let lastSourceRun: [number, number] | undefined;
+  // Browsers put what is typed at the end of a link after it.
+  let afterLink: { link?: null } = {};
 
   for (const child of Array.from(paragraphDiv.childNodes)) {
     if (
@@ -467,29 +487,36 @@ function readRunsFromParagraphElement(
       const runIndex = Number(child.dataset[PPTX_DATASET.run]);
       const sourceRun: [number, number] = [defaultSourceParagraph, runIndex];
       lastSourceRun = sourceRun;
+      afterLink = child instanceof HTMLAnchorElement ? { link: null } : {};
+      const unlinked = child.hasAttribute(UNLINKED_ATTRIBUTE)
+        ? { link: null }
+        : {};
       let text = "";
       for (const leaf of getTextLeaves(paragraphDiv, child)) {
         if (leaf instanceof HTMLBRElement) {
-          if (text) runs.push({ text, sourceRun });
-          runs.push({ text: "\n", sourceRun });
+          if (text) runs.push({ text, sourceRun, ...unlinked });
+          runs.push({ text: "\n", sourceRun, ...unlinked });
           text = "";
         } else {
-          text += cleanText(leaf.data);
+          // Firefox types the first space here as a non-breaking one.
+          text += child.hasAttribute(UNLINKED_ATTRIBUTE)
+            ? cleanText(leaf.data).replace(/\u00a0/g, " ")
+            : cleanText(leaf.data);
         }
       }
-      if (text) runs.push({ text, sourceRun });
+      if (text) runs.push({ text, sourceRun, ...unlinked });
     } else if (child instanceof HTMLBRElement) {
       if (isRenderedBreak(child, paragraphDiv))
-        runs.push({ text: "\n", sourceRun: lastSourceRun });
+        runs.push({ text: "\n", sourceRun: lastSourceRun, ...afterLink });
     } else if (child.nodeType === Node.TEXT_NODE) {
       const text = cleanText(child.textContent);
       if (text.length > 0) {
-        runs.push({ text, sourceRun: lastSourceRun });
+        runs.push({ text, sourceRun: lastSourceRun, ...afterLink });
       }
     } else if (child instanceof HTMLElement) {
       const text = cleanText(child.textContent);
       if (text.length > 0) {
-        runs.push({ text, sourceRun: lastSourceRun });
+        runs.push({ text, sourceRun: lastSourceRun, ...afterLink });
       }
     }
   }

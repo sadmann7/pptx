@@ -80,6 +80,7 @@ import { readCellGrid, writeCellGrid } from "./table-clipboard";
 import type { ActiveTextStyle } from "./text-range";
 import {
   cleanText,
+  cloneRunTemplate,
   expandToLink,
   expandToWord,
   getActiveTextStyle,
@@ -1227,7 +1228,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       const template = runTemplateFor(nodeId);
       const span = template
-        ? (template.cloneNode(false) as HTMLElement)
+        ? cloneRunTemplate(template)
         : document.createElement("span");
       span.appendChild(textNode);
       if (anchorElement?.closest(`[${PPTX_ATTRS.paragraph}]`)) {
@@ -1362,7 +1363,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const template = runTemplateFor(nodeId);
       if (!template) return;
 
-      const span = template.cloneNode(false) as HTMLElement;
+      const span = cloneRunTemplate(template);
       const offset = selection.anchorOffset;
       // Moving the same text node keeps the caret offset valid.
       anchor.parentNode?.insertBefore(span, anchor);
@@ -3025,6 +3026,23 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     React.useLayoutEffect(() => {
       if (!isTextMode) return;
 
+      // Focus coming back from a menu or popover would put the caret at the start.
+      function onDocFocusIn(event: FocusEvent): void {
+        const currentState = stateRef.current;
+        const saved = savedRangeRef.current;
+        if (currentState.mode !== "text" || !saved) return;
+        const container = currentState.editingElement;
+        if (
+          event.target !== container ||
+          !container.contains(saved.startContainer) ||
+          !container.contains(saved.endContainer)
+        )
+          return;
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(saved.cloneRange());
+      }
+
       function onSelectionChange(): void {
         const currentState = stateRef.current;
         if (currentState.mode !== "text") return;
@@ -3043,9 +3061,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         publishSelectionRef.current();
       }
 
+      document.addEventListener("focusin", onDocFocusIn);
       document.addEventListener("selectionchange", onSelectionChange);
-      return () =>
+      return () => {
+        document.removeEventListener("focusin", onDocFocusIn);
         document.removeEventListener("selectionchange", onSelectionChange);
+      };
     }, [isTextMode, stateRef, publishSelectionRef, syncMarkersRef]);
 
     // In text mode the overlay has pointerEvents: none, so clicks outside and

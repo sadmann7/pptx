@@ -278,3 +278,66 @@ test("a saved deck reopens with its links and fit", async ({ page }) => {
   expect(after.height).toBeCloseTo(before.height, 1);
   expect(after.autofit).toBe("spAutoFit");
 });
+
+test("keeps typing after a link out of it", async ({ page }) => {
+  await open(page);
+  await edit(page, "2");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Site");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.getByTestId("link").click();
+  await expect
+    .poll(() => readState(page).then(({ link }) => link))
+    .toBe(EXAMPLE);
+  await page.keyboard.press("End");
+  await page.keyboard.type(" and");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("more");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => readRuns(page, "2"))
+    .toEqual([`Site|${EXAMPLE}`, " and", "more"]);
+});
+
+test("puts the selection back when focus returns to the text", async ({
+  page,
+}) => {
+  await open(page);
+  await edit(page, "4");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  const text = () =>
+    page
+      .locator('[data-pptx-node-id="4"] [data-pptx-p]')
+      .last()
+      .textContent()
+      .then((value) => value!.trim());
+  const before = await text();
+  await expect
+    .poll(() => page.evaluate(() => getSelection()!.toString()))
+    .toHaveLength(2);
+  await page.getByTestId("link").focus();
+  await page.locator("[contenteditable]").focus();
+  await page.keyboard.type("W");
+  await expect.poll(text).toBe(`${before.slice(0, -2)}W`);
+});
+
+test("keeps the saved scale of text that already shrinks", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const node = window
+      .__editStore!.getActiveSlide()!
+      .nodes.find(({ id }) => id === "3") as unknown as {
+      source: { element: Element };
+    };
+    const fit = node.source.element.getElementsByTagName("a:normAutofit")[0];
+    fit.setAttribute("fontScale", "55000");
+  });
+  await select(page, "3");
+  await page.getByTestId("autofit-shrink").click();
+  await page.getByTestId("align-bottom").click();
+  await expect
+    .poll(() => readBox(page, "3"))
+    .toMatchObject({ anchor: "b", fontScale: 55 });
+});
