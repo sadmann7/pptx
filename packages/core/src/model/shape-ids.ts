@@ -17,16 +17,18 @@ function idElementOf(shape: Element): Element | undefined {
   );
 }
 
-// A repeated group's connectors join its own shapes, not the ones it repeats.
+// A connector joins the shapes of the closest group that has them, not ones that repeat them.
 function repointConnectors(
   group: Element,
-  renames: ReadonlyMap<string, string>,
+  newIds: ReadonlyMap<string, string>,
+  settled: Set<Element>,
 ): void {
-  if (renames.size === 0) return;
   for (const name of ["stCxn", "endCxn"]) {
     for (const end of Array.from(group.getElementsByTagNameNS("*", name))) {
-      const id = renames.get(end.getAttribute("id") ?? "");
-      if (id) end.setAttribute("id", id);
+      const id = newIds.get(end.getAttribute("id") ?? "");
+      if (!id || settled.has(end)) continue;
+      end.setAttribute("id", id);
+      settled.add(end);
     }
   }
 }
@@ -50,21 +52,27 @@ export function makeShapeIdsUnique(slide: SafeXmlNode): void {
     return String(nextId++);
   };
 
-  // `shared` carries new ids between versions of the same shapes. `renames` collects those
-  // given out inside the closest group.
+  const settledEnds = new Set<Element>();
+
+  // `shared` carries new ids between versions of the same shapes. Returns the id each shape
+  // ends up with, by the one it had.
   const visit = (
     parent: Element,
     ids: Set<string>,
-    renames: Map<string, string>,
     shared?: Map<string, string>,
-  ) => {
+  ): Map<string, string> => {
+    const newIds = new Map<string, string>();
+    const addNewId = (id: string, newId: string) => {
+      if (!newIds.has(id)) newIds.set(id, newId);
+    };
     for (const child of parent.children) {
       if (child.localName === "AlternateContent") {
         const before = new Set(ids);
         const branchIds = new Map(shared);
         for (const branch of child.children) {
           const own = new Set(before);
-          visit(branch, own, renames, branchIds);
+          for (const [id, newId] of visit(branch, own, branchIds))
+            addNewId(id, newId);
           for (const id of own) ids.add(id);
         }
         continue;
@@ -72,22 +80,24 @@ export function makeShapeIdsUnique(slide: SafeXmlNode): void {
       if (!SHAPE_NAMES.has(child.localName)) continue;
       const element = idElementOf(child);
       const id = element?.getAttribute("id");
-      if (element && id && ids.has(id)) {
-        const known = shared?.get(id);
-        const unique = known && !ids.has(known) ? known : createId();
-        shared?.set(id, unique);
-        renames.set(id, unique);
-        element.setAttribute("id", unique);
-        ids.add(unique);
-      } else if (id) {
-        ids.add(id);
+      if (element && id) {
+        let newId = id;
+        if (ids.has(id)) {
+          const known = shared?.get(id);
+          newId = known && !ids.has(known) ? known : createId();
+          shared?.set(id, newId);
+          element.setAttribute("id", newId);
+        }
+        ids.add(newId);
+        addNewId(id, newId);
       }
       if (child.localName === "grpSp") {
-        const inner = new Map<string, string>();
-        visit(child, ids, inner, shared);
-        repointConnectors(child, inner);
+        const inner = visit(child, ids, shared);
+        repointConnectors(child, inner, settledEnds);
+        for (const [innerId, newId] of inner) addNewId(innerId, newId);
       }
     }
+    return newIds;
   };
-  visit(spTree, new Set(), new Map());
+  visit(spTree, new Set());
 }

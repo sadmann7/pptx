@@ -60,29 +60,30 @@ function getHasTarget(
   return shapeIds.has(element.getAttribute("spid") ?? "");
 }
 
-// The groups of effects a click plays one after another, each delayed by those before it.
-function startDelays(step: Element): Element[] {
-  const effectGroups = descendantsIn(step, new Set(["par"])).filter(
-    (group) => timeNodeAround(group) === step,
-  );
-  return effectGroups.flatMap(
-    (group) => descendantsIn(group, new Set(["cond"]))[0] ?? [],
-  );
+// The groups of effects a step plays one after another. Each waits for those before it.
+function effectGroupsIn(step: Element) {
+  return descendantsIn(step, new Set(["par"])).flatMap((group) => {
+    const condition =
+      timeNodeAround(group) === step
+        ? descendantsIn(group, new Set(["cond"]))[0]
+        : undefined;
+    const delay = Number(condition?.getAttribute("delay"));
+    return condition && Number.isFinite(delay)
+      ? [{ group, condition, delay }]
+      : [];
+  });
 }
 
-const delayOf = (condition: Element | undefined): number =>
-  Number(condition?.getAttribute("delay")) || 0;
-
-// What played after or along with a removed effect still waits for its click.
-function startWithClick(step: Element, firstDelay: number): void {
-  const first = firstEffectIn(step);
-  if (first?.getAttribute("nodeType") === "clickEffect") return;
-  first?.setAttribute("nodeType", "clickEffect");
-  const conditions = startDelays(step);
-  const shift = delayOf(conditions[0]) - firstDelay;
-  if (shift <= 0) return;
-  for (const condition of conditions)
-    condition.setAttribute("delay", String(delayOf(condition) - shift));
+function closeGaps(
+  timing: Element,
+  effectGroups: ReturnType<typeof effectGroupsIn>,
+): void {
+  let gap = 0;
+  for (const [index, { group, condition, delay }] of effectGroups.entries()) {
+    if (!timing.contains(group))
+      gap += (effectGroups[index + 1]?.delay ?? delay) - delay;
+    else if (gap > 0) condition.setAttribute("delay", String(delay - gap));
+  }
 }
 
 function getHasEffect(timing: Element, build: Element): boolean {
@@ -97,10 +98,16 @@ function getHasEffect(timing: Element, build: Element): boolean {
 }
 
 function pruneTiming(timing: Element, shapeIds: ReadonlySet<string>): void {
-  const clickSteps = descendantsIn(timing, new Set(["par"])).flatMap((step) =>
-    timeNodeAround(step)?.localName === "seq" &&
-    firstEffectIn(step)?.getAttribute("nodeType") === "clickEffect"
-      ? [{ step, firstDelay: delayOf(startDelays(step)[0]) }]
+  const steps = descendantsIn(timing, new Set(["par"])).flatMap((step) =>
+    timeNodeAround(step)?.localName === "seq"
+      ? [
+          {
+            step,
+            isClick:
+              firstEffectIn(step)?.getAttribute("nodeType") === "clickEffect",
+            effectGroups: effectGroupsIn(step),
+          },
+        ]
       : [],
   );
   const list = childNamed(timing, "bldLst");
@@ -114,8 +121,11 @@ function pruneTiming(timing: Element, shapeIds: ReadonlySet<string>): void {
     const node = timeNodeAround(target);
     if (node) removeTimeNode(node);
   }
-  for (const { step, firstDelay } of clickSteps) {
-    if (timing.contains(step)) startWithClick(step, firstDelay);
+  for (const { step, isClick, effectGroups } of steps) {
+    if (!timing.contains(step)) continue;
+    // What played after or along with a removed effect still waits for its click.
+    if (isClick) firstEffectIn(step)?.setAttribute("nodeType", "clickEffect");
+    closeGaps(timing, effectGroups);
   }
 
   if (!list) return;

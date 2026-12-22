@@ -665,6 +665,37 @@ describe("shape ids", () => {
     expect(ends.map(([, id]) => id)).toEqual(["5", "6", "9", "10"]);
   });
 
+  it("keep connectors on the closest shape that had their id", async () => {
+    const line = `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="7" name="Line"/><p:cNvCxnSpPr><a:stCxn id="5" idx="0"/><a:endCxn id="6" idx="0"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(box(0, 0, 30, 10))}</p:spPr></p:cxnSp>`;
+    const area = box(0, 0, 90, 30);
+    const [five, six] = [5, 6].map((id) => shape(id, box(id * 5, 0, 10, 10)));
+    const readEnds = async (...shapes: string[]) =>
+      [
+        ...readTree(await open(...shapes)).matchAll(
+          /<a:(?:st|end)Cxn id="(\d+)"/g,
+        ),
+      ].map(([, id]) => id);
+    expect(
+      await readEnds(group(4, area, area, [five, six, line, five])),
+    ).toEqual(["5", "6"]);
+    expect(
+      await readEnds(
+        group(4, area, area, [group(8, area, area, [five, six, line]), five]),
+      ),
+    ).toEqual(["5", "6"]);
+    const nested = group(4, area, area, [
+      group(8, area, area, [five]),
+      six,
+      line,
+    ]);
+    const pres = await open(nested, nested);
+    expect(outline(pres)).toEqual([
+      ["4", ["8", "5"], "6", "7"],
+      ["9", ["10", "11"], "12", "13"],
+    ]);
+    expect(await readEnds(nested, nested)).toEqual(["5", "6", "11", "12"]);
+  });
+
   it("stay shared between a choice and its fallback", async () => {
     const versions = (id: number, x: number) =>
       `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="p14">${shape(id, box(x, 0, 10, 10))}</mc:Choice><mc:Fallback>${shape(id, box(x, 0, 10, 10))}</mc:Fallback></mc:AlternateContent>`;
@@ -803,7 +834,7 @@ describe("animations", () => {
       expect(readSteps(deck)).toEqual([
         "0",
         "clickEffect",
-        "1000",
+        "500",
         "afterEffect",
       ]),
     );
