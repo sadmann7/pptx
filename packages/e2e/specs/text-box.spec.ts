@@ -13,9 +13,9 @@ async function open(page: Page) {
 const overlay = (page: Page) => page.locator("[data-presentation-selection]");
 
 async function select(page: Page, nodeId: string) {
-  const box = (await page
-    .locator(`[data-pptx-node-id="${nodeId}"]`)
-    .boundingBox())!;
+  const node = page.locator(`[data-pptx-node-id="${nodeId}"]`);
+  await node.scrollIntoViewIfNeeded();
+  const box = (await node.boundingBox())!;
   await page.mouse.click(box.x + box.width - 6, box.y + box.height - 6);
   await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
 }

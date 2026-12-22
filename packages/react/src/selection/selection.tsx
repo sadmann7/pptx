@@ -3055,32 +3055,39 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         selection?.addRange(saved.cloneRange());
       }
 
+      // `selectionchange` runs late, so focus can leave before it has.
+      function saveRange(): void {
+        const currentState = stateRef.current;
+        const selection = window.getSelection();
+        if (currentState.mode !== "text" || !selection?.rangeCount) return;
+        const range = selection.getRangeAt(0);
+        const container = currentState.editingElement;
+        if (
+          container.contains(range.startContainer) &&
+          container.contains(range.endContainer)
+        )
+          savedRangeRef.current = range.cloneRange();
+      }
+
       function onSelectionChange(): void {
         const currentState = stateRef.current;
         if (currentState.mode !== "text") return;
-        const selection = window.getSelection();
-        if (selection && selection.rangeCount > 0) {
-          const range = selection.getRangeAt(0);
-          const container = currentState.editingElement;
-          if (
-            container.contains(range.startContainer) &&
-            container.contains(range.endContainer)
-          ) {
-            savedRangeRef.current = range.cloneRange();
-          }
-          syncMarkersRef.current(container);
-        }
+        saveRange();
+        if (window.getSelection()?.rangeCount)
+          syncMarkersRef.current(currentState.editingElement);
         publishSelectionRef.current();
       }
 
       document.addEventListener("mousedown", onDocMouseDown, true);
       document.addEventListener("mouseup", onDocMouseUp, true);
       document.addEventListener("focusin", onDocFocusIn);
+      document.addEventListener("focusout", saveRange);
       document.addEventListener("selectionchange", onSelectionChange);
       return () => {
         document.removeEventListener("mousedown", onDocMouseDown, true);
         document.removeEventListener("mouseup", onDocMouseUp, true);
         document.removeEventListener("focusin", onDocFocusIn);
+        document.removeEventListener("focusout", saveRange);
         document.removeEventListener("selectionchange", onSelectionChange);
       };
     }, [isTextMode, stateRef, publishSelectionRef, syncMarkersRef]);
