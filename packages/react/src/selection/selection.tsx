@@ -331,6 +331,7 @@ const LIST_KEYS: Record<string, ParagraphList | undefined> = {
 };
 
 const MAX_TYPED_LINES = 20;
+const ESCAPE = "\x1b";
 const MIN_TABLE_TRACK = 12;
 const TABLE_BORDER_SIZE = 8;
 const TABLE_EDGE_SIZE = 5;
@@ -527,6 +528,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     // Keys typed while a re-render has replaced the text being edited, and focus
     // has nowhere to go; they're typed in once editing resumes.
     const heldKeysRef = React.useRef("");
+    // Text an edit has split or joined, until the render that replaces it.
+    const replacedTextRef = React.useRef<HTMLElement | null>(null);
 
     // Changing the markers during an IME composition would cut it off.
     const isComposingRef = React.useRef(false);
@@ -968,15 +971,23 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           range: { start: caret, end: caret },
           focus: true,
         };
-        settleTyping(current);
-        commitEdit(() =>
-          store.edit({
-            type: "setTextBody",
-            slideId,
-            nodeId: current.nodeId,
-            cell: current.cell,
-            paragraphs,
-          }),
+        replacedTextRef.current = current.editingElement;
+        commitEdit(
+          () =>
+            store.edit({
+              type: "setTextBody",
+              slideId,
+              nodeId: current.nodeId,
+              cell: current.cell,
+              paragraphs,
+            }),
+          () => {
+            pendingRestoreRef.current = null;
+            replacedTextRef.current = null;
+            const keys = heldKeysRef.current;
+            heldKeysRef.current = "";
+            typeHeldKeys(current, keys);
+          },
         );
         return true;
       }
@@ -1007,6 +1018,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     ): void {
       for (let index = 0; index < keys.length; index++) {
         const key = keys[index];
+        if (key === ESCAPE) {
+          doExitTextMode(current);
+          return;
+        }
         if (key !== "\n" && key !== "\v") {
           document.execCommand("insertText", false, key);
         } else if (insertBreak(current, key === "\v")) {
@@ -1400,6 +1415,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         ? placeholderPromptOf(shapeElement)
         : null;
       if (placeholderPrompt) placeholderPrompt.style.display = "";
+      if (replacedTextRef.current === editingElement) return;
 
       const node = slide!.nodes.find((node) => node.id === nodeId);
       if (!node) return;
@@ -1760,7 +1776,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     ): boolean {
       const node = slide?.nodes.find((n) => n.id === current.nodeId);
       const entry = entryTextRef.current;
-      if (!node || !slideId || entry?.element !== current.editingElement)
+      if (
+        !node ||
+        !slideId ||
+        entry?.element !== current.editingElement ||
+        replacedTextRef.current === current.editingElement
+      )
         return false;
       const readBack = readBackTextBody(current.editingElement);
       if (getPlainText(readBack) === entry.text) return false;
@@ -2425,7 +2446,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const { nodeId, cell } = current;
       const container = getEditingContainer(current);
       const node = slide.nodes.find((n) => n.id === nodeId);
-      if (!container || !node) return;
+      if (!container || !node || replacedTextRef.current === container) return;
 
       const readBack = readBackTextBody(container);
       const changed = textBodyChanged(node, readBack, cell);
@@ -3109,8 +3130,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const currentState = stateRef.current;
         if (currentState.mode !== "text") return;
 
+        const isReplaced =
+          !currentState.editingElement.isConnected ||
+          replacedTextRef.current === currentState.editingElement;
         if (
-          !currentState.editingElement.isConnected &&
+          isReplaced &&
           event.key.length === 1 &&
           !event.ctrlKey &&
           !event.metaKey &&
@@ -3119,6 +3143,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         ) {
           event.preventDefault();
           heldKeysRef.current += event.key;
+          return;
+        }
+
+        if (event.key === "Escape" && isReplaced && heldKeysRef.current) {
+          event.preventDefault();
+          heldKeysRef.current += ESCAPE;
           return;
         }
 
@@ -3146,8 +3176,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             .closest(`[${PPTX_ATTRS.nodeId}]`)
             ?.getAttribute(PPTX_ATTRS.nodeId) === currentState.nodeId;
         const isDetached =
-          !currentState.editingElement.isConnected &&
-          (target === document.body || isInEditedNode);
+          isReplaced && (target === document.body || isInEditedNode);
         const isEdited =
           isDetached || currentState.editingElement.contains(target);
 
@@ -3330,6 +3359,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const { inputType } = event as InputEvent;
         const { editingElement } = currentState;
         if (!editingElement.contains(event.target as Node)) return;
+        if (replacedTextRef.current === editingElement) {
+          event.preventDefault();
+          if (inputType === "insertText")
+            heldKeysRef.current += (event as InputEvent).data ?? "";
+          return;
+        }
         // On-screen keyboards send no key for Enter and Backspace.
         if (
           inputType === "insertParagraph" ||

@@ -67,6 +67,10 @@ async function editLine(
   await page.keyboard.press(edge);
 }
 
+// The text loses focus while an edit renders it again.
+const expectTextFocus = (page: Page) =>
+  expect(page.locator("[contenteditable]:focus")).toBeAttached();
+
 test("shows the lists a deck already has", async ({ page }) => {
   await open(page);
   expect(await readLines(page, "2")).toEqual([
@@ -436,6 +440,33 @@ test("Enter over several items leaves a split that undoes", async ({
   await expect.poll(() => readModel(page, "3")).toEqual(before);
 });
 
+test("keeps typing and Escape pressed before a split shows", async ({
+  page,
+}) => {
+  const overlay = await open(page);
+  await editLine(page, overlay, "3", 0, LINE_START);
+  await page.keyboard.press(`Shift+${LINE_END}`);
+  await page.evaluate(() => {
+    const store = window.__editStore!;
+    const { edit } = store;
+    const isReleased = new Promise<void>((resolve) => {
+      window.addEventListener("release", () => resolve(), { once: true });
+    });
+    store.edit = async (op) => {
+      await isReleased;
+      return edit(op);
+    };
+  });
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("New");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.dispatchEvent(new Event("release")));
+  await expect
+    .poll(() => readModel(page, "3"))
+    .toEqual(["", "New", ">Nested", "Second"]);
+  await expect(overlay).toHaveAttribute("data-mode", "selected");
+});
+
 test("retypes a whole list", async ({ page }) => {
   const overlay = await open(page);
   await editLine(page, overlay, "3", 0, LINE_START);
@@ -546,6 +577,7 @@ test("a triple-clicked item is changed alone", async ({ page }) => {
   await expect
     .poll(() => readLines(page, "3"))
     .toEqual(["•|First", ">a.|Nested", "1.|Second"]);
+  await expectTextFocus(page);
   await page.keyboard.press("Enter");
   await page.keyboard.type("New");
   await page.keyboard.press("Escape");
@@ -563,6 +595,7 @@ test("select all includes an empty last item", async ({ page }) => {
   await expect
     .poll(async () => (await readLines(page, "3"))[2])
     .toBe("•|Second");
+  await expectTextFocus(page);
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("Third");
   await expect
