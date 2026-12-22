@@ -17,12 +17,25 @@ function idElementOf(shape: Element): Element | undefined {
   );
 }
 
+// A repeated group's connectors join its own shapes, not the ones it repeats.
+function repointConnectors(
+  group: Element,
+  renames: ReadonlyMap<string, string>,
+): void {
+  if (renames.size === 0) return;
+  for (const name of ["stCxn", "endCxn"]) {
+    for (const end of Array.from(group.getElementsByTagNameNS("*", name))) {
+      const id = renames.get(end.getAttribute("id") ?? "");
+      if (id) end.setAttribute("id", id);
+    }
+  }
+}
+
 // Edits find shapes by id, and some exporters repeat one, often inside a group. The first
 // shape keeps it. The tree's own id is left out, since shapes repeat it in many decks.
 export function makeShapeIdsUnique(slide: SafeXmlNode): void {
   const spTree = slide.child("cSld").child("spTree").element;
   if (!spTree) return;
-  const taken = new Set<string>();
   let nextId = 0;
 
   const createId = (): string => {
@@ -37,19 +50,21 @@ export function makeShapeIdsUnique(slide: SafeXmlNode): void {
     return String(nextId++);
   };
 
+  // `shared` carries new ids between versions of the same shapes. `renames` collects those
+  // given out inside the closest group.
   const visit = (
     parent: Element,
     ids: Set<string>,
-    renamed: Map<string, string>,
+    renames: Map<string, string>,
+    shared?: Map<string, string>,
   ) => {
     for (const child of parent.children) {
       if (child.localName === "AlternateContent") {
-        // The branches are versions of the same shapes, so they share ids.
         const before = new Set(ids);
-        const shared = new Map<string, string>();
+        const branchIds = new Map(shared);
         for (const branch of child.children) {
           const own = new Set(before);
-          visit(branch, own, shared);
+          visit(branch, own, renames, branchIds);
           for (const id of own) ids.add(id);
         }
         continue;
@@ -57,19 +72,22 @@ export function makeShapeIdsUnique(slide: SafeXmlNode): void {
       if (!SHAPE_NAMES.has(child.localName)) continue;
       const element = idElementOf(child);
       const id = element?.getAttribute("id");
-      if (element && id) {
-        if (ids.has(id)) {
-          const existing = renamed.get(id);
-          const unique = existing && !ids.has(existing) ? existing : createId();
-          renamed.set(id, unique);
-          element.setAttribute("id", unique);
-          ids.add(unique);
-        } else {
-          ids.add(id);
-        }
+      if (element && id && ids.has(id)) {
+        const known = shared?.get(id);
+        const unique = known && !ids.has(known) ? known : createId();
+        shared?.set(id, unique);
+        renames.set(id, unique);
+        element.setAttribute("id", unique);
+        ids.add(unique);
+      } else if (id) {
+        ids.add(id);
       }
-      if (child.localName === "grpSp") visit(child, ids, renamed);
+      if (child.localName === "grpSp") {
+        const inner = new Map<string, string>();
+        visit(child, ids, inner, shared);
+        repointConnectors(child, inner);
+      }
     }
   };
-  visit(spTree, taken, new Map());
+  visit(spTree, new Set(), new Map());
 }

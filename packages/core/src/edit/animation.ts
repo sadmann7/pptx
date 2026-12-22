@@ -16,7 +16,12 @@ const TIME_NODE_NAMES: ReadonlySet<string> = new Set([
   "video",
 ]);
 
-const TARGET_NAMES: ReadonlySet<string> = new Set(["spTgt", "subSp", "inkTgt"]);
+const TARGET_NAMES: ReadonlySet<string> = new Set([
+  "spTgt",
+  "subSp",
+  "inkTgt",
+  "bmkTgt",
+]);
 
 function descendantsIn(root: Element, names: ReadonlySet<string>): Element[] {
   return Array.from(root.children).flatMap((child) => [
@@ -55,30 +60,71 @@ function getHasTarget(
   return shapeIds.has(element.getAttribute("spid") ?? "");
 }
 
-function pruneTiming(timing: Element, shapeIds: ReadonlySet<string>): void {
-  const clickSteps = descendantsIn(timing, new Set(["par"])).filter(
-    (step) =>
-      timeNodeAround(step)?.localName === "seq" &&
-      firstEffectIn(step)?.getAttribute("nodeType") === "clickEffect",
+// The groups of effects a click plays one after another, each delayed by those before it.
+function startDelays(step: Element): Element[] {
+  const effectGroups = descendantsIn(step, new Set(["par"])).filter(
+    (group) => timeNodeAround(group) === step,
   );
+  return effectGroups.flatMap(
+    (group) => descendantsIn(group, new Set(["cond"]))[0] ?? [],
+  );
+}
+
+const delayOf = (condition: Element | undefined): number =>
+  Number(condition?.getAttribute("delay")) || 0;
+
+// What played after or along with a removed effect still waits for its click.
+function startWithClick(step: Element, firstDelay: number): void {
+  const first = firstEffectIn(step);
+  if (first?.getAttribute("nodeType") === "clickEffect") return;
+  first?.setAttribute("nodeType", "clickEffect");
+  const conditions = startDelays(step);
+  const shift = delayOf(conditions[0]) - firstDelay;
+  if (shift <= 0) return;
+  for (const condition of conditions)
+    condition.setAttribute("delay", String(delayOf(condition) - shift));
+}
+
+function getHasEffect(timing: Element, build: Element): boolean {
+  const spid = new Set([build.getAttribute("spid") ?? ""]);
+  return descendantsIn(timing, new Set(["cTn"])).some(
+    (node) =>
+      node.getAttribute("grpId") === build.getAttribute("grpId") &&
+      descendantsIn(node, TARGET_NAMES).some((target) =>
+        getHasTarget(target, spid),
+      ),
+  );
+}
+
+function pruneTiming(timing: Element, shapeIds: ReadonlySet<string>): void {
+  const clickSteps = descendantsIn(timing, new Set(["par"])).flatMap((step) =>
+    timeNodeAround(step)?.localName === "seq" &&
+    firstEffectIn(step)?.getAttribute("nodeType") === "clickEffect"
+      ? [{ step, firstDelay: delayOf(startDelays(step)[0]) }]
+      : [],
+  );
+  const list = childNamed(timing, "bldLst");
+  const builds = Array.from(list?.children ?? []).filter((build) =>
+    getHasEffect(timing, build),
+  );
+
   for (const target of descendantsIn(timing, TARGET_NAMES)) {
     if (!getHasTarget(target, shapeIds) || !timing.contains(target)) continue;
     // A trigger's condition belongs to the sequence it starts.
     const node = timeNodeAround(target);
     if (node) removeTimeNode(node);
   }
-  // What played along with a removed effect still waits for its click.
-  for (const step of clickSteps) {
-    if (timing.contains(step))
-      firstEffectIn(step)?.setAttribute("nodeType", "clickEffect");
+  for (const { step, firstDelay } of clickSteps) {
+    if (timing.contains(step)) startWithClick(step, firstDelay);
   }
 
-  const builds = childNamed(timing, "bldLst");
-  if (!builds) return;
-  for (const build of Array.from(builds.children)) {
-    if (getHasTarget(build, shapeIds)) removeChild(build);
+  if (!list) return;
+  for (const build of Array.from(list.children)) {
+    const hasLostEffect =
+      builds.includes(build) && !getHasEffect(timing, build);
+    if (hasLostEffect || getHasTarget(build, shapeIds)) removeChild(build);
   }
-  if (builds.children.length === 0) removeChild(builds);
+  if (list.children.length === 0) removeChild(list);
 }
 
 // PowerPoint offers to repair a deck whose animations name a shape the slide doesn't have.

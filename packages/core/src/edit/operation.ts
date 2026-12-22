@@ -2022,7 +2022,7 @@ function removeAnimationsOf(
 ): () => void {
   const spTree = requireSpTree(pres, slide);
   // Embedded objects can repeat the id of a shape that stays.
-  const remaining = new Set(shapeIdsIn(spTree));
+  const remaining = new Set(contentsOf(spTree).flatMap(shapeIdsIn));
   return removeAnimations(
     spTree.ownerDocument.documentElement,
     new Set(shapeIdsIn(removed).filter((id) => !remaining.has(id))),

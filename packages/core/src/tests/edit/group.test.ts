@@ -648,6 +648,23 @@ describe("shape ids", () => {
     });
   });
 
+  it("keep a repeated group's connectors on its own shapes", async () => {
+    const connector = (id: number) =>
+      `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}" name="Line"/><p:cNvCxnSpPr><a:stCxn id="5" idx="0"/><a:endCxn id="6" idx="0"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(box(0, 0, 30, 10))}</p:spPr></p:cxnSp>`;
+    const repeated = group(4, box(0, 0, 90, 30), box(0, 0, 90, 30), [
+      shape(5, box(0, 0, 10, 10)),
+      shape(6, box(20, 0, 10, 10)),
+      connector(7),
+    ]);
+    const pres = await open(repeated, repeated);
+    expect(outline(pres)).toEqual([
+      ["4", "5", "6", "7"],
+      ["8", "9", "10", "11"],
+    ]);
+    const ends = [...readTree(pres).matchAll(/<a:(?:st|end)Cxn id="(\d+)"/g)];
+    expect(ends.map(([, id]) => id)).toEqual(["5", "6", "9", "10"]);
+  });
+
   it("stay shared between a choice and its fallback", async () => {
     const versions = (id: number, x: number) =>
       `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="p14">${shape(id, box(x, 0, 10, 10))}</mc:Choice><mc:Fallback>${shape(id, box(x, 0, 10, 10))}</mc:Fallback></mc:AlternateContent>`;
@@ -698,11 +715,15 @@ describe("animations", () => {
   }
 
   function readTargets(pres: PresentationData) {
-    const read = (name: string) =>
-      Array.from(timingOf(pres)?.getElementsByTagName(name) ?? []).map(
-        (element) => element.getAttribute("spid"),
-      );
-    return { targets: [...new Set(read("p:spTgt"))], builds: read("p:bldP") };
+    const root = pres.sourcePackage!.getXmlRoot(pres.slides[0].id)!.element!;
+    const read = (name: string) => [
+      ...new Set(
+        Array.from(root.getElementsByTagName(name), (element) =>
+          element.getAttribute("spid"),
+        ),
+      ),
+    ];
+    return { targets: read("p:spTgt"), builds: read("p:bldP") };
   }
 
   function expectNoEmptyLists(pres: PresentationData) {
@@ -749,6 +770,96 @@ describe("animations", () => {
     });
   });
 
+  it("play from the click when the effect before them goes", async () => {
+    // As PowerPoint nests a click's effects, the second one after the first.
+    const effectGroup = (delay: number, ...effects: string[]) =>
+      `<p:par>${cTn('fill="hold"', `<p:stCondLst><p:cond delay="${delay}"/></p:stCondLst><p:childTnLst>${effects.join("")}</p:childTnLst>`)}</p:par>`;
+    const pres = await openAnimated(
+      [2, 3, 4].map((id) => shape(id, box(id * 20, 0, 10, 10))),
+      mainSequence(
+        step(
+          effectGroup(0, effect(2, "clickEffect")),
+          effectGroup(500, effect(3, "afterEffect")),
+          effectGroup(1000, effect(4, "afterEffect")),
+        ),
+      ),
+      build(2) + build(3) + build(4),
+    );
+    const readSteps = (deck: PresentationData) =>
+      [
+        ...timingOf(deck)!.outerHTML.matchAll(
+          /delay="(\d+)"|nodeType="(\w+Effect)"/g,
+        ),
+      ].map(([, delay, type]) => delay ?? type);
+    await editAnimated(pres, { type: "deleteNode", nodeId: "2" }, (deck) =>
+      expect(readSteps(deck)).toEqual([
+        "0",
+        "clickEffect",
+        "500",
+        "afterEffect",
+      ]),
+    );
+    await editAnimated(pres, { type: "deleteNode", nodeId: "3" }, (deck) =>
+      expect(readSteps(deck)).toEqual([
+        "0",
+        "clickEffect",
+        "1000",
+        "afterEffect",
+      ]),
+    );
+  });
+
+  it("go from both versions of a timing, and with an id the slide's tree repeats", async () => {
+    const pres = await openAnimated(
+      [shape(1, box(0, 0, 10, 10)), shape(2, box(20, 0, 10, 10))],
+      mainSequence(
+        step(effect(1, "clickEffect")),
+        step(effect(2, "clickEffect")),
+      ),
+      build(1) + build(2),
+    );
+    const timing = timingOf(pres)!;
+    const doc = timing.ownerDocument;
+    const create = (name: string) =>
+      doc.createElementNS(
+        "http://schemas.openxmlformats.org/markup-compatibility/2006",
+        `mc:${name}`,
+      );
+    const versions = create("AlternateContent");
+    timing.replaceWith(versions);
+    for (const name of ["Choice", "Fallback"]) {
+      const branch = create(name);
+      branch.append(timing.cloneNode(true));
+      versions.append(branch);
+    }
+    await edit(pres, { type: "deleteNode", nodeId: "1" }, (deck) =>
+      expect(readTargets(deck)).toEqual({ targets: ["2"], builds: ["2"] }),
+    );
+  });
+
+  it("go with a placeholder a new layout has no room for", async () => {
+    const empty = shape(
+      5,
+      box(0, 0, 10, 10),
+      "",
+      "",
+      '<p:ph type="body" idx="70"/>',
+    ).replace("Text 5", "");
+    const pres = await openAnimated(
+      [empty, shape(2, box(20, 0, 10, 10))],
+      mainSequence(
+        step(effect(5, "clickEffect")),
+        step(effect(2, "clickEffect")),
+      ),
+      build(5) + build(2),
+    );
+    const [layoutId] = pres.layouts.keys();
+    await editAnimated(pres, { type: "setSlideLayout", layoutId }, (deck) => {
+      expect(outline(deck)).not.toContain("5");
+      expect(readTargets(deck)).toEqual({ targets: ["2"], builds: ["2"] });
+    });
+  });
+
   it("go with the last animated shape", async () => {
     const pres = await openAnimated(
       [pair],
@@ -791,8 +902,16 @@ describe("animations", () => {
         builds: ["3"],
       }),
     );
+    timingOf(pres)!
+      .getElementsByTagName("p:seq")[0]
+      .getElementsByTagName("p:par")[0]
+      .remove();
+    // The trigger's effect was the last one on the third shape.
+    await editAnimated(pres, { type: "deleteNode", nodeId: "2" }, (deck) =>
+      expect(readTargets(deck)).toEqual({ targets: ["12"], builds: [] }),
+    );
     await editAnimated(pres, { type: "deleteNode", nodeId: "10" }, (deck) =>
-      expect(readTargets(deck)).toEqual({ targets: ["3", "2"], builds: ["3"] }),
+      expect(readTargets(deck)).toEqual({ targets: ["2", "3"], builds: ["3"] }),
     );
   });
 });
