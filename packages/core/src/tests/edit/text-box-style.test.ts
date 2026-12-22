@@ -119,6 +119,20 @@ describe("links and highlight", () => {
     expect(text).toMatch(/hlinkClick \w+:id="rId\d+".*Read more/);
   });
 
+  it("keeps a link's tooltip when its address changes", async () => {
+    const linked = RUN.replace(
+      "<a:extLst/>",
+      `<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide" tooltip="Tip"><a:extLst/></a:hlinkClick>`,
+    );
+    const { text, links } = await edit(shape(undefined, linked), [
+      { type: "setTextStyle", style: { link: " https://example.com " } },
+    ]);
+    expect(links).toEqual([["https://example.com", "External"]]);
+    expect(text).toMatch(
+      /<a:hlinkClick \w+:id="rId\d+" tooltip="Tip"><a:extLst\/><\/a:hlinkClick>/,
+    );
+  });
+
   it("leaves the end of the paragraph unlinked", async () => {
     const { text } = await edit(
       shape(undefined, `${RUN}<a:endParaRPr lang="en-US"/>`),
@@ -127,21 +141,23 @@ describe("links and highlight", () => {
     expect(text).toContain(`<a:endParaRPr lang="en-US"/>`);
   });
 
-  it.each(["javascript:alert(1)", "example.com", "file:///etc/passwd"])(
-    "rejects %s",
-    async (link) => {
-      const pres = await open(shape());
-      await expect(
-        applyEdit(pres, {
-          type: "setTextStyle",
-          slideId: pres.slides[0].id,
-          nodeId: "2",
-          style: { link },
-        }),
-      ).rejects.toThrow("invalid link");
-      expect(readLinks(pres)).toEqual([]);
-    },
-  );
+  it.each([
+    "javascript:alert(1)",
+    "example.com",
+    "file:///etc/passwd",
+    "https://example.com/a b",
+  ])("rejects %s", async (link) => {
+    const pres = await open(shape());
+    await expect(
+      applyEdit(pres, {
+        type: "setTextStyle",
+        slideId: pres.slides[0].id,
+        nodeId: "2",
+        style: { link },
+      }),
+    ).rejects.toThrow("invalid link");
+    expect(readLinks(pres)).toEqual([]);
+  });
 });
 
 describe("text box", () => {
@@ -179,6 +195,14 @@ describe("text box", () => {
       },
     ]);
     expect(inherited.text).toContain(`<a:bodyPr/>`);
+  });
+
+  it("keeps the saved scale when the text already shrinks", async () => {
+    const bodyPr = `<a:bodyPr><a:normAutofit fontScale="62500" lnSpcReduction="20000"/></a:bodyPr>`;
+    const { text } = await edit(shape(bodyPr), [
+      { type: "setTextBoxStyle", style: { autofit: "shrink" } },
+    ]);
+    expect(text).toContain(bodyPr);
   });
 
   it("reads the style, with PowerPoint's defaults", async () => {
@@ -223,5 +247,30 @@ describe("text box", () => {
     expect(
       await read("<a:bodyPr/>", "<a:bodyPr><a:noAutofit/></a:bodyPr>"),
     ).toEqual({ verticalAlign: "middle", autofit: "none" });
+  });
+
+  it("skips a master's date box that shares an untyped placeholder's idx", async () => {
+    const placeholder = (ph: string, bodyPr: string) => `<p:sp>
+<p:nvSpPr><p:cNvPr id="2" name="Content"/><p:cNvSpPr/><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr>
+<p:spPr><a:xfrm><a:off x="0" y="914400"/><a:ext cx="4572000" cy="914400"/></a:xfrm></p:spPr>
+<p:txBody>${bodyPr}<a:lstStyle/><a:p>${RUN}</a:p></p:txBody>
+</p:sp>`;
+    const buffer = await buildCustomPptx({
+      slides: [placeholder(`sz="half" idx="2"`, "<a:bodyPr/>")],
+      layoutShapesXml: placeholder(`sz="half" idx="2"`, "<a:bodyPr/>"),
+      masterShapesXml:
+        placeholder(
+          `type="body" idx="1"`,
+          `<a:bodyPr><a:normAutofit/></a:bodyPr>`,
+        ) +
+        placeholder(`type="dt" sz="half" idx="2"`, `<a:bodyPr anchor="ctr"/>`),
+    });
+    const pres = buildPresentation(
+      await readPptx(buffer, { keepSourcePackage: true }),
+    );
+    expect(getTextBoxStyle(pres, pres.slides[0].id, "2")).toEqual({
+      verticalAlign: "top",
+      autofit: "shrink",
+    });
   });
 });

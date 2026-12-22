@@ -117,7 +117,12 @@ export function applyTextBoxStyle(bodyPr: Element, style: TextBoxStyle): void {
         : VERTICAL_ALIGN_TO_OOXML[style.verticalAlign],
     );
   }
-  if (style.autofit !== undefined) setAutofit(bodyPr, style.autofit);
+  if (
+    style.autofit !== undefined &&
+    // Setting the mode it already has keeps the saved scale.
+    !(style.autofit && childNamed(bodyPr, AUTOFIT_TO_OOXML[style.autofit]))
+  )
+    setAutofit(bodyPr, style.autofit);
 }
 
 // Swaps in a changed clone of `a:bodyPr` and returns how to swap it back.

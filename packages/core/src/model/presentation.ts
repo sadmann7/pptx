@@ -773,7 +773,13 @@ export function resolveNodePlaceholderInheritance(
 
       // A placeholder's bodyPr (anchor, insets) comes from its layout placeholder.
       if ("textBody" in node && node.textBody) {
-        const masterEntry = findMasterMatch();
+        // By type alone: a master's date box can share an untyped placeholder's idx.
+        const masterEntry =
+          master &&
+          findMatchingLayoutPlaceholder(
+            getMasterPlaceholderEntries(master),
+            node.placeholder.type ?? "body",
+          );
         node.textBody.layoutBodyProperties = mergeBodyProperties(
           getPhBodyPr(layoutMatch.node),
           masterEntry && getPhBodyPr(masterEntry.node),

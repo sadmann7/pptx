@@ -1559,11 +1559,17 @@ function applyCharacterStyle(rPr: Element, style: RunStyle): void {
   }
 
   if (style.linkId !== undefined) {
-    childNamed(rPr, "hlinkClick")?.remove();
-    if (style.linkId !== null) {
-      const link = doc.createElementNS(A_NS, "a:hlinkClick");
+    let link = childNamed(rPr, "hlinkClick");
+    if (style.linkId === null) {
+      link?.remove();
+    } else {
+      if (!link) {
+        link = doc.createElementNS(A_NS, "a:hlinkClick");
+        rPr.insertBefore(link, firstChildIn(rPr, RPR_AFTER_LINK_LOCAL_NAMES));
+      }
       link.setAttributeNS(R_NS, "r:id", style.linkId);
-      rPr.insertBefore(link, firstChildIn(rPr, RPR_AFTER_LINK_LOCAL_NAMES));
+      // An action would still jump to its slide.
+      link.removeAttribute("action");
     }
   }
 }
@@ -1711,10 +1717,14 @@ async function applySetTextStyle(
   op: SetTextStyleOperation,
 ): Promise<EditResult> {
   // Fails on a bad value before any paragraph is touched.
-  const { link, ...style } = op.style;
+  const { link: rawLink, ...style } = op.style;
+  const link = rawLink?.trim() ?? rawLink;
   if (style.color) parseHexColor(style.color);
   if (style.highlight) parseHexColor(style.highlight);
-  if (typeof link === "string" && !isAllowedExternalUrl(link))
+  if (
+    typeof link === "string" &&
+    (/\s/.test(link) || !isAllowedExternalUrl(link))
+  )
     throw new Error(`applyEdit: invalid link "${link}".`);
 
   const slide = findSlide(pres, op.slideId);
