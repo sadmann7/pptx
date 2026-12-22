@@ -763,28 +763,119 @@ test("line spacing follows a font that loads after the slide", async ({
     .first();
   const readLineHeight = () =>
     paragraph.evaluate((element) => Number(element.style.lineHeight));
-  expect(await readLineHeight()).toBeLessThan(2.2);
+  const fallback = await readLineHeight();
+  expect(fallback).toBeGreaterThan(1.5);
+  expect(fallback).toBeLessThan(2.2);
 
   await addTallFont(page);
   await expect.poll(readLineHeight).toBeCloseTo(2.4, 1);
 });
 
-test("a line that mixes fonts is as tall as its tallest one", async ({
+test("text fits its box again when a font loads after the slide", async ({
+  page,
+}) => {
+  await open(page);
+  await setSpacedFont(page);
+  await page.evaluate(async () => {
+    const store = window.__editStore!;
+    const slide = store.getActiveSlide()!;
+    const node = slide.nodes.find(({ id }) => id === "3") as unknown as {
+      size: { w: number };
+      source: { element: Element };
+    };
+    const bodyPr = node.source.element.getElementsByTagName("a:bodyPr")[0];
+    bodyPr.replaceChildren(
+      bodyPr.ownerDocument.createElementNS(
+        bodyPr.namespaceURI,
+        "a:normAutofit",
+      ),
+    );
+    const text = [
+      ...document.querySelectorAll('[data-pptx-node-id="3"] [data-pptx-p]'),
+    ].reduce((sum, line) => sum + line.getBoundingClientRect().height, 0);
+    await store.edit({
+      type: "setNodeTransform",
+      slideId: slide.id,
+      nodeId: "3",
+      size: { w: node.size.w, h: text + 12 },
+    });
+    const bytes = await store.save();
+    await store.load(bytes, { readOnly: false, embedFonts: false });
+  });
+  const readScaled = () =>
+    page
+      .locator('[data-pptx-node-id="3"] *')
+      .evaluateAll((elements) =>
+        elements.some((element) =>
+          (element as HTMLElement).style.transform.includes("scale("),
+        ),
+      );
+  expect(await readScaled()).toBe(false);
+  await addTallFont(page);
+  await expect.poll(readScaled).toBe(true);
+});
+
+test("a slide off the page follows the fonts its deck brings", async ({
+  page,
+}) => {
+  await page.goto("/?file=the-good-room-soft-editorial.pptx&slide=1");
+  await page.waitForFunction(() => window.__renderDone === true);
+  const [before, after] = await page.evaluate(async () => {
+    const container = document.getElementById("slide-container")!;
+    const slide = container.firstElementChild!;
+    slide.remove();
+    const line = [...slide.querySelectorAll<HTMLElement>("[data-pptx-p]")].find(
+      (element) => element.textContent?.startsWith("room begins"),
+    )!;
+    const previous = line.style.lineHeight;
+    await window.__loadFonts!();
+    return [previous, line.style.lineHeight].map(Number);
+  });
+  expect(before).toBeGreaterThan(1);
+  expect(after).not.toBeCloseTo(before, 2);
+});
+
+test("each line that mixes fonts is as tall as its tallest one", async ({
   page,
 }) => {
   await open(page);
   await addTallFont(page);
   await page.evaluate(() => document.fonts.load('16px "Tall"'));
-  await setSpacedFont(page, [2, 5]);
-  const ratio = await page
-    .locator('[data-pptx-node-id="3"] [data-pptx-p]')
-    .first()
-    .evaluate((element) => {
-      const run = element.querySelectorAll("[data-pptx-r]")[1];
-      return (
-        element.getBoundingClientRect().height /
-        Number.parseFloat(getComputedStyle(run).fontSize)
-      );
+  await setSpacedFont(page, [0, 2]);
+  const measure = () =>
+    page
+      .locator('[data-pptx-node-id="3"] [data-pptx-p]')
+      .first()
+      .evaluate((element) => {
+        const run = element.querySelector("[data-pptx-r]")!;
+        return (
+          element.getBoundingClientRect().height /
+          Number.parseFloat(getComputedStyle(run).fontSize)
+        );
+      });
+  expect(await measure()).toBeGreaterThan(2.35);
+
+  // The second line has none of the tall font.
+  await page.evaluate(async () => {
+    const store = window.__editStore!;
+    await store.edit({
+      type: "setTextBody",
+      slideId: store.getActiveSlide()!.id,
+      nodeId: "3",
+      paragraphs: [
+        {
+          sourceParagraphIndex: 0,
+          runs: [
+            { text: "Fi", sourceRun: [0, 0] },
+            { text: "rst\nsecond", sourceRun: [0, 1] },
+          ],
+        },
+      ],
     });
-  expect(ratio).toBeGreaterThan(2.35);
+  });
+  await expect.poll(measure).toBeGreaterThan(3.9);
+  expect(await measure()).toBeLessThan(4.5);
+
+  await setSpacedFont(page, [2, 5]);
+  await expect.poll(measure).toBeGreaterThan(3.9);
 });

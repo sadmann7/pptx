@@ -1019,13 +1019,12 @@ export function renderTextBody(
       !merged.lineHeightAbsolute && Math.abs(lineSpacing - 1) > 0.001;
     if (isMultiple && !options?.isVerticalText) {
       setLineSpacing(paraDiv, lineSpacing);
-      // A line is as tall as its tallest font, so runs in another font bring their own.
-      const [first, ...rest] = paraDiv.querySelectorAll<HTMLElement>(
-        `[${PPTX_ATTRS.run}]`,
-      );
-      for (const run of rest) {
-        if (run.style.fontFamily !== first.style.fontFamily)
-          setLineSpacing(run, lineSpacing);
+      const runs = [
+        ...paraDiv.querySelectorAll<HTMLElement>(`[${PPTX_ATTRS.run}]`),
+      ];
+      // A line is as tall as its tallest font, so each run in a mix brings its own.
+      if (new Set(runs.map((run) => run.style.fontFamily)).size > 1) {
+        for (const run of runs) setLineSpacing(run, lineSpacing);
       }
     }
 

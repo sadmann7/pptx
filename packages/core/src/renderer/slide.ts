@@ -316,7 +316,7 @@ export function renderThumbnail(
   } catch {
     // Outer guard for any unexpected renderer failure.
   }
-  trackLineSpacing(container);
+  const untrackLineSpacing = trackLineSpacing(container);
 
   const mediaUrlCache = ctx.mediaUrlCache;
   let disposed = false;
@@ -324,6 +324,7 @@ export function renderThumbnail(
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    untrackLineSpacing();
     if (!isSharedCache) {
       for (const url of mediaUrlCache.values()) URL.revokeObjectURL(url);
       mediaUrlCache.clear();
@@ -470,7 +471,7 @@ export function renderSlide(
       restoreMeasurementMount();
     }
   }
-  trackLineSpacing(container);
+  cleanups.push(trackLineSpacing(container, autofitJobs));
 
   let disposed = false;
   const mediaUrlCache = ctx.mediaUrlCache;

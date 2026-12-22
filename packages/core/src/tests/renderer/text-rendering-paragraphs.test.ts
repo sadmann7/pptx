@@ -65,7 +65,7 @@ describe("line spacing", () => {
     const lineHeights = spansOf(paragraph).map((span) =>
       Number.parseFloat(span.style.lineHeight || "0"),
     );
-    expect(lineHeights).toEqual([0, 1.8, 0]);
+    expect(lineHeights).toEqual([1.8, 1.8, 1.8]);
   });
 
   it("maps spcPts (hundredths of pt) to an absolute pt line-height", async () => {

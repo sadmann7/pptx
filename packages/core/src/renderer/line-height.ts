@@ -1,3 +1,5 @@
+import type { AutofitJob } from "./autofit";
+import { scheduleAutofitJob } from "./autofit";
 import { PPTX_ATTRS } from "./dom-attributes";
 
 // About what common Latin fonts take, for environments without layout.
@@ -7,42 +9,62 @@ const lineHeights = new Map<string, number>();
 let hasFontListener = false;
 
 const LINE_SPACING_ATTR = "data-pptx-line-spacing";
-const spacedContainers = new Set<WeakRef<HTMLElement>>();
 
-function applyLineSpacing(element: HTMLElement, spacing: number): void {
-  const run = element.querySelector<HTMLElement>(`[${PPTX_ATTRS.run}]`);
-  const fontFamily = run?.style.fontFamily || element.style.fontFamily;
-  // Unitless, since a percentage resolves once and larger runs inside would overlap.
-  element.style.lineHeight = (spacing * getFontLineHeight(fontFamily)).toFixed(
-    3,
+const spacedSlides = new Set<WeakRef<HTMLElement>>();
+const autofitJobsBySlide = new WeakMap<HTMLElement, AutofitJob[]>();
+
+function applyLineSpacing(element: HTMLElement): void {
+  const runs = [
+    ...element.querySelectorAll<HTMLElement>(`[${PPTX_ATTRS.run}]`),
+  ];
+  // The element's own height is the least a line takes, so taller fonts set theirs on a run.
+  const height = Math.min(
+    ...(runs.length > 0 ? runs : [element]).map((text) =>
+      getFontLineHeight(text.style.fontFamily || element.style.fontFamily),
+    ),
   );
+  const spacing = Number(element.getAttribute(LINE_SPACING_ATTR));
+  // Unitless, since a percentage resolves once and larger runs inside would overlap.
+  element.style.lineHeight = (spacing * height).toFixed(3);
 }
 
 export function setLineSpacing(element: HTMLElement, spacing: number): void {
   element.setAttribute(LINE_SPACING_ATTR, String(spacing));
-  applyLineSpacing(element, spacing);
+  applyLineSpacing(element);
 }
 
-// Keeps the lines in a rendered slide up to date as fonts load, on the page or off it.
-export function trackLineSpacing(container: HTMLElement): void {
-  for (const ref of spacedContainers) {
-    if (!ref.deref()) spacedContainers.delete(ref);
+// Keeps a rendered slide's lines up to date as fonts load, on the page or off it.
+export function trackLineSpacing(
+  slide: HTMLElement,
+  autofitJobs: AutofitJob[] = [],
+): () => void {
+  for (const ref of spacedSlides) {
+    if (!ref.deref()) spacedSlides.delete(ref);
   }
-  if (container.querySelector(`[${LINE_SPACING_ATTR}]`))
-    spacedContainers.add(new WeakRef(container));
+  if (!slide.querySelector(`[${LINE_SPACING_ATTR}]`)) return () => {};
+  const ref = new WeakRef(slide);
+  spacedSlides.add(ref);
+  autofitJobsBySlide.set(slide, autofitJobs);
+  return () => {
+    spacedSlides.delete(ref);
+  };
 }
 
 // Adding or deleting a loaded face fires no `loadingdone`, so the font loader calls this.
 export function refreshLineHeights(): void {
   lineHeights.clear();
-  for (const ref of spacedContainers) {
-    for (const element of ref
-      .deref()
-      ?.querySelectorAll<HTMLElement>(`[${LINE_SPACING_ATTR}]`) ?? [])
-      applyLineSpacing(
-        element,
-        Number(element.getAttribute(LINE_SPACING_ATTR)),
-      );
+  for (const ref of spacedSlides) {
+    const slide = ref.deref();
+    if (!slide) continue;
+    let hasChanged = false;
+    for (const element of slide.querySelectorAll<HTMLElement>(
+      `[${LINE_SPACING_ATTR}]`,
+    )) {
+      const previous = element.style.lineHeight;
+      applyLineSpacing(element);
+      hasChanged ||= element.style.lineHeight !== previous;
+    }
+    if (hasChanged) autofitJobsBySlide.get(slide)?.forEach(scheduleAutofitJob);
   }
 }
 
