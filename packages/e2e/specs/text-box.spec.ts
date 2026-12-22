@@ -355,7 +355,49 @@ test("a press in the text wins over the selection it had", async ({ page }) => {
   await expect(run).toHaveText("Stays!");
 });
 
-test("keeps line breaks of an exact height, and typing out of the link after them", async ({
+const readParagraphs = (page: Page, nodeId: string) =>
+  page.evaluate((id) => {
+    const node = window
+      .__editStore!.getActiveSlide()!
+      .nodes.find((candidate) => candidate.id === id) as unknown as {
+      textBody: { paragraphs: { runs: { text: string }[] }[] };
+    };
+    return node.textBody.paragraphs.map(({ runs }) =>
+      runs.map((run) => run.text).join(""),
+    );
+  }, nodeId);
+
+test.describe("lines of an exact height", () => {
+  for (const [name, text, keys, expected] of [
+    ["typing at the end of a line", "one", ["End", "X"], ["oneX\ntwo"]],
+    [
+      "Backspace at the end of a line",
+      "one",
+      ["End", "Backspace"],
+      ["on\ntwo"],
+    ],
+    [
+      "Enter inside a line",
+      "two",
+      ["Home", "ArrowRight", "Enter", "X"],
+      ["one\nt", "Xwo"],
+    ],
+    ["Enter at the end", "two", ["End", "Enter", "X"], ["one\ntwo", "X"]],
+  ] as const) {
+    test(`keep their break after ${name}`, async ({ page }) => {
+      await open(page);
+      await edit(page, "5");
+      await clickRun(page, "5", text);
+      for (const key of keys) await page.keyboard.press(key);
+      await page.keyboard.press("Escape");
+      await expect
+        .poll(() => readParagraphs(page, "5"))
+        .toEqual(["Plain", ...expected]);
+    });
+  }
+});
+
+test("typing after a link on a line of its own stays out of it", async ({
   page,
 }) => {
   await open(page);
@@ -374,18 +416,4 @@ test("keeps line breaks of an exact height, and typing out of the link after the
       " more",
       "last",
     ]);
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            window
-              .__editStore!.getActiveSlide()!
-              .nodes.find(({ id }) => id === "5") as unknown as {
-              source: { element: Element };
-            }
-          ).source.element.getElementsByTagName("a:br").length,
-      ),
-    )
-    .toBe(1);
 });

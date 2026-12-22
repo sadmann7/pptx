@@ -87,6 +87,7 @@ import {
   getCellAddress,
   getDomPoint,
   getIsSameCell,
+  getLineBlocks,
   getMarker,
   getMarkers,
   getParagraphElements,
@@ -98,6 +99,7 @@ import {
   getTextRange,
   placeholderPromptOf,
   readBackTextBody,
+  repairLineBreaks,
   replaceTextRange,
   restoreMarkers,
   textBodyChanged,
@@ -964,14 +966,19 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const domRange = getEditingDomRange(container);
       const range = domRange && getTextRange(container, domRange);
       const isFlattened = getParagraphElements(container)[0] === container;
+      const touched = domRange
+        ? getParagraphElements(container).filter((paragraph) =>
+            domRange.intersectsNode(paragraph),
+          )
+        : [];
       if (
         range &&
         (isFlattened ||
           lines.length > MAX_TYPED_LINES ||
           (lines.length > 1 && !domRange.collapsed) ||
-          getParagraphElements(container).filter((paragraph) =>
-            domRange.intersectsNode(paragraph),
-          ).length > 1)
+          touched.length > 1 ||
+          // The browser would split the line's block instead of the paragraph.
+          touched.some((paragraph) => getLineBlocks(paragraph).length > 0))
       ) {
         const { paragraphs, caret } = replaceTextRange(
           readBackTextBody(container),
@@ -3517,6 +3524,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       function onDocInput(event: Event): void {
         const currentState = stateRef.current;
         if (currentState.mode !== "text" || isRunningCommandRef.current) return;
+        repairLineBreaks(currentState.editingElement);
         repairRunStyling(currentState.editingElement, currentState.nodeId);
         syncMarkersRef.current(currentState.editingElement);
         const target = event.target as HTMLElement;

@@ -357,10 +357,11 @@ function textBox(
   offY: number,
   bodyPr: string,
   paragraphs: string,
+  height = 457200,
 ): string {
   return `<p:sp>
 <p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
-<p:spPr><a:xfrm><a:off x="457200" y="${offY}"/><a:ext cx="3657600" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+<p:spPr><a:xfrm><a:off x="457200" y="${offY}"/><a:ext cx="3657600" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
 <p:txBody>${bodyPr}<a:lstStyle/>${paragraphs}</p:txBody>
 </p:sp>`;
 }
@@ -394,6 +395,7 @@ async function buildTextBox(): Promise<ArrayBuffer> {
           4572000,
           `<a:bodyPr wrap="square"><a:noAutofit/></a:bodyPr>`,
           `<a:p>${run("Plain")}</a:p><a:p><a:pPr><a:lnSpc><a:spcPts val="2400"/></a:lnSpc></a:pPr>${run("one")}<a:br><a:rPr lang="en-US" sz="1800"/></a:br>${run("two", '<a:hlinkClick r:id="rId2"/>')}</a:p>`,
+          1143000,
         ),
       ].join("\n"),
     ],

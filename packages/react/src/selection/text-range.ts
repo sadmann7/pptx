@@ -467,12 +467,28 @@ export function cloneRunTemplate(template: HTMLElement): HTMLElement {
 }
 
 // Lines with an exact height are in blocks of their own.
+export function getLineBlocks(paragraph: HTMLElement): HTMLElement[] {
+  return Array.from(paragraph.children).filter(
+    (child): child is HTMLDivElement =>
+      child instanceof HTMLDivElement &&
+      child.querySelector(`[${PPTX_ATTRS.run}], br`) !== null,
+  );
+}
+
+// Firefox removes the break at the end of a block when text changes beside it.
+export function repairLineBreaks(container: HTMLElement): void {
+  for (const paragraph of getParagraphElements(container)) {
+    for (const block of getLineBlocks(paragraph).slice(0, -1)) {
+      if (!(block.lastChild instanceof HTMLBRElement))
+        block.appendChild(document.createElement("br"));
+    }
+  }
+}
+
 function getParagraphNodes(paragraph: HTMLElement): Node[] {
+  const blocks = new Set<Node>(getLineBlocks(paragraph));
   return Array.from(paragraph.childNodes).flatMap((child) =>
-    child instanceof HTMLDivElement &&
-    child.querySelector(`[${PPTX_ATTRS.run}], br`)
-      ? Array.from(child.childNodes)
-      : [child],
+    blocks.has(child) ? Array.from(child.childNodes) : [child],
   );
 }
 
