@@ -79,7 +79,7 @@ const readLineHeight = (probe: HTMLElement): number =>
 function createProbe(fontFamily: string): HTMLElement {
   const probe = document.createElement("div");
   probe.style.cssText =
-    "all: initial; position: fixed; visibility: hidden; font-size: 100px; line-height: normal;";
+    "all: initial; position: fixed; top: 0; left: 0; visibility: hidden; font-size: 100px; line-height: normal;";
   probe.style.fontFamily = fontFamily;
   probe.textContent = "x";
   probes.set(fontFamily, probe);
@@ -87,7 +87,9 @@ function createProbe(fontFamily: string): HTMLElement {
     probeObserver ??= new ResizeObserver(() => {
       const hasChanged = [...lineHeights].some(([family, lineHeight]) => {
         const measured = probes.get(family);
-        return measured?.isConnected && readLineHeight(measured) !== lineHeight;
+        return (
+          measured?.offsetHeight && readLineHeight(measured) !== lineHeight
+        );
       });
       // Resizing text here would make observers report a loop.
       if (hasChanged) requestAnimationFrame(refreshLineHeights);
@@ -99,13 +101,13 @@ function createProbe(fontFamily: string): HTMLElement {
 
 // The height of a single-spaced line, as a multiple of the font size.
 export function getFontLineHeight(fontFamily: string): number {
-  const known = lineHeights.get(fontFamily);
-  if (known !== undefined) return known;
-  if (typeof document === "undefined" || !document.body)
-    return DEFAULT_LINE_HEIGHT;
-
+  if (typeof document === "undefined") return DEFAULT_LINE_HEIGHT;
   const probe = probes.get(fontFamily) ?? createProbe(fontFamily);
-  if (!probe.isConnected) document.body.append(probe);
+  const known = lineHeights.get(fontFamily);
+  if (known !== undefined && probe.isConnected) return known;
+
+  // Apps can replace the body, which would end the watch for late fonts.
+  if (!probe.isConnected) document.documentElement.append(probe);
   const lineHeight = readLineHeight(probe);
   lineHeights.set(fontFamily, lineHeight);
   return lineHeight;
