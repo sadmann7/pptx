@@ -918,9 +918,19 @@ export function createStore(): Store {
   }
 
   function isTransformOnly(op: EditOperation): boolean {
-    // A resize can fit the text again, and views patched in place don't flip.
+    // A resize can fit the text again, views patched in place don't flip, and moving a shape
+    // inside a group can change the group's size.
     if (op.type === "setNodeTransform")
-      return !op.size && op.flipH === undefined && op.flipV === undefined;
+      return (
+        !op.size &&
+        op.flipH === undefined &&
+        op.flipV === undefined &&
+        Boolean(
+          state.presentation?.slides
+            .find((slide) => slide.id === op.slideId)
+            ?.nodes.some((node) => node.id === op.nodeId),
+        )
+      );
     if (op.type === "batch") return op.operations.every(isTransformOnly);
     return false;
   }

@@ -38,6 +38,10 @@ function Toolbar() {
     changeTable,
     setTableCellStyle,
     startDrawing,
+    canGroup,
+    group,
+    canUngroup,
+    ungroup,
   } = useSelection();
 
   return (
@@ -123,6 +127,22 @@ function Toolbar() {
         onClick={() => void setTextBoxStyle({ verticalAlign: "bottom" })}
       >
         Bottom
+      </button>
+      <button
+        type="button"
+        data-testid="group"
+        disabled={!canGroup}
+        onClick={() => void group()}
+      >
+        Group
+      </button>
+      <button
+        type="button"
+        data-testid="ungroup"
+        disabled={!canUngroup}
+        onClick={() => void ungroup()}
+      >
+        Ungroup
       </button>
       <button
         type="button"

@@ -154,6 +154,7 @@ import {
   DownloadIcon,
   FolderOpenIcon,
   Grid2x2PlusIcon,
+  GroupIcon,
   HighlighterIcon,
   ImageIcon,
   ItalicIcon,
@@ -183,6 +184,7 @@ import {
   TextAlignStartIcon,
   Trash2Icon,
   TypeIcon,
+  UngroupIcon,
   UnderlineIcon,
   Undo2Icon,
 } from "lucide-react";
@@ -902,6 +904,10 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
     duplicate,
     remove,
     reorder,
+    canGroup,
+    group,
+    canUngroup,
+    ungroup,
   } = useSelection();
   const imageInputRef = React.useRef<HTMLInputElement>(null);
   const rowRef = React.useRef<HTMLDivElement>(null);
@@ -1343,6 +1349,25 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
                       </DropdownMenuShortcut>
                     </DropdownMenuItem>
                   ))}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={!canGroup}
+                    onClick={() => run(group)}
+                  >
+                    Group
+                    <DropdownMenuShortcut>
+                      <Shortcut keys={["mod", "G"]} />
+                    </DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!canUngroup}
+                    onClick={() => run(ungroup)}
+                  >
+                    Ungroup
+                    <DropdownMenuShortcut>
+                      <Shortcut keys={["mod", "shift", "G"]} />
+                    </DropdownMenuShortcut>
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={() => run(duplicate)}>
                     Duplicate
@@ -2456,8 +2481,15 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
 
 // Below the slide rather than over it, so no shape hides behind it at any zoom.
 function MultiSelectBar() {
-  const { nodes, isMultiSelect, setMultiSelect, duplicate, remove } =
-    useSelection();
+  const {
+    nodes,
+    isMultiSelect,
+    setMultiSelect,
+    canGroup,
+    group,
+    duplicate,
+    remove,
+  } = useSelection();
   if (!isMultiSelect) return null;
 
   const isEmpty = nodes.length === 0;
@@ -2483,6 +2515,15 @@ function MultiSelectBar() {
       <span className="mr-auto truncate pl-2 text-sm tabular-nums max-[22rem]:pl-1 max-[22rem]:text-xs">
         {`${nodes.length} selected`}
       </span>
+      <ToolbarButton
+        disabled={!canGroup}
+        onClick={() => run(group)}
+        render={
+          <Button variant="ghost" size="sm" className={buttonClassName} />
+        }
+      >
+        Group
+      </ToolbarButton>
       <ToolbarButton
         disabled={isEmpty}
         onClick={() => run(duplicate)}
@@ -2551,6 +2592,10 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
     duplicate,
     remove,
     reorder,
+    canGroup,
+    group,
+    canUngroup,
+    ungroup,
     clear,
     anchor,
     isMultiSelect,
@@ -2719,6 +2764,18 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
               ))}
             </ContextMenuSubContent>
           </ContextMenuSub>
+          {canGroup && (
+            <ContextMenuItem onClick={() => run(group)}>
+              <GroupIcon />
+              Group
+            </ContextMenuItem>
+          )}
+          {canUngroup && (
+            <ContextMenuItem onClick={() => run(ungroup)}>
+              <UngroupIcon />
+              Ungroup
+            </ContextMenuItem>
+          )}
           <ContextMenuSeparator />
           <ContextMenuItem
             variant="destructive"

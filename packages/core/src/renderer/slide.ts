@@ -451,9 +451,10 @@ export function renderSlide(
       }
     }
 
+    const slideNodeCtx: RenderContext = { ...ctx, isSlideNode: true };
     for (const node of slide.nodes) {
       try {
-        const element = renderNode(node, ctx);
+        const element = renderNode(node, slideNodeCtx);
         // Master and layout shapes are not editable, so only slide nodes are stamped.
         element.setAttribute(PPTX_ATTRS.nodeId, node.id);
         container.appendChild(element);

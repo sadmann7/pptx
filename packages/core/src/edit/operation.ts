@@ -1,4 +1,15 @@
-﻿import type { LayoutData } from "../model/layout";
+﻿import type { NodeFrame, SlideNodeMatch } from "../model/group-children";
+import {
+  findNodeOnSlide,
+  forgetGroupChildren,
+  getIsShapeGroup,
+  getShapeGroupChildren,
+  parseGroupChildAt,
+  placeNode,
+  toChildSpace,
+  toParentSpace,
+} from "../model/group-children";
+import type { LayoutData } from "../model/layout";
 import {
   buildSlideFromLayout,
   createPlaceholderFromLayout,
@@ -6,7 +17,9 @@ import {
 } from "../model/layout-slide";
 import type { MasterData } from "../model/master";
 import type { BaseNodeData, NodePosition, NodeSize } from "../model/nodes/base";
+import { parseBaseProps } from "../model/nodes/base";
 import type { GroupNodeData } from "../model/nodes/group";
+import { parseGroupNode } from "../model/nodes/group";
 import { parseRenderableChild } from "../model/nodes/parser";
 import type { PictureNodeData } from "../model/nodes/picture";
 import type {
@@ -41,6 +54,21 @@ import {
   mergeParagraphStyle,
 } from "../renderer/paragraph-style";
 import { isAllowedExternalUrl } from "../utils/url";
+import { getIsMedia, removeAnimations } from "./animation";
+import {
+  bakeGroupFill,
+  contentsOf,
+  createGroup,
+  fitGroup,
+  framesIn,
+  getGroupFill,
+  getIsLocked,
+  getUnionBounds,
+  SHAPE_NAMES,
+  shapesIn,
+  undoAll,
+  writeFrame,
+} from "./group-xml";
 import type { ParagraphStyle, ResolvedParagraphStyle } from "./paragraph-style";
 import {
   applyParagraphStyle,
@@ -119,7 +147,7 @@ export interface SetSolidFillOperation {
   color: string;
 }
 
-/** Remove a top-level node from a slide. */
+/** Remove a node from a slide. A group goes along with its last node. */
 export interface DeleteNodeOperation {
   type: "deleteNode";
   slideId: string;
@@ -278,7 +306,7 @@ export interface SetSlideBackgroundOperation {
 }
 
 /**
- * Copy a top-level node onto the same slide, just above the original in the
+ * Copy a node onto the same slide, or into the same group, just above the original in the
  * stacking order.
  */
 export interface DuplicateNodeOperation {
@@ -293,9 +321,29 @@ export interface DuplicateNodeOperation {
   offset?: NodePosition;
 }
 
+/**
+ * Group nodes that share a parent, in place of the topmost one. Resolves with the group's id
+ * in `createdNodeIds`. Placeholders, tables and shapes locked against it can't be grouped.
+ */
+export interface GroupNodesOperation {
+  type: "groupNodes";
+  slideId: string;
+  nodeIds: string[];
+}
+
+/**
+ * Replace a group with the nodes inside it, which keep their ids and stay where they are.
+ * Resolves with those ids in `createdNodeIds`.
+ */
+export interface UngroupNodeOperation {
+  type: "ungroupNode";
+  slideId: string;
+  nodeId: string;
+}
+
 export type NodeOrder = "front" | "back" | "forward" | "backward";
 
-/** Move a top-level node in the slide's stacking order. */
+/** Move a node in the stacking order of the slide, or of the group it is in. */
 export interface ReorderNodeOperation {
   type: "reorderNode";
   slideId: string;
@@ -498,6 +546,8 @@ export type EditOperation =
   | SetSlideBackgroundOperation
   | DuplicateNodeOperation
   | ReorderNodeOperation
+  | GroupNodesOperation
+  | UngroupNodeOperation
   | AddImageOperation
   | PasteNodesOperation
   | AddTextBoxOperation
@@ -524,7 +574,7 @@ export interface EditResult {
   createdSlideId?: string;
   /**
    * Ids of the nodes created by `duplicateNode`, `addTextBox`, `addShape`,
-   * `addTable`, `addImage`, or `pasteNodes`.
+   * `addTable`, `addImage`, `pasteNodes`, or `groupNodes`, or let out by `ungroupNode`.
    */
   createdNodeIds?: string[];
 }
@@ -545,6 +595,14 @@ export async function applyEdit(
   const result = await applyOperation(presentation, op);
   if (!sourcePackage || !dirtyPaths) return result;
   const undoRefit = target && refitText(presentation, target, fit);
+  // Nodes inside groups are parsed from the XML on demand.
+  const forgetChildren = () => {
+    for (const slide of presentation.slides) {
+      if (result.affectedSlideIds.includes(slide.id))
+        forgetGroupChildren(slide);
+    }
+  };
+  forgetChildren();
 
   return {
     ...result,
@@ -552,6 +610,7 @@ export async function applyEdit(
       undoRefit?.();
       result.undo();
       sourcePackage.restoreDirtyPaths(dirtyPaths);
+      forgetChildren();
     },
   };
 }
@@ -652,6 +711,10 @@ async function applyOperation(
       return applyDuplicateNode(presentation, op);
     case "reorderNode":
       return applyReorderNode(presentation, op);
+    case "groupNodes":
+      return applyGroupNodes(presentation, op);
+    case "ungroupNode":
+      return applyUngroupNode(presentation, op);
     case "addImage":
       return applyAddImage(presentation, op);
     case "pasteNodes":
@@ -745,32 +808,72 @@ function findSlide(pres: PresentationData, slideId: string): SlideData {
   return slide;
 }
 
+function findMatch(
+  pres: PresentationData,
+  slide: SlideData,
+  nodeId: string,
+): SlideNodeMatch {
+  const match = findNodeOnSlide(pres, slide, nodeId);
+  if (!match)
+    throw new Error(`applyEdit: no node "${nodeId}" on slide "${slide.id}".`);
+  return match;
+}
+
 function findNode(
   pres: PresentationData,
   slide: SlideData,
   nodeId: string,
 ): SlideNode {
-  materializeSlide(pres, slide);
-  const node = slide.nodes.find((n) => n.id === nodeId);
-  if (!node) {
-    throw new Error(
-      `applyEdit: no top-level node "${nodeId}" on slide "${slide.id}".`,
-    );
-  }
-  return node;
+  return findMatch(pres, slide, nodeId).node;
 }
 
 // A node's source can sit deeper than its shape tree element, such as the
 // fallback picture inside an OLE object's frame.
-function topLevelElement(node: SlideNode): Element {
+function shapeElementOf(node: SlideNode): Element {
   let element = requireElement(node.source, "node element");
   while (
     element.parentElement &&
-    element.parentElement.localName !== "spTree"
+    element.parentElement.localName !== "spTree" &&
+    element.parentElement.localName !== "grpSp"
   ) {
     element = element.parentElement;
   }
   return element;
+}
+
+// Brings the outermost group's model up to date after its XML changed.
+function syncGroups(
+  slide: SlideData,
+  [outermost]: GroupNodeData[],
+): () => void {
+  const read = ({
+    position,
+    size,
+    childOffset,
+    childExtent,
+    children,
+  }: GroupNodeData) => ({
+    position,
+    size,
+    childOffset,
+    childExtent,
+    children,
+  });
+  const previous = read(outermost);
+  Object.assign(outermost, read(parseGroupNode(outermost.source)));
+  forgetGroupChildren(slide);
+  return () => {
+    Object.assign(outermost, previous);
+    forgetGroupChildren(slide);
+  };
+}
+
+function fitGroups(slide: SlideData, parents: GroupNodeData[]): () => void {
+  const undos = [...parents]
+    .reverse()
+    .map((group) => fitGroup(shapeElementOf(group)));
+  undos.push(syncGroups(slide, parents));
+  return undoAll(undos);
 }
 
 function requireElement(node: SafeXmlNode, what: string): Element {
@@ -1215,13 +1318,53 @@ function scaleTableGrid(
   };
 }
 
+// Takes slide coordinates, like a node outside a group.
+function transformGroupedNode(
+  slide: SlideData,
+  node: SlideNode,
+  parents: GroupNodeData[],
+  op: SetNodeTransformOperation,
+): () => void {
+  const { position, size, rotation, flipH, flipV } = node;
+  const frame: NodeFrame = {
+    position: op.position ?? position,
+    size: op.size ?? size,
+    rotation: op.rotation ?? rotation,
+    flipH: op.flipH ?? flipH,
+    flipV: op.flipV ?? flipV,
+  };
+  const own = toChildSpace(parents[parents.length - 1], frame);
+  // Tables and charts don't mirror with their group, so their own flips stay.
+  if (node.nodeType === "table" || node.nodeType === "chart")
+    Object.assign(own, { flipH: frame.flipH, flipV: frame.flipV });
+  const undos = [writeFrame(shapeElementOf(node), own)];
+  if (op.size && node.nodeType === "table") {
+    const undoGrid = scaleTableGrid(node as TableNodeData, own.size);
+    if (undoGrid) undos.push(undoGrid);
+  }
+  placeNode(node, frame);
+  undos.push(fitGroups(slide, parents));
+  return undoAll(undos);
+}
+
 function applySetNodeTransform(
   pres: PresentationData,
   op: SetNodeTransformOperation,
 ): EditResult {
   const sourcePackage = requirePkg(pres);
   const slide = findSlide(pres, op.slideId);
-  const node = findNode(pres, slide, op.nodeId);
+  const { node, parents } = findMatch(pres, slide, op.nodeId);
+  if (parents.length > 0) {
+    const undo = transformGroupedNode(slide, node, parents, op);
+    sourcePackage.markDirty(slide.id);
+    return {
+      affectedSlideIds: [slide.id],
+      undo: () => {
+        undo();
+        sourcePackage.markDirty(slide.id);
+      },
+    };
+  }
 
   const prevModel = {
     position: { ...node.position },
@@ -1865,15 +2008,45 @@ export function getParagraphStyles(
   );
 }
 
+function shapeIdsIn(element: Element): string[] {
+  return descendantsNamed(element, "cNvPr").flatMap(
+    (properties) => properties.getAttribute("id") || [],
+  );
+}
+
+// Takes an element that has left the slide.
+function removeAnimationsOf(
+  pres: PresentationData,
+  slide: SlideData,
+  removed: Element,
+): () => void {
+  const spTree = requireSpTree(pres, slide);
+  // Embedded objects can repeat the id of a shape that stays.
+  const remaining = new Set(contentsOf(spTree).flatMap(shapeIdsIn));
+  return removeAnimations(
+    spTree.ownerDocument.documentElement,
+    new Set(shapeIdsIn(removed).filter((id) => !remaining.has(id))),
+  );
+}
+
 function applyDeleteNode(
   pres: PresentationData,
   op: DeleteNodeOperation,
 ): EditResult {
   const sourcePackage = requirePkg(pres);
   const slide = findSlide(pres, op.slideId);
-  const node = findNode(pres, slide, op.nodeId);
+  const match = findMatch(pres, slide, op.nodeId);
+  const parents = [...match.parents];
+  let { node } = match;
+  // A group goes along with the last thing in it.
+  while (
+    parents.length > 0 &&
+    contentsOf(shapeElementOf(parents[parents.length - 1])).length === 1
+  ) {
+    node = parents.pop()!;
+  }
 
-  const element = topLevelElement(node);
+  const element = shapeElementOf(node);
   const parentElement = element.parentElement;
   if (!parentElement)
     throw new Error(
@@ -1882,16 +2055,22 @@ function applyDeleteNode(
 
   const domRef = element.nextElementSibling;
   removeChild(element);
+  const undoAnimations = removeAnimationsOf(pres, slide, element);
 
   const modelIndex = slide.nodes.indexOf(node);
-  slide.nodes.splice(modelIndex, 1);
+  const undoModel =
+    parents.length > 0
+      ? fitGroups(slide, parents)
+      : () => slide.nodes.splice(modelIndex, 0, node);
+  if (parents.length === 0) slide.nodes.splice(modelIndex, 1);
   sourcePackage.markDirty(slide.id);
 
   return {
     affectedSlideIds: [slide.id],
     undo: () => {
+      undoModel();
+      undoAnimations();
       insertChild(parentElement, element, domRef);
-      slide.nodes.splice(modelIndex, 0, node);
       sourcePackage.markDirty(slide.id);
     },
   };
@@ -1947,21 +2126,30 @@ function renumberShapes(copy: Element, nextId: number): number {
   return nextId;
 }
 
-function parseAddedNode(
+function parseSlideShape(
   pres: PresentationData,
   slide: SlideData,
   element: Element,
-): SlideNode {
+): SlideNode | undefined {
   const node = parseRenderableChild(new SafeXmlNode(element), {
     rels: slide.rels,
     partPath: slide.id,
     diagramDrawings: pres.diagramDrawings,
   });
+  if (node) resolveSlideNodePlaceholders(pres, slide, [node]);
+  return node;
+}
+
+function parseAddedNode(
+  pres: PresentationData,
+  slide: SlideData,
+  element: Element,
+): SlideNode {
+  const node = parseSlideShape(pres, slide, element);
   if (!node)
     throw new Error(
       `applyEdit: <${element.localName}> is not a renderable node.`,
     );
-  resolveSlideNodePlaceholders(pres, slide, [node]);
   return node;
 }
 
@@ -1971,8 +2159,8 @@ async function applyDuplicateNode(
 ): Promise<EditResult> {
   const sourcePackage = requirePkg(pres);
   const slide = findSlide(pres, op.slideId);
-  const node = findNode(pres, slide, op.nodeId);
-  const element = topLevelElement(node);
+  const { node, parents } = findMatch(pres, slide, op.nodeId);
+  const element = shapeElementOf(node);
   const parentElement = element.parentElement;
   if (!parentElement) {
     throw new Error(
@@ -1985,8 +2173,11 @@ async function applyDuplicateNode(
   insertChild(parentElement, copy, element.nextElementSibling);
 
   const copyNode = parseAddedNode(pres, slide, copy);
-  const index = slide.nodes.indexOf(node) + 1;
-  slide.nodes.splice(index, 0, copyNode);
+  let undoModel = () => {
+    slide.nodes.splice(slide.nodes.indexOf(copyNode), 1);
+  };
+  if (parents.length > 0) undoModel = syncGroups(slide, parents);
+  else slide.nodes.splice(slide.nodes.indexOf(node) + 1, 0, copyNode);
 
   // The copy gets its full transform: an inherited placeholder position has to
   // become its own before it can be offset.
@@ -2005,8 +2196,8 @@ async function applyDuplicateNode(
     createdNodeIds: [copyNode.id],
     undo: () => {
       transform.undo();
+      undoModel();
       removeChild(copy);
-      slide.nodes.splice(slide.nodes.indexOf(copyNode), 1);
       sourcePackage.markDirty(slide.id);
     },
   };
@@ -2018,8 +2209,8 @@ function applyReorderNode(
 ): EditResult {
   const sourcePackage = requirePkg(pres);
   const slide = findSlide(pres, op.slideId);
-  const node = findNode(pres, slide, op.nodeId);
-  const element = topLevelElement(node);
+  const { node, parents } = findMatch(pres, slide, op.nodeId);
+  const element = shapeElementOf(node);
   const parentElement = element.parentElement;
   if (!parentElement) {
     throw new Error(
@@ -2027,8 +2218,14 @@ function applyReorderNode(
     );
   }
 
-  const fromIndex = slide.nodes.indexOf(node);
-  const last = slide.nodes.length - 1;
+  const isGrouped = parents.length > 0;
+  const siblings = isGrouped
+    ? getShapeGroupChildren(pres, slide, parents[parents.length - 1]).map(
+        shapeElementOf,
+      )
+    : slide.nodes.map(shapeElementOf);
+  const fromIndex = siblings.indexOf(element);
+  const last = siblings.length - 1;
   const toIndex = {
     front: last,
     back: 0,
@@ -2039,7 +2236,7 @@ function applyReorderNode(
 
   // Place the element next to the node it swaps with, so XML children the
   // model doesn't render keep their places.
-  const neighbor = topLevelElement(slide.nodes[toIndex]);
+  const neighbor = siblings[toIndex];
   const originalNext = element.nextElementSibling;
   removeChild(element);
   insertChild(
@@ -2047,17 +2244,244 @@ function applyReorderNode(
     element,
     toIndex > fromIndex ? neighbor.nextElementSibling : neighbor,
   );
-  slide.nodes.splice(fromIndex, 1);
-  slide.nodes.splice(toIndex, 0, node);
+  let undoModel = () => {
+    slide.nodes.splice(slide.nodes.indexOf(node), 1);
+    slide.nodes.splice(fromIndex, 0, node);
+  };
+  if (isGrouped) {
+    undoModel = syncGroups(slide, parents);
+  } else {
+    slide.nodes.splice(fromIndex, 1);
+    slide.nodes.splice(toIndex, 0, node);
+  }
   sourcePackage.markDirty(slide.id);
 
   return {
     affectedSlideIds: [slide.id],
     undo: () => {
+      undoModel();
       removeChild(element);
       insertChild(parentElement, element, originalNext);
-      slide.nodes.splice(slide.nodes.indexOf(node), 1);
-      slide.nodes.splice(fromIndex, 0, node);
+      sourcePackage.markDirty(slide.id);
+    },
+  };
+}
+
+interface GroupMembers {
+  nodes: SlideNode[];
+  parents: GroupNodeData[];
+}
+
+function findGroupMembers(
+  pres: PresentationData,
+  slide: SlideData,
+  nodeIds: string[],
+): GroupMembers | null {
+  const matches = [...new Set(nodeIds)].map((id) =>
+    findNodeOnSlide(pres, slide, id),
+  );
+  const parents = matches[0]?.parents ?? [];
+  const parent = parents[parents.length - 1];
+  const nodes: SlideNode[] = [];
+  for (const match of matches) {
+    if (
+      !match ||
+      match.parents[match.parents.length - 1] !== parent ||
+      match.node.placeholder ||
+      match.node.nodeType === "table" ||
+      getIsLocked(shapeElementOf(match.node), "noGrp")
+    )
+      return null;
+    nodes.push(match.node);
+  }
+  return nodes.length > 1 ? { nodes, parents } : null;
+}
+
+/** Whether `groupNodes` accepts these nodes. */
+export function canGroupNodes(
+  presentation: PresentationData,
+  slideId: string,
+  nodeIds: string[],
+): boolean {
+  const slide = findSlide(presentation, slideId);
+  return findGroupMembers(presentation, slide, nodeIds) !== null;
+}
+
+/** Whether `ungroupNode` accepts this node. */
+export function canUngroupNode(
+  presentation: PresentationData,
+  slideId: string,
+  nodeId: string,
+): boolean {
+  const slide = findSlide(presentation, slideId);
+  const node = findNodeOnSlide(presentation, slide, nodeId)?.node;
+  return (
+    node !== undefined &&
+    getIsShapeGroup(node) &&
+    !getIsLocked(shapeElementOf(node), "noUngrp")
+  );
+}
+
+function applyGroupNodes(
+  pres: PresentationData,
+  op: GroupNodesOperation,
+): EditResult {
+  const sourcePackage = requirePkg(pres);
+  const slide = findSlide(pres, op.slideId);
+  const members = findGroupMembers(pres, slide, op.nodeIds);
+  if (!members)
+    throw new Error(
+      `applyEdit: nodes "${op.nodeIds.join('", "')}" can't be grouped.`,
+    );
+
+  const { parents } = members;
+  const chosen = new Set(members.nodes.map(shapeElementOf));
+  const parentElement = [...chosen][0].parentElement!;
+  const elements = shapesIn(parentElement).filter((shape) => chosen.has(shape));
+  const originalNext = elements.map((element) => element.nextElementSibling);
+
+  const group = createGroup(
+    parentElement,
+    nextShapeId(requireSpTree(pres, slide)),
+    getUnionBounds(
+      elements.map((element) => parseBaseProps(new SafeXmlNode(element))),
+    ),
+    elements,
+  );
+  insertChild(
+    parentElement,
+    group,
+    elements[elements.length - 1].nextElementSibling,
+  );
+  for (const element of elements) {
+    removeChild(element);
+    insertChild(group, element, null);
+  }
+
+  // As in PowerPoint, only the group can be animated. Media needs its timing to play.
+  const undoAnimations = removeAnimations(
+    group.ownerDocument.documentElement,
+    new Set(
+      elements
+        .filter((element) => !getIsMedia(element))
+        .map((element) => shapeIdsIn(element)[0]),
+    ),
+  );
+
+  const node = parseAddedNode(pres, slide, group);
+  const previousNodes = [...slide.nodes];
+  let undoModel = () => {
+    slide.nodes.splice(0, slide.nodes.length, ...previousNodes);
+  };
+  if (parents.length > 0) {
+    undoModel = syncGroups(slide, parents);
+  } else {
+    const grouped = new Set(members.nodes);
+    const top = Math.max(
+      ...members.nodes.map((member) => slide.nodes.indexOf(member)),
+    );
+    slide.nodes.splice(
+      0,
+      slide.nodes.length,
+      ...previousNodes.flatMap((sibling, index) =>
+        index === top ? [node] : grouped.has(sibling) ? [] : [sibling],
+      ),
+    );
+  }
+  sourcePackage.markDirty(slide.id);
+
+  return {
+    affectedSlideIds: [slide.id],
+    createdNodeIds: [node.id],
+    undo: () => {
+      undoModel();
+      undoAnimations();
+      removeChild(group);
+      for (let index = elements.length - 1; index >= 0; index--) {
+        removeChild(elements[index]);
+        insertChild(parentElement, elements[index], originalNext[index]);
+      }
+      sourcePackage.markDirty(slide.id);
+    },
+  };
+}
+
+function applyUngroupNode(
+  pres: PresentationData,
+  op: UngroupNodeOperation,
+): EditResult {
+  const sourcePackage = requirePkg(pres);
+  const slide = findSlide(pres, op.slideId);
+  const { node, parents } = findMatch(pres, slide, op.nodeId);
+  if (!getIsShapeGroup(node))
+    throw new Error(`applyEdit: node "${op.nodeId}" is not a group.`);
+  const group = shapeElementOf(node);
+  if (getIsLocked(group, "noUngrp"))
+    throw new Error(`applyEdit: group "${op.nodeId}" can't be ungrouped.`);
+
+  const parentElement = group.parentElement!;
+  const space = parseGroupNode(new SafeXmlNode(group));
+  const fill = getGroupFill(group);
+  const elements = contentsOf(group);
+  const undos: (() => void)[] = [];
+  for (const element of elements.flatMap((content) =>
+    SHAPE_NAMES.has(content.localName) ? [content] : framesIn(content),
+  )) {
+    const child = parseGroupChildAt(
+      pres,
+      slide,
+      space,
+      new SafeXmlNode(element),
+    );
+    if (!child && framesIn(element).length === 0) continue;
+    const placed = child ?? parseBaseProps(new SafeXmlNode(element));
+    const { flipH, flipV } = placed;
+    // Going through the slide is exact where a group further out is stretched unevenly.
+    const frame =
+      parents.length > 0
+        ? toChildSpace(parents[parents.length - 1], toParentSpace(node, placed))
+        : toParentSpace(space, placed);
+    const isMirrored = child
+      ? child.nodeType !== "table" && child.nodeType !== "chart"
+      : element.localName !== "graphicFrame";
+    undos.push(
+      writeFrame(element, isMirrored ? frame : { ...frame, flipH, flipV }),
+    );
+    undos.push(bakeGroupFill(element, fill));
+  }
+
+  const originalNext = elements.map((element) => element.nextElementSibling);
+  const groupNext = group.nextElementSibling;
+  for (const element of elements) {
+    removeChild(element);
+    insertChild(parentElement, element, group);
+  }
+  removeChild(group);
+  const undoAnimations = removeAnimationsOf(pres, slide, group);
+
+  const previousNodes = [...slide.nodes];
+  let undoModel = () => {
+    slide.nodes.splice(0, slide.nodes.length, ...previousNodes);
+  };
+  const added = elements.flatMap(
+    (element) => parseSlideShape(pres, slide, element) ?? [],
+  );
+  if (parents.length > 0) undoModel = syncGroups(slide, parents);
+  else slide.nodes.splice(slide.nodes.indexOf(node), 1, ...added);
+  sourcePackage.markDirty(slide.id);
+
+  return {
+    affectedSlideIds: [slide.id],
+    createdNodeIds: added.map((child) => child.id),
+    undo: () => {
+      undoModel();
+      undoAnimations();
+      insertChild(parentElement, group, groupNext);
+      for (let index = elements.length - 1; index >= 0; index--) {
+        removeChild(elements[index]);
+        insertChild(group, elements[index], originalNext[index]);
+      }
+      undoAll(undos)();
       sourcePackage.markDirty(slide.id);
     },
   };
@@ -2370,8 +2794,8 @@ function contentTypeOf(
 }
 
 /**
- * Copies top-level nodes for `pasteNodes` in stacking order, writing out
- * inherited positions and carrying the image parts they use.
+ * Copies nodes for `pasteNodes` in stacking order, writing out inherited or
+ * grouped positions and carrying the image parts they use.
  */
 export async function copyNodes(
   pres: PresentationData,
@@ -2385,23 +2809,36 @@ export async function copyNodes(
 
   // Everything is captured before the first await, since a cut deletes the
   // nodes right after copying them.
-  const captured = slide.nodes
-    .filter((node) => nodeIds.includes(node.id))
-    .map((node) => {
-      const element = topLevelElement(node);
+  const captured = nodeIds
+    .flatMap((id) => {
+      const match = findNodeOnSlide(pres, slide, id);
+      return match ? [{ ...match, element: shapeElementOf(match.node) }] : [];
+    })
+    .sort((a, b) =>
+      a.element.compareDocumentPosition(b.element) &
+      a.element.DOCUMENT_POSITION_FOLLOWING
+        ? -1
+        : 1,
+    )
+    .map(({ node, parents, element }) => {
       const copy = element.cloneNode(true) as Element;
-      const xfrm = getOrCreateXfrmOn(
-        new SafeXmlNode(copy),
-        node.nodeType,
-        node.id,
-      );
-      if (xfrm.created) {
-        xfrm.offElement.setAttribute("x", String(pxToEmu(node.position.x)));
-        xfrm.offElement.setAttribute("y", String(pxToEmu(node.position.y)));
-        xfrm.extElement.setAttribute("cx", String(pxToEmu(node.size.w)));
-        xfrm.extElement.setAttribute("cy", String(pxToEmu(node.size.h)));
+      if (parents.length > 0) {
+        writeFrame(copy, node);
+        bakeGroupFill(copy, getGroupFill(element.parentElement!));
+      } else {
+        const xfrm = getOrCreateXfrmOn(
+          new SafeXmlNode(copy),
+          node.nodeType,
+          node.id,
+        );
+        if (xfrm.created) {
+          xfrm.offElement.setAttribute("x", String(pxToEmu(node.position.x)));
+          xfrm.offElement.setAttribute("y", String(pxToEmu(node.position.y)));
+          xfrm.extElement.setAttribute("cx", String(pxToEmu(node.size.w)));
+          xfrm.extElement.setAttribute("cy", String(pxToEmu(node.size.h)));
+        }
       }
-      const rels = relationshipIdsIn(element).flatMap((id) => {
+      const rels = relationshipIdsIn(copy).flatMap((id) => {
         const rel = slide.rels.get(id);
         return rel ? [[id, rel] as const] : [];
       });
@@ -2904,7 +3341,7 @@ function rewriteTable(
 ): EditResult {
   const sourcePackage = requirePkg(pres);
   const slide = findSlide(pres, slideId);
-  const node = findNode(pres, slide, nodeId);
+  const { node, parents } = findMatch(pres, slide, nodeId);
   const original = requireElement(node.source, "table frame");
   if (node.nodeType !== "table" || original.localName !== "graphicFrame") {
     throw new Error(`applyEdit: node "${nodeId}" is not a table.`);
@@ -2935,15 +3372,17 @@ function rewriteTable(
   removeChild(original);
   const next = parseAddedNode(pres, slide, clone);
   const index = slide.nodes.indexOf(node);
-  slide.nodes[index] = next;
+  const undoFit = parents.length > 0 ? fitGroups(slide, parents) : null;
+  if (!undoFit) slide.nodes[index] = next;
   sourcePackage.markDirty(slide.id);
 
   return {
     affectedSlideIds: [slide.id],
     undo: () => {
+      undoFit?.();
       insertChild(parent, original, clone);
       removeChild(clone);
-      slide.nodes[index] = node;
+      if (!undoFit) slide.nodes[index] = node;
       sourcePackage.markDirty(slide.id);
     },
   };
@@ -4246,7 +4685,7 @@ async function applySetSlideLayout(
 
   const undos = [await setLayoutRelationship(pres, slide, op.layoutId)];
   for (const node of placeholders) {
-    const element = topLevelElement(node);
+    const element = shapeElementOf(node);
     const slot = matches.get(node);
     if (slot) {
       const ph = placeholderElement(new SafeXmlNode(element));
@@ -4276,7 +4715,10 @@ async function applySetSlideLayout(
       SKIPPED_PLACEHOLDER_TYPES.has(node.placeholder?.type ?? "") ||
       (node.nodeType === "shape" && !hasVisibleText(node))
     ) {
-      undos.push(detachElement(element));
+      undos.push(
+        detachElement(element),
+        removeAnimationsOf(pres, slide, element),
+      );
     } else {
       // A kept placeholder sharing an idx with one of the new layout's would
       // inherit that placeholder's styles and prompt.

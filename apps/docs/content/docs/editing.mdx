@@ -34,6 +34,8 @@ Editing requires two things: loading the presentation with `readOnly={false}`, a
 - **Duplicate** the selection with <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>D</Kbd></KbdGroup>
 - **Copy, cut, and paste** shapes with <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>C</Kbd></KbdGroup>, <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>X</Kbd></KbdGroup>, and <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>V</Kbd></KbdGroup>, within a deck or between decks on the page; paste an image to insert it
 - **Arrange** with <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>]</Kbd></KbdGroup> and <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>[</Kbd></KbdGroup> (one step forward or backward), or with <Kbd>Shift</Kbd> held (to the front or back)
+- **Group** shapes with <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>G</Kbd></KbdGroup> and ungroup them with <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>Shift</Kbd><Kbd>G</Kbd></KbdGroup>
+- **Edit inside a group**: click a selected group again, or press <Kbd>Enter</Kbd>, to select a shape in it; <Kbd>Escape</Kbd> goes back to the group
 - **Nudge** with the arrow keys (1 px, or 10 px while holding <Kbd>Shift</Kbd>)
 - **Undo** and **redo** with <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>Z</Kbd></KbdGroup> and <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>Shift</Kbd><Kbd>Z</Kbd></KbdGroup> (or <KbdGroup><Kbd>Ctrl/Cmd</Kbd><Kbd>Y</Kbd></KbdGroup>)
 
@@ -285,6 +287,14 @@ const { createdNodeIds } = await store.edit({
 });
 await store.edit({ type: "reorderNode", slideId, nodeId, order: "front" }); // or "back", "forward", "backward"
 
+// Group shapes that share a parent, and take the group apart again
+const { createdNodeIds: groupIds } = await store.edit({
+  type: "groupNodes",
+  slideId,
+  nodeIds: ["2", "3"],
+});
+await store.edit({ type: "ungroupNode", slideId, nodeId: groupIds![0] });
+
 // Insert an image: its own size scaled to fit, centered, unless you pass `size` and `position`
 await store.edit({
   type: "addImage",
@@ -387,6 +397,7 @@ The hook also returns:
 
 - `mode`, `anchor`, `nodeIds`, and `nodes` for the current selection
 - `select`, `clear`, `duplicate`, `remove`, and `reorder` to change it
+- `group` and `ungroup`, with `canGroup` and `canUngroup` to disable their buttons; placeholders and tables can't be grouped
 - `isMultiSelect` and `setMultiSelect` to [select several shapes by touch](#selecting-several-shapes-by-touch)
 - `editText(nodeId, cell?)` to start editing a shape's text or a table cell
 - `insertTextBox`, `insertShape`, and `insertTable` to add content
@@ -394,6 +405,10 @@ The hook also returns:
 - `startDrawing` and `drawTool` to place a text box or shape by clicking or dragging
 
 `getPresentationFonts(presentation)` lists the deck's fonts for a font picker, and `getPresetShapePath(geometry, width, height)` returns SVG path data for a shape picker.
+
+### Shapes inside groups
+
+`slide.nodes` lists only a slide's top-level shapes. `findSlideNode(presentation, slideId, nodeId)` finds a shape at any depth, with the groups around it in `parents`, and `getGroupChildren(presentation, slideId, nodeId)` lists what a group holds. Both give positions and sizes in slide pixels, and every edit takes them the same way, however the group is scaled or turned.
 
 ### Floating toolbar
 

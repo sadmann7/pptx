@@ -39,6 +39,8 @@ export interface RenderContext {
   thumbnail?: boolean;
   // Lays text out at its own size, without the squeezes that hide font differences.
   isMeasuring?: boolean;
+  // Set for a slide's own shapes, whose group children are marked for editing.
+  isSlideNode?: boolean;
 }
 
 export function createRenderContext(

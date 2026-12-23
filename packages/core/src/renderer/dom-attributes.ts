@@ -5,6 +5,8 @@
 export const PPTX_ATTRS = {
   /** Shape/node wrapper element; the value is the node id. */
   nodeId: "data-pptx-node-id",
+  /** Wrapper element of a shape inside a group; the value is the shape's node id. */
+  childId: "data-pptx-child-id",
   /** Paragraph div inside a text body; the value is the source paragraph index. */
   paragraph: "data-pptx-p",
   /** Styled run span inside a paragraph; the value is the source run index. */
