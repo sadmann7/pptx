@@ -1,6 +1,5 @@
 ﻿import { PlaceholderInfo } from "../model/nodes/base";
 import type { TextBody, TextParagraph, TextRun } from "../model/nodes/shape";
-import { normalizePlaceholderType } from "../model/presentation";
 import { parseOoxmlBool } from "../ooxml/boolean";
 import { isExternalTargetMode } from "../ooxml/rel";
 import { angleToDeg, emuToPx, pctToDecimal } from "../ooxml/unit";
@@ -9,241 +8,17 @@ import { isAllowedExternalUrl } from "../utils/url";
 import { RenderContext } from "./context";
 import { PPTX_ATTRS, PPTX_DATASET } from "./dom-attributes";
 import { cssFontFamilyStack, resolveThemeFont } from "./font";
+import { setLineSpacing } from "./line-height";
+import { updateListMarkers } from "./list-marker";
 import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
+import type { MergedParagraphStyle } from "./paragraph-style";
+import {
+  findStyleAtLevel,
+  getParagraphFontSize,
+  mergeParagraphStyle,
+} from "./paragraph-style";
 import { resolveColor, resolveColorToCss, resolveFill } from "./style";
 import { getEffectiveBodyPrChild } from "./text-body-props";
-
-function findStyleAtLevel(
-  styleNode: SafeXmlNode | undefined,
-  level: number,
-): SafeXmlNode {
-  if (!styleNode || !styleNode.exists()) {
-    return new SafeXmlNode(null);
-  }
-  const lvlNode = styleNode.child(`lvl${level + 1}pPr`);
-  if (lvlNode.exists()) return lvlNode;
-  return styleNode.child("defPPr");
-}
-
-function getPlaceholderCategory(
-  placeholder: PlaceholderInfo | undefined,
-): "title" | "body" | "other" {
-  if (!placeholder || !placeholder.type) return "other";
-  const t = placeholder.type;
-  if (t === "title" || t === "ctrTitle") return "title";
-  if (
-    t === "body" ||
-    t === "subTitle" ||
-    t === "obj" ||
-    t === "dt" ||
-    t === "ftr" ||
-    t === "sldNum"
-  ) {
-    return "body";
-  }
-  return "other";
-}
-
-function findPlaceholderNode(
-  placeholders: SafeXmlNode[],
-  info: PlaceholderInfo,
-): SafeXmlNode | undefined {
-  for (const ph of placeholders) {
-    let phEl: SafeXmlNode | undefined;
-    const nvSpPr = ph.child("nvSpPr");
-    if (nvSpPr.exists()) {
-      phEl = nvSpPr.child("nvPr").child("ph");
-    }
-    if (!phEl || !phEl.exists()) {
-      const nvPicPr = ph.child("nvPicPr");
-      if (nvPicPr.exists()) {
-        phEl = nvPicPr.child("nvPr").child("ph");
-      }
-    }
-    if (!phEl || !phEl.exists()) continue;
-
-    const phType = phEl.attr("type");
-    const phIdx = phEl.numAttr("idx");
-
-    // Matches by idx, then exact type, then equivalent type (title≡ctrTitle, body≡subTitle≡obj).
-    if (info.idx !== undefined && phIdx === info.idx) return ph;
-    if (info.type && phType === info.type) return ph;
-    if (
-      info.type &&
-      normalizePlaceholderType(phType) === normalizePlaceholderType(info.type)
-    ) {
-      return ph;
-    }
-  }
-  return undefined;
-}
-
-function getPlaceholderLstStyle(phNode: SafeXmlNode): SafeXmlNode | undefined {
-  const txBody = phNode.child("txBody");
-  if (!txBody.exists()) return undefined;
-  const lstStyle = txBody.child("lstStyle");
-  return lstStyle.exists() ? lstStyle : undefined;
-}
-
-interface MergedParagraphStyle {
-  align?: string;
-  rtl?: boolean;
-  marginLeft?: number;
-  textIndent?: number;
-  defaultTabSize?: number;
-  lineHeight?: string;
-  // Set for spcPts line spacing, which needs per-line wrappers for CJK fonts.
-  lineHeightAbsolute?: boolean;
-  spaceBefore?: number;
-  spaceBeforePct?: number; // Fraction of the font size.
-  spaceAfter?: number;
-  spaceAfterPct?: number; // Fraction of the font size.
-  bulletChar?: string;
-  bulletFont?: string;
-  bulletAutoNum?: string;
-  bulletAutoNumStartAt?: number;
-  bulletSizePct?: number;
-  bulletSizePt?: number;
-  bulletColorFollowsText?: boolean;
-  bulletNone?: boolean;
-  bulletColorNode?: SafeXmlNode;
-  defRPr?: SafeXmlNode;
-  defRPrs?: SafeXmlNode[];
-}
-
-function mergeParagraphProps(
-  target: MergedParagraphStyle,
-  pPr: SafeXmlNode,
-): void {
-  if (!pPr.exists()) return;
-
-  const algn = pPr.attr("algn");
-  if (algn) target.align = algn;
-
-  const rtl = pPr.attr("rtl");
-  if (rtl !== undefined) target.rtl = parseOoxmlBool(rtl);
-
-  const marL = pPr.numAttr("marL");
-  if (marL !== undefined) target.marginLeft = emuToPx(marL);
-
-  const indent = pPr.numAttr("indent");
-  if (indent !== undefined) target.textIndent = emuToPx(indent);
-
-  const defTabSz = pPr.numAttr("defTabSz");
-  if (defTabSz !== undefined) target.defaultTabSize = emuToPx(defTabSz);
-
-  // spcPct 100000 is single spacing. Line height must be unitless: a percentage
-  // is resolved once against the parent's font-size and inherited as fixed px,
-  // so larger runs inside would overlap.
-  const lnSpc = pPr.child("lnSpc");
-  if (lnSpc.exists()) {
-    const spcPct = lnSpc.child("spcPct");
-    if (spcPct.exists()) {
-      const val = spcPct.numAttr("val");
-      if (val !== undefined) {
-        target.lineHeight = `${(val / 100000).toFixed(3)}`;
-      }
-    }
-    const spcPts = lnSpc.child("spcPts");
-    if (spcPts.exists()) {
-      const val = spcPts.numAttr("val");
-      if (val !== undefined) {
-        target.lineHeight = `${val / 100}pt`;
-        target.lineHeightAbsolute = true;
-      }
-    }
-  }
-
-  const spcBef = pPr.child("spcBef");
-  if (spcBef.exists()) {
-    const spcPts = spcBef.child("spcPts");
-    if (spcPts.exists()) {
-      const val = spcPts.numAttr("val");
-      if (val !== undefined) target.spaceBefore = val / 100;
-    }
-    const spcPct = spcBef.child("spcPct");
-    if (spcPct.exists()) {
-      const val = spcPct.numAttr("val");
-      if (val !== undefined) target.spaceBeforePct = val / 100000;
-    }
-  }
-
-  const spcAft = pPr.child("spcAft");
-  if (spcAft.exists()) {
-    const spcPts = spcAft.child("spcPts");
-    if (spcPts.exists()) {
-      const val = spcPts.numAttr("val");
-      if (val !== undefined) target.spaceAfter = val / 100;
-    }
-    const spcPct = spcAft.child("spcPct");
-    if (spcPct.exists()) {
-      const val = spcPct.numAttr("val");
-      if (val !== undefined) target.spaceAfterPct = val / 100000;
-    }
-  }
-
-  const buChar = pPr.child("buChar");
-  if (buChar.exists()) {
-    target.bulletChar = buChar.attr("char") || "";
-    target.bulletNone = false;
-  }
-  const buAutoNum = pPr.child("buAutoNum");
-  if (buAutoNum.exists()) {
-    target.bulletAutoNum = buAutoNum.attr("type") || "arabicPeriod";
-    const startAt = buAutoNum.numAttr("startAt");
-    if (startAt !== undefined) target.bulletAutoNumStartAt = startAt;
-    target.bulletNone = false;
-  }
-  const buNone = pPr.child("buNone");
-  if (buNone.exists()) {
-    target.bulletNone = true;
-    target.bulletChar = undefined;
-    target.bulletAutoNum = undefined;
-  }
-  const buFont = pPr.child("buFont");
-  if (buFont.exists()) {
-    target.bulletFont = buFont.attr("typeface");
-  }
-  const buSzPct = pPr.child("buSzPct");
-  if (buSzPct.exists()) {
-    const val = buSzPct.numAttr("val");
-    if (val !== undefined) {
-      target.bulletSizePct = val / 100000;
-      target.bulletSizePt = undefined;
-    }
-  }
-  const buSzPts = pPr.child("buSzPts");
-  if (buSzPts.exists()) {
-    const val = buSzPts.numAttr("val");
-    if (val !== undefined) {
-      target.bulletSizePt = val / 100;
-      target.bulletSizePct = undefined;
-    }
-  }
-  const buSzTx = pPr.child("buSzTx");
-  if (buSzTx.exists()) {
-    target.bulletSizePct = undefined;
-    target.bulletSizePt = undefined;
-  }
-  // `a:buClrTx` must override inherited bullet colors.
-  const buClrTx = pPr.child("buClrTx");
-  if (buClrTx.exists()) {
-    target.bulletColorFollowsText = true;
-    target.bulletColorNode = undefined;
-  }
-  const buClr = pPr.child("buClr");
-  if (buClr.exists()) {
-    target.bulletColorNode = buClr;
-    target.bulletColorFollowsText = false;
-  }
-
-  const defRPr = pPr.child("defRPr");
-  if (defRPr.exists()) {
-    target.defRPr = defRPr;
-    target.defRPrs ??= [];
-    target.defRPrs.push(defRPr);
-  }
-}
 
 interface MergedRunStyle {
   fontSize?: number;
@@ -656,61 +431,6 @@ function applyClippedTextBackground(element: HTMLElement, css: string): void {
   element.style.color = "transparent";
 }
 
-function generateAutoNumber(type: string, num: number): string {
-  switch (type) {
-    case "arabicPeriod":
-      return `${num}.`;
-    case "arabicParenR":
-      return `${num})`;
-    case "arabicParenBoth":
-      return `(${num})`;
-    case "arabicPlain":
-      return `${num}`;
-    case "romanUcPeriod":
-      return `${toRoman(num)}.`;
-    case "romanLcPeriod":
-      return `${toRoman(num).toLowerCase()}.`;
-    case "alphaUcPeriod":
-      return `${String.fromCharCode(64 + (((num - 1) % 26) + 1))}.`;
-    case "alphaLcPeriod":
-      return `${String.fromCharCode(96 + (((num - 1) % 26) + 1))}.`;
-    case "alphaUcParenR":
-      return `${String.fromCharCode(64 + (((num - 1) % 26) + 1))})`;
-    case "alphaLcParenR":
-      return `${String.fromCharCode(96 + (((num - 1) % 26) + 1))})`;
-    default:
-      return `${num}.`;
-  }
-}
-
-function toRoman(num: number): string {
-  const vals = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-  const syms = [
-    "M",
-    "CM",
-    "D",
-    "CD",
-    "C",
-    "XC",
-    "L",
-    "XL",
-    "X",
-    "IX",
-    "V",
-    "IV",
-    "I",
-  ];
-  let result = "";
-  let remaining = num;
-  for (let i = 0; i < vals.length; i++) {
-    while (remaining >= vals[i]) {
-      result += syms[i];
-      remaining -= vals[i];
-    }
-  }
-  return result;
-}
-
 interface RenderTextBodyOptions {
   cellTextColor?: string;
   // The cellText* values override inherited styles but yield to explicit run rPr.
@@ -733,8 +453,6 @@ export function renderTextBody(
   container: HTMLElement,
   options?: RenderTextBodyOptions,
 ): void {
-  const category = getPlaceholderCategory(placeholder);
-
   let fontScale = 1;
   let lnSpcReduction = 0;
   const normAutofit = getEffectiveBodyPrChild(textBody, "normAutofit");
@@ -747,7 +465,6 @@ export function renderTextBody(
   if (fontScale !== 1)
     container.dataset[PPTX_DATASET.fontScale] = String(fontScale);
 
-  const bulletCounters = new Map<string, number>();
   const visibleParagraphIndexes = textBody.paragraphs
     .map((paragraph, index) => ({
       index,
@@ -774,6 +491,7 @@ export function renderTextBody(
     paraDiv.style.boxSizing = "border-box";
     paraDiv.style.overflowWrap = "anywhere";
     const level = paragraph.level;
+    if (level > 0) paraDiv.dataset[PPTX_DATASET.level] = String(level);
     if (options?.isVerticalText) {
       paraDiv.style.wordBreak = "keep-all";
     }
@@ -786,53 +504,7 @@ export function renderTextBody(
       paragraphIndex === singleVisibleParagraph &&
       !hasLineBreaks;
 
-    const merged: MergedParagraphStyle = {};
-
-    mergeParagraphProps(
-      merged,
-      findStyleAtLevel(ctx.presentation.defaultTextStyle, level),
-    );
-
-    mergeParagraphProps(
-      merged,
-      findStyleAtLevel(ctx.master.defaultTextStyle, level),
-    );
-
-    const masterTextStyle =
-      category === "title"
-        ? ctx.master.textStyles.titleStyle
-        : category === "body"
-          ? ctx.master.textStyles.bodyStyle
-          : ctx.master.textStyles.otherStyle;
-    mergeParagraphProps(merged, findStyleAtLevel(masterTextStyle, level));
-
-    if (placeholder) {
-      const masterPh = findPlaceholderNode(
-        ctx.master.placeholders,
-        placeholder,
-      );
-      if (masterPh) {
-        const lstStyle = getPlaceholderLstStyle(masterPh);
-        mergeParagraphProps(merged, findStyleAtLevel(lstStyle, level));
-      }
-    }
-
-    if (placeholder) {
-      const layoutPh = findPlaceholderNode(
-        ctx.layout.placeholders.map((e) => e.node),
-        placeholder,
-      );
-      if (layoutPh) {
-        const lstStyle = getPlaceholderLstStyle(layoutPh);
-        mergeParagraphProps(merged, findStyleAtLevel(lstStyle, level));
-      }
-    }
-
-    mergeParagraphProps(merged, findStyleAtLevel(textBody.listStyle, level));
-
-    if (paragraph.properties) {
-      mergeParagraphProps(merged, paragraph.properties);
-    }
+    const merged = mergeParagraphStyle(ctx, textBody, paragraph, placeholder);
 
     if (merged.align) {
       const alignMap: Record<string, string> = {
@@ -849,48 +521,28 @@ export function renderTextBody(
     if (merged.rtl !== undefined) {
       paraDiv.style.direction = merged.rtl ? "rtl" : "ltr";
     }
+    const startPadding = merged.rtl ? "paddingRight" : "paddingLeft";
     if (merged.marginLeft !== undefined) {
-      paraDiv.style.paddingLeft = `${merged.marginLeft}px`;
+      paraDiv.style[startPadding] = `${merged.marginLeft}px`;
     }
     if (merged.textIndent !== undefined) {
       paraDiv.style.textIndent = `${merged.textIndent}px`;
     }
-    let effectiveLineHeight = merged.lineHeight ?? options?.defaultLineHeight;
-    if (effectiveLineHeight) {
-      if (lnSpcReduction > 0) {
-        const parsed = parseFloat(effectiveLineHeight);
-        if (!isNaN(parsed)) {
-          if (effectiveLineHeight.includes("pt")) {
-            effectiveLineHeight = `${(parsed * (1 - lnSpcReduction)).toFixed(2)}pt`;
-          } else {
-            effectiveLineHeight = `${(parsed * (1 - lnSpcReduction)).toFixed(3)}`;
-          }
-        }
-      }
-      if (options?.isVerticalText && !merged.lineHeightAbsolute) {
-        effectiveLineHeight = "1";
-      } else if (isSingleLineAutoFitParagraph && merged.lineHeightAbsolute) {
-        effectiveLineHeight = "normal";
-      }
-      paraDiv.style.lineHeight = effectiveLineHeight!;
+    const lineSpacing =
+      Number.parseFloat(merged.lineHeight ?? "1") * (1 - lnSpcReduction);
+    // Single spacing is the font's own line height. Other multiples need the font, below.
+    let effectiveLineHeight = merged.lineHeightAbsolute
+      ? `${Number(lineSpacing.toFixed(2))}pt`
+      : options?.defaultLineHeight;
+    if (options?.isVerticalText && !merged.lineHeightAbsolute) {
+      if (merged.lineHeight || effectiveLineHeight) effectiveLineHeight = "1";
+    } else if (isSingleLineAutoFitParagraph && merged.lineHeightAbsolute) {
+      effectiveLineHeight = "normal";
     }
+    if (effectiveLineHeight) paraDiv.style.lineHeight = effectiveLineHeight;
     // Percentage-based spacing is relative to defRPr or the first run's size.
-    let effectiveFontSize = 12;
+    const effectiveFontSize = getParagraphFontSize(merged, paragraph);
     const defaultRunStyle = getParagraphDefaultRunStyle(merged, ctx);
-    if (defaultRunStyle.fontSize !== undefined)
-      effectiveFontSize = defaultRunStyle.fontSize;
-    const firstRunSize =
-      paragraph.runs.length > 0
-        ? paragraph.runs[0].properties?.numAttr("sz")
-        : undefined;
-    if (firstRunSize !== undefined) {
-      effectiveFontSize = firstRunSize / 100;
-    } else if (!hasVisibleRuns && paragraph.endParaRPr) {
-      // Empty paragraphs (no runs, or only empty-text runs; common in Google
-      // Slides exports) take their line height from endParaRPr, like PowerPoint.
-      const sz = paragraph.endParaRPr.numAttr("sz");
-      if (sz !== undefined) effectiveFontSize = sz / 100;
-    }
     // Line boxes include a strut from the block's own font size, so an inherited page font would overflow small labels.
     paraDiv.style.fontSize = `${effectiveFontSize * fontScale}pt`;
 
@@ -969,33 +621,21 @@ export function renderTextBody(
       paraDiv.style.marginBottom = `${merged.spaceAfterPct * effectiveFontSize}pt`;
     }
 
-    // PowerPoint shows no bullets on metadata placeholders or on empty paragraphs.
-    const suppressBullet =
-      !hasVisibleRuns ||
-      placeholder?.type === "sldNum" ||
-      placeholder?.type === "dt" ||
-      placeholder?.type === "ftr" ||
-      placeholder?.type === "title" ||
-      placeholder?.type === "ctrTitle" ||
-      placeholder?.type === "subTitle";
-    let bulletPrefix = "";
-    if (!suppressBullet && merged.bulletNone !== true) {
-      if (merged.bulletChar) {
-        bulletPrefix = merged.bulletChar;
-      } else if (merged.bulletAutoNum) {
-        const counterKey = `${level}:${merged.bulletAutoNum}`;
-        const num =
-          merged.bulletAutoNumStartAt ?? bulletCounters.get(counterKey) ?? 1;
-        bulletPrefix = generateAutoNumber(merged.bulletAutoNum, num);
-        bulletCounters.set(counterKey, num + 1);
-      }
-    }
-
-    if (bulletPrefix) {
+    const isBulleted =
+      merged.bulletNone !== true &&
+      Boolean(merged.bulletChar || merged.bulletAutoNum);
+    if (isBulleted) {
       const bulletSpan = document.createElement("span");
-      bulletSpan.dataset[PPTX_DATASET.bullet] = "";
+      bulletSpan.dataset[PPTX_DATASET.bullet] = merged.bulletChar ?? "";
+      if (merged.bulletAutoNum) {
+        bulletSpan.dataset[PPTX_DATASET.autoNumber] = merged.bulletAutoNum;
+        if (merged.bulletAutoNumStartAt !== undefined) {
+          bulletSpan.dataset[PPTX_DATASET.startAt] = String(
+            merged.bulletAutoNumStartAt,
+          );
+        }
+      }
       bulletSpan.contentEditable = "false";
-      bulletSpan.textContent = bulletPrefix + " ";
       const marginLeft = merged.marginLeft;
       const textIndent = merged.textIndent;
       const useHangingBulletGutter =
@@ -1007,15 +647,18 @@ export function renderTextBody(
         const markerLeft = Math.max(0, marginLeft + textIndent);
         const markerWidth = Math.max(0, marginLeft - markerLeft);
         paraDiv.style.textIndent = "0px";
-        if (merged.align === "ctr" || merged.align === "r") {
-          paraDiv.style.paddingLeft = "0px";
+        if (
+          merged.align === "ctr" ||
+          merged.align === (merged.rtl ? "l" : "r")
+        ) {
+          paraDiv.style[startPadding] = "0px";
           bulletSpan.style.display = "inline-block";
           bulletSpan.style.width = `${markerWidth}px`;
           bulletSpan.style.whiteSpace = "pre";
         } else {
           paraDiv.style.position = "relative";
           bulletSpan.style.position = "absolute";
-          bulletSpan.style.left = `${markerLeft}px`;
+          bulletSpan.style[merged.rtl ? "right" : "left"] = `${markerLeft}px`;
           bulletSpan.style.top = "0px";
           bulletSpan.style.width = `${markerWidth}px`;
           bulletSpan.style.whiteSpace = "pre";
@@ -1372,6 +1015,21 @@ export function renderTextBody(
       }
     }
 
+    const isMultiple =
+      !merged.lineHeightAbsolute && Math.abs(lineSpacing - 1) > 0.001;
+    if (isMultiple && !options?.isVerticalText) {
+      setLineSpacing(paraDiv, lineSpacing);
+      const runs = [
+        ...paraDiv.querySelectorAll<HTMLElement>(`[${PPTX_ATTRS.run}]`),
+      ];
+      // A line is as tall as its tallest font, so each run in a mix brings its own.
+      if (new Set(runs.map((run) => run.style.fontFamily)).size > 1) {
+        for (const run of runs) setLineSpacing(run, lineSpacing);
+      }
+    }
+
     container.appendChild(paraDiv);
   }
+
+  updateListMarkers(container);
 }

@@ -5,7 +5,10 @@ import type {
   EditResult,
   NodeOrder,
   NodePosition,
+  ParagraphList,
   ParagraphStyle,
+  ResolvedParagraphStyle,
+  SetTextBodyParagraph,
   ShapeNodeData,
   SlideNode,
   TableCellAddress,
@@ -17,8 +20,10 @@ import type {
 } from "@diceui/pptx-core";
 import {
   copyNodes,
+  getParagraphStyles,
   getTableCellOrigin,
   getTableCellRange,
+  MAX_PARAGRAPH_LEVEL,
   PPTX_ATTRS,
   PPTX_DATASET,
 } from "@diceui/pptx-core";
@@ -78,16 +83,22 @@ import {
   getCellAddress,
   getDomPoint,
   getIsSameCell,
+  getMarker,
+  getMarkers,
   getParagraphElements,
   getParagraphText,
   getPlainText,
   getRangeRuns,
   getTableCells,
+  getTextBody,
   getTextRange,
   placeholderPromptOf,
   readBackTextBody,
+  replaceTextRange,
+  restoreMarkers,
   textBodyChanged,
   textContainerOf,
+  trimTripleClick,
 } from "./text-range";
 
 const SELECTION_NAME = "Presentation.Selection";
@@ -313,6 +324,14 @@ function scrollAncestors(element: Element, dx: number, dy: number): void {
   }
 }
 
+// Google Slides' shortcuts, by physical key since Shift changes what the digits type.
+const LIST_KEYS: Record<string, ParagraphList | undefined> = {
+  Digit7: "number",
+  Digit8: "bullet",
+};
+
+const MAX_TYPED_LINES = 20;
+const ESCAPE = "\x1b";
 const MIN_TABLE_TRACK = 12;
 const TABLE_BORDER_SIZE = 8;
 const TABLE_EDGE_SIZE = 5;
@@ -491,6 +510,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       span: HTMLElement;
     } | null>(null);
 
+    // List markers of the edited text as rendered, by paragraph index.
+    const markersRef = React.useRef<Map<string, HTMLElement>>(new Map());
+
     // The last text range selected in text mode. Pressing a toolbar moves focus
     // (and often the document selection) out of the text, so formatting reads
     // the range from here once the live selection has left.
@@ -506,6 +528,19 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     // Keys typed while a re-render has replaced the text being edited, and focus
     // has nowhere to go; they're typed in once editing resumes.
     const heldKeysRef = React.useRef("");
+    // Text an edit has split or joined, until the render that replaces it.
+    const replacedTextRef = React.useRef<HTMLElement | null>(null);
+
+    // Changing the markers during an IME composition would cut it off.
+    const isComposingRef = React.useRef(false);
+
+    // WebKit sends `beforeinput` for the editor's own commands too.
+    const isRunningCommandRef = React.useRef(false);
+
+    const editedWhiteSpaceRef = React.useRef<{
+      element: HTMLElement;
+      whiteSpace: string;
+    } | null>(null);
 
     // A bump means SlideImpl replaces the slide DOM, so text mode re-attaches
     // contentEditable to the fresh DOM.
@@ -744,6 +779,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         return;
       }
 
+      // A re-render mid-composition removes the element that would have ended it.
+      isComposingRef.current = false;
+      if (editedWhiteSpaceRef.current?.element !== textElement) {
+        const { whiteSpace } = textElement.style;
+        editedWhiteSpaceRef.current = { element: textElement, whiteSpace };
+        // Otherwise the browser turns spaces at the edges of a split into non-breaking ones.
+        textElement.style.whiteSpace =
+          whiteSpace === "nowrap" ? "pre" : "pre-wrap";
+      }
       textElement.contentEditable = "plaintext-only";
       if (!textElement.isContentEditable) {
         textElement.contentEditable = "true";
@@ -764,6 +808,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       } else if (runTemplateRef.current?.nodeId !== nodeId) {
         runTemplateRef.current = null;
       }
+
+      markersRef.current = getMarkers(textElement);
 
       // The placeholder prompt paints above the text container and would cover
       // typed text. The commit re-render restores or drops it.
@@ -799,6 +845,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         insertTextAtCaret(textElement, nodeId, insertText);
       }
 
+      syncMarkers(textElement);
       const selection = window.getSelection();
       debugLog("enterTextMode done", {
         activeElement: document.activeElement?.tagName,
@@ -809,6 +856,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         selectionAnchor: selection?.anchorNode?.nodeName,
         isContentEditable: textElement.isContentEditable,
       });
+
+      // Firefox may report no selection change until the caret first moves.
+      if (selection?.rangeCount) {
+        const range = selection.getRangeAt(0);
+        if (textElement.contains(range.commonAncestorContainer))
+          savedRangeRef.current = range.cloneRange();
+      }
 
       entryTextRef.current = {
         element: textElement,
@@ -829,6 +883,184 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           editingElement: textElement,
         };
       });
+    }
+
+    function syncMarkers(container: HTMLElement): void {
+      if (isComposingRef.current) return;
+      const selection = window.getSelection();
+      const anchor = selection?.anchorNode ?? null;
+      const active = getParagraphElements(container).find(
+        (paragraph) => anchor && paragraph.contains(anchor),
+      );
+      restoreMarkers(container, markersRef.current, active ?? null);
+
+      // Home puts Firefox's caret inside the marker.
+      const marker = active && getMarker(active);
+      if (active && selection?.isCollapsed && marker?.contains(anchor)) {
+        const point = getDomPoint(container, {
+          paragraphIndex: getParagraphElements(container).indexOf(active),
+          offset: 0,
+        });
+        if (point) selection.collapse(...point);
+      }
+    }
+
+    function endTextEditing(container: HTMLElement): void {
+      isComposingRef.current = false;
+      container.contentEditable = "false";
+      container.style.cursor = "";
+      if (editedWhiteSpaceRef.current?.element === container)
+        container.style.whiteSpace = editedWhiteSpaceRef.current.whiteSpace;
+      editedWhiteSpaceRef.current = null;
+      restoreMarkers(container, markersRef.current, null);
+    }
+
+    // A plain-text field takes Enter as a line feed inside the run. Only a rich one
+    // splits the paragraph, and only the browser's own command stays on its undo stack.
+    function runRichCommand(
+      container: HTMLElement,
+      command: "insertParagraph" | "insertLineBreak" | "insertText",
+      text?: string,
+    ): void {
+      const { contentEditable } = container;
+      container.contentEditable = "true";
+      const selection = window.getSelection();
+      const paragraph =
+        selection?.rangeCount && command === "insertParagraph"
+          ? getParagraphElements(container).find((element) =>
+              element.contains(selection.getRangeAt(0).startContainer),
+            )
+          : undefined;
+      // Chrome nests the new paragraph in the run when a marker precedes the caret.
+      if (paragraph) getMarker(paragraph)?.remove();
+      isRunningCommandRef.current = true;
+      document.execCommand(command, false, text);
+      isRunningCommandRef.current = false;
+      container.contentEditable = contentEditable;
+    }
+
+    // Firefox can't undo a split that also joined paragraphs, and WebKit loses the caret when
+    // a split replaces a whole one, so those cases go through the deck, as do long pastes,
+    // which browsers insert slowly. Returns whether it rendered the text again.
+    function insertLines(
+      current: Extract<InternalState, { mode: "text" }>,
+      lines: string[],
+    ): boolean {
+      const container = getEditingContainer(current);
+      if (!container || !slideId) return false;
+      const domRange = getEditingDomRange(container);
+      const range = domRange && getTextRange(container, domRange);
+      const isFlattened = getParagraphElements(container)[0] === container;
+      if (
+        range &&
+        (isFlattened ||
+          lines.length > MAX_TYPED_LINES ||
+          (lines.length > 1 && !domRange.collapsed) ||
+          getParagraphElements(container).filter((paragraph) =>
+            domRange.intersectsNode(paragraph),
+          ).length > 1)
+      ) {
+        const { paragraphs, caret } = replaceTextRange(
+          readBackTextBody(container),
+          range,
+          lines,
+        );
+        pendingRestoreRef.current = {
+          nodeId: current.nodeId,
+          cell: current.cell,
+          range: { start: caret, end: caret },
+          focus: true,
+        };
+        replacedTextRef.current = current.editingElement;
+        commitEdit(
+          () =>
+            store.edit({
+              type: "setTextBody",
+              slideId,
+              nodeId: current.nodeId,
+              cell: current.cell,
+              paragraphs,
+            }),
+          () => {
+            pendingRestoreRef.current = null;
+            replacedTextRef.current = null;
+            const keys = heldKeysRef.current;
+            heldKeysRef.current = "";
+            typeHeldKeys(current, keys);
+          },
+        );
+        return true;
+      }
+
+      lines.forEach((line, index) => {
+        if (index > 0) runRichCommand(container, "insertParagraph");
+        if (line) runRichCommand(container, "insertText", line);
+      });
+      repairRunStyling(container, current.nodeId);
+      syncMarkers(container);
+      return false;
+    }
+
+    function insertBreak(
+      current: Extract<InternalState, { mode: "text" }>,
+      isSoft: boolean,
+    ): boolean {
+      if (!isSoft)
+        return leaveList(current, "Enter") || insertLines(current, ["", ""]);
+      const container = getEditingContainer(current);
+      if (container) runRichCommand(container, "insertLineBreak");
+      return false;
+    }
+
+    function typeHeldKeys(
+      current: Extract<InternalState, { mode: "text" }>,
+      keys: string,
+    ): void {
+      for (let index = 0; index < keys.length; index++) {
+        const key = keys[index];
+        if (key === ESCAPE) {
+          doExitTextMode(current);
+          return;
+        }
+        const isBreak = key === "\n" || key === "\v";
+        if (!isBreak && key !== "\b") {
+          document.execCommand("insertText", false, key);
+        } else if (
+          isBreak
+            ? insertBreak(current, key === "\v")
+            : leaveList(current, "Backspace")
+        ) {
+          heldKeysRef.current = keys.slice(index + 1);
+          return;
+        } else if (!isBreak) {
+          document.execCommand("delete");
+        }
+      }
+    }
+
+    // Enter in an empty list item and Backspace at the start of one step it out of the
+    // list, as in Google Slides.
+    function leaveList(
+      current: Extract<InternalState, { mode: "text" }>,
+      key: "Enter" | "Backspace",
+    ): boolean {
+      const container = getEditingContainer(current);
+      const domRange = container && getEditingDomRange(container);
+      if (!domRange?.collapsed || current.rangeEnd) return false;
+      const caret = getTextRange(container!, domRange)?.start;
+      const paragraph =
+        caret && getParagraphElements(container!)[caret.paragraphIndex];
+      if (!paragraph || caret.offset !== 0 || !getMarker(paragraph))
+        return false;
+      if (key === "Enter" && getParagraphText(paragraph)) return false;
+      const isNested =
+        paragraph.dataset[PPTX_DATASET.level] !== undefined && key === "Enter";
+      runShortcut(() =>
+        isNested
+          ? changeIndent(-1)
+          : applyFormat("paragraph", { list: "none" }),
+      );
+      return true;
     }
 
     // A modal menu leaves the page inert while it animates closed, so the text
@@ -914,8 +1146,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         `[${PPTX_ATTRS.paragraph}]`,
       );
       if (!paragraphElement) return;
-      if (cleanText(paragraphElement.textContent) !== cleanText(insertedText))
-        return;
+      const text = getParagraphText(paragraphElement).replace(/\n/g, "");
+      if (text !== cleanText(insertedText)) return;
       for (const child of Array.from(paragraphElement.children)) {
         if (child instanceof HTMLBRElement) child.remove();
       }
@@ -1082,6 +1314,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         return;
       }
 
+      // The browser types into the empty run a new paragraph starts with.
+      const run = anchorElement?.closest(`[${PPTX_ATTRS.run}]`);
+      if (run?.querySelector("br")) return;
+
       // The browser's editing pipeline keeps the keystroke on its undo stack;
       // placing it by hand is the fallback.
       if (
@@ -1178,8 +1414,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     ): void {
       const { nodeId, cell, editingElement } = current;
 
-      editingElement.contentEditable = "false";
-      editingElement.style.cursor = "";
+      endTextEditing(editingElement);
 
       // Without a change there's no re-render to restore the placeholder prompt.
       const shapeElement = getShapeElement(nodeId);
@@ -1187,6 +1422,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         ? placeholderPromptOf(shapeElement)
         : null;
       if (placeholderPrompt) placeholderPrompt.style.display = "";
+      if (replacedTextRef.current === editingElement) {
+        heldKeysRef.current = "";
+        return;
+      }
 
       const node = slide!.nodes.find((node) => node.id === nodeId);
       if (!node) return;
@@ -1242,8 +1481,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       ) {
         return false;
       }
-      editingElement.contentEditable = "false";
-      editingElement.style.cursor = "";
+      endTextEditing(editingElement);
       commitEdit(
         () => store.edit({ type: "deleteNode", slideId, nodeId }),
         undefined,
@@ -1286,6 +1524,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         readBackTextBody(current.editingElement),
         current.cell,
       );
+      const isReplaced = replacedTextRef.current === current.editingElement;
       commitTextEdits(current);
       enterTextMode(
         current.nodeId,
@@ -1309,7 +1548,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const range =
         container && domRange ? getTextRange(container, domRange) : null;
       pendingRestoreRef.current =
-        changed && range
+        (changed || isReplaced) && range
           ? { nodeId: current.nodeId, cell, range, focus: true }
           : null;
     }
@@ -1548,7 +1787,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     ): boolean {
       const node = slide?.nodes.find((n) => n.id === current.nodeId);
       const entry = entryTextRef.current;
-      if (!node || !slideId || entry?.element !== current.editingElement)
+      if (
+        !node ||
+        !slideId ||
+        entry?.element !== current.editingElement ||
+        replacedTextRef.current === current.editingElement
+      )
         return false;
       const readBack = readBackTextBody(current.editingElement);
       if (getPlainText(readBack) === entry.text) return false;
@@ -1822,6 +2066,45 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       return null;
     }
 
+    function readParagraphStyles(
+      paragraphs: HTMLElement[],
+    ): ResolvedParagraphStyle[] {
+      if (!presentation || !slideId) return [];
+      const byText = new Map<Element, ResolvedParagraphStyle[]>();
+      return paragraphs.flatMap((paragraph) => {
+        const host = paragraph.closest(
+          `[${PPTX_ATTRS.cell}], [${PPTX_ATTRS.nodeId}]`,
+        );
+        const nodeId = host
+          ?.closest(`[${PPTX_ATTRS.nodeId}]`)
+          ?.getAttribute(PPTX_ATTRS.nodeId);
+        if (!host || !nodeId) return [];
+        let styles = byText.get(host);
+        if (!styles) {
+          const cell = getCellAddress(host);
+          const node = slide?.nodes.find((n) => n.id === nodeId);
+          styles =
+            node && getTextBody(node, cell)
+              ? getParagraphStyles(presentation, slideId, nodeId, cell)
+              : [];
+          byText.set(host, styles);
+        }
+        const index = Number(paragraph.dataset[PPTX_DATASET.paragraph] ?? 0);
+        return styles[index] ?? [];
+      });
+    }
+
+    function readActiveTextStyle(
+      runs: HTMLElement[],
+      paragraphs: HTMLElement[],
+    ): ActiveTextStyle | null {
+      return getActiveTextStyle(
+        runs,
+        paragraphs,
+        readParagraphStyles(paragraphs),
+      );
+    }
+
     function readTextStyle(): ActiveTextStyle | null {
       const current = stateRef.current;
       if (current.mode === "text") {
@@ -1833,7 +2116,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             .filter(
               (container): container is HTMLElement => container !== null,
             );
-          return getActiveTextStyle(
+          return readActiveTextStyle(
             containers.flatMap((container) =>
               Array.from(
                 container.querySelectorAll<HTMLElement>(`[${PPTX_ATTRS.run}]`),
@@ -1847,9 +2130,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const range = getEditingDomRange(container);
         if (range) {
           const { runs, paragraphs } = getRangeRuns(container, range);
-          return getActiveTextStyle(runs, paragraphs);
+          return readActiveTextStyle(runs, paragraphs);
         }
-        return getActiveTextStyle(
+        return readActiveTextStyle(
           Array.from(
             container.querySelectorAll<HTMLElement>(`[${PPTX_ATTRS.run}]`),
           ),
@@ -1881,7 +2164,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           );
         }
       }
-      return getActiveTextStyle(runs, paragraphs);
+      return readActiveTextStyle(runs, paragraphs);
     }
 
     const selectionChannel = getSelectionChannel(store);
@@ -2080,12 +2363,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       kind: "text" | "paragraph",
       style: TextStyle | ParagraphStyle,
     ): Promise<void> {
-      if (!slide || !slideId) return;
-      const toOperation = (
-        nodeId: string,
-        cell?: TableCellAddress,
-        range?: TextRange,
-      ): EditOperation =>
+      if (!slideId) return;
+      await formatText(kind, (nodeId, cell, range) => [
         kind === "text"
           ? {
               type: "setTextStyle",
@@ -2102,16 +2381,69 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
               cell,
               style: style as ParagraphStyle,
               range,
-            };
+            },
+      ]);
+    }
 
+    function toggleList(list: ParagraphList): void {
+      const isOn = readTextStyle()?.list === list;
+      runShortcut(() =>
+        applyFormat("paragraph", { list: isOn ? "none" : list }),
+      );
+    }
+
+    async function changeIndent(step: 1 | -1): Promise<void> {
+      if (!slide || !slideId) return;
+      await formatText("paragraph", (nodeId, cell, range, readBack) => {
+        const node = slide.nodes.find((n) => n.id === nodeId);
+        const source = (node && getTextBody(node, cell)?.paragraphs) ?? [];
+        const levels = readBack
+          ? readBack.map(
+              ({ sourceParagraphIndex }) =>
+                source[sourceParagraphIndex]?.level ?? 0,
+            )
+          : source.map((paragraph) => paragraph.level);
+        const first = range?.start.paragraphIndex ?? 0;
+        const last = range?.end.paragraphIndex ?? levels.length - 1;
+        return levels.flatMap((level, paragraphIndex): EditOperation[] => {
+          const next = level + step;
+          if (paragraphIndex < first || paragraphIndex > last) return [];
+          if (next < 0 || next > MAX_PARAGRAPH_LEVEL) return [];
+          const position = { paragraphIndex, offset: 0 };
+          return [
+            {
+              type: "setParagraphStyle",
+              slideId,
+              nodeId,
+              cell,
+              style: { level: next },
+              range: { start: position, end: position },
+            },
+          ];
+        });
+      });
+    }
+
+    async function formatText(
+      kind: "text" | "paragraph",
+      toOperations: (
+        nodeId: string,
+        cell?: TableCellAddress,
+        range?: TextRange,
+        readBack?: SetTextBodyParagraph[],
+      ) => EditOperation[],
+    ): Promise<void> {
+      if (!slide || !slideId) return;
       const current = stateRef.current;
       if (current.mode !== "text") {
         const operations = selectedNodesRef.current
           .filter((node) => nodeHasText(node.id))
           .flatMap((node) =>
             node.nodeType === "table"
-              ? getTableCells(node).map((cell) => toOperation(node.id, cell))
-              : [toOperation(node.id)],
+              ? getTableCells(node).flatMap((cell) =>
+                  toOperations(node.id, cell),
+                )
+              : toOperations(node.id),
           );
         if (operations.length === 0) return;
         await store.edit(
@@ -2125,12 +2457,18 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const { nodeId, cell } = current;
       const container = getEditingContainer(current);
       const node = slide.nodes.find((n) => n.id === nodeId);
-      if (!container || !node) return;
+      if (!container || !node || replacedTextRef.current === container) return;
 
       const readBack = readBackTextBody(container);
       const changed = textBodyChanged(node, readBack, cell);
       const domRange = getEditingDomRange(container);
-      const caretRange = domRange ? getTextRange(container, domRange) : null;
+      const pending = pendingRestoreRef.current;
+      // Text that has just been replaced has no caret yet, only the one it will get.
+      const caretRange = domRange
+        ? getTextRange(container, domRange)
+        : pending?.nodeId === nodeId && getIsSameCell(pending.cell, cell)
+          ? pending.range
+          : null;
       const rangeCells = getRangeCells(current);
 
       let range = rangeCells ? undefined : (caretRange ?? undefined);
@@ -2155,9 +2493,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         }
       }
 
-      const operations: EditOperation[] = [];
+      const operations = rangeCells
+        ? rangeCells.flatMap((target) => toOperations(nodeId, target))
+        : toOperations(nodeId, cell, range, readBack);
+      if (operations.length === 0) return;
       if (changed) {
-        operations.push({
+        operations.unshift({
           type: "setTextBody",
           slideId,
           nodeId,
@@ -2165,11 +2506,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           paragraphs: readBack,
         });
       }
-      if (rangeCells)
-        operations.push(
-          ...rangeCells.map((target) => toOperation(nodeId, target)),
-        );
-      else operations.push(toOperation(nodeId, cell, range));
 
       pendingRestoreRef.current = caretRange
         ? {
@@ -2505,6 +2841,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const getCellRangeRef = useLatestRef(getCellRange);
     const selectWholeTableRef = useLatestRef(selectWholeTable);
     const typeOverCellsRef = useLatestRef(typeOverCells);
+    const typeHeldKeysRef = useLatestRef(typeHeldKeys);
 
     // Keys pressed while editing still pointed at a replaced cell are held until
     // the re-entered state renders, which can be after the repair frame.
@@ -2516,8 +2853,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (!(document.activeElement as HTMLElement | null)?.isContentEditable)
         return;
       if (state.rangeEnd) typeOverCellsRef.current(state, heldKeys);
-      else document.execCommand("insertText", false, heldKeys);
-    }, [state, typeOverCellsRef]);
+      else typeHeldKeysRef.current(state, heldKeys);
+    }, [state, typeOverCellsRef, typeHeldKeysRef]);
 
     const stepCellByArrowRef = useLatestRef(stepCellByArrow);
     const getRangeGridRef = useLatestRef(getRangeGrid);
@@ -2548,6 +2885,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const deleteSelectionRef = useLatestRef(deleteSelection);
     const reorderSelectionRef = useLatestRef(reorderSelection);
     const applyFormatRef = useLatestRef(applyFormat);
+    const changeIndentRef = useLatestRef(changeIndent);
+    const toggleListRef = useLatestRef(toggleList);
+    const leaveListRef = useLatestRef(leaveList);
+    const insertLinesRef = useLatestRef(insertLines);
+    const insertBreakRef = useLatestRef(insertBreak);
+    const syncMarkersRef = useLatestRef(syncMarkers);
     const prepareTextHistoryRef = useLatestRef(prepareTextHistory);
     const getSelectionRectRef = useLatestRef(getSelectionRect);
     const changeTableRef = useLatestRef(changeTable);
@@ -2566,6 +2909,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           setTextStyle: (style) => applyFormatRef.current("text", style),
           setParagraphStyle: (style) =>
             applyFormatRef.current("paragraph", style),
+          changeIndent: (step) => changeIndentRef.current(step),
           changeTable: (change) => changeTableRef.current(change),
           setTableCellStyle: (style) => applyCellStyleRef.current(style),
           prepareTextHistory: (target) => prepareTextHistoryRef.current(target),
@@ -2582,6 +2926,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         deleteSelectionRef,
         reorderSelectionRef,
         applyFormatRef,
+        changeIndentRef,
         prepareTextHistoryRef,
         getSelectionRectRef,
         changeTableRef,
@@ -2631,6 +2976,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           ) {
             savedRangeRef.current = range.cloneRange();
           }
+          syncMarkersRef.current(container);
         }
         publishSelectionRef.current();
       }
@@ -2638,7 +2984,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       document.addEventListener("selectionchange", onSelectionChange);
       return () =>
         document.removeEventListener("selectionchange", onSelectionChange);
-    }, [isTextMode, stateRef, publishSelectionRef]);
+    }, [isTextMode, stateRef, publishSelectionRef, syncMarkersRef]);
 
     // In text mode the overlay has pointerEvents: none, so clicks outside and
     // Escape are only visible on the document. Layout effects swap these listeners
@@ -2795,8 +3141,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const currentState = stateRef.current;
         if (currentState.mode !== "text") return;
 
+        const isReplaced =
+          !currentState.editingElement.isConnected ||
+          replacedTextRef.current === currentState.editingElement;
         if (
-          !currentState.editingElement.isConnected &&
+          isReplaced &&
           event.key.length === 1 &&
           !event.ctrlKey &&
           !event.metaKey &&
@@ -2805,6 +3154,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         ) {
           event.preventDefault();
           heldKeysRef.current += event.key;
+          return;
+        }
+
+        if (event.key === "Escape" && isReplaced && heldKeysRef.current) {
+          event.preventDefault();
+          heldKeysRef.current += ESCAPE;
           return;
         }
 
@@ -2822,18 +3177,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           return;
         }
 
-        if (
-          event.key === "Tab" &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          currentState.editingElement.contains(event.target as Node) &&
-          stepCellRef.current(currentState, event.shiftKey ? -1 : 1)
-        ) {
-          event.preventDefault();
-          return;
-        }
-
         // Between a re-render and the repair's render, the cell is gone and focus
         // is on the body, or already on the replacement cell.
         const target = event.target as HTMLElement;
@@ -2844,13 +3187,35 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             .closest(`[${PPTX_ATTRS.nodeId}]`)
             ?.getAttribute(PPTX_ATTRS.nodeId) === currentState.nodeId;
         const isDetached =
-          !currentState.editingElement.isConnected &&
-          (target === document.body || isInEditedNode);
-        if (
-          !isDetached &&
-          !currentState.editingElement.contains(event.target as Node)
-        )
+          isReplaced && (target === document.body || isInEditedNode);
+        const isEdited =
+          isDetached || currentState.editingElement.contains(target);
+
+        // Safari ends the composition before the Enter that confirms it, sent as 229.
+        const isComposing = event.isComposing || event.keyCode === 229;
+        if (isComposing) {
+          if (event.key === "Tab" && isEdited) event.preventDefault();
           return;
+        }
+
+        if (
+          event.key === "Tab" &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          isEdited
+        ) {
+          event.preventDefault();
+          const step = event.shiftKey ? -1 : 1;
+          if (isDetached && currentState.cell) return;
+          if (!stepCellRef.current(currentState, step)) {
+            changeIndentRef
+              .current(step)
+              .catch((error) => console.warn("[pptx] edit failed:", error));
+          }
+          return;
+        }
+        if (!isEdited) return;
         if (
           (event.metaKey || event.ctrlKey) &&
           !event.altKey &&
@@ -2860,6 +3225,18 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           event.preventDefault();
           return;
         }
+        const list = LIST_KEYS[event.code];
+        if (
+          list &&
+          event.shiftKey &&
+          !event.altKey &&
+          (event.ctrlKey || event.metaKey)
+        ) {
+          event.preventDefault();
+          toggleListRef.current(list);
+          return;
+        }
+
         const isPlain =
           !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
         if (
@@ -2867,8 +3244,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           event.key.length === 1 &&
           !event.ctrlKey &&
           !event.metaKey &&
-          !event.altKey &&
-          !event.isComposing
+          !event.altKey
         ) {
           event.preventDefault();
           typeOverCellsRef.current(currentState, event.key);
@@ -2880,6 +3256,19 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           clearCellRangeRef
             .current(currentState)
             .catch((error) => console.warn("[pptx] edit failed:", error));
+        } else if (event.key === "Enter" && !currentState.rangeEnd) {
+          event.preventDefault();
+          if (isDetached) heldKeysRef.current += event.shiftKey ? "\v" : "\n";
+          else insertBreakRef.current(currentState, event.shiftKey);
+        } else if (event.key === "Backspace" && isDetached) {
+          event.preventDefault();
+          heldKeysRef.current += "\b";
+        } else if (
+          event.key === "Backspace" &&
+          isPlain &&
+          leaveListRef.current(currentState, "Backspace")
+        ) {
+          event.preventDefault();
         } else if (
           isPlain &&
           !isDetached &&
@@ -2888,6 +3277,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         ) {
           event.preventDefault();
         }
+      }
+
+      function onDocClick(event: MouseEvent): void {
+        const currentState = stateRef.current;
+        if (currentState.mode === "text" && event.detail >= 3)
+          trimTripleClick(currentState.editingElement);
       }
 
       function onDocCopy(event: ClipboardEvent): void {
@@ -2908,17 +3303,22 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       function onDocPaste(event: ClipboardEvent): void {
         const currentState = stateRef.current;
-        if (
-          currentState.mode !== "text" ||
-          !currentState.cell ||
-          !event.clipboardData
-        )
+        if (currentState.mode !== "text" || !event.clipboardData) return;
+        const text = event.clipboardData.getData("text/plain");
+        const rows = currentState.cell
+          ? readCellGrid(text, event.clipboardData.getData("text/html"))
+          : null;
+        if (!rows) {
+          const { editingElement } = currentState;
+          if (
+            /[\r\n]/.test(text) &&
+            editingElement.contains(event.target as Node)
+          ) {
+            event.preventDefault();
+            insertLinesRef.current(currentState, text.split(/\r\n?|\n/));
+          }
           return;
-        const rows = readCellGrid(
-          event.clipboardData.getData("text/plain"),
-          event.clipboardData.getData("text/html"),
-        );
-        if (!rows) return;
+        }
         event.preventDefault();
         pasteIntoCellsRef
           .current(currentState, rows)
@@ -2958,9 +3358,49 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         if (pendingOutside?.type === "pointerdown") resolveOutside(null, false);
       }
 
-      function onDocBeforeInput(event: Event): void {
+      function onDocComposition(event: CompositionEvent): void {
         const currentState = stateRef.current;
         if (currentState.mode !== "text") return;
+        const { editingElement } = currentState;
+        if (!editingElement.contains(event.target as Node)) return;
+        isComposingRef.current = event.type === "compositionstart";
+        syncMarkersRef.current(editingElement);
+      }
+
+      function onDocBeforeInput(event: Event): void {
+        const currentState = stateRef.current;
+        if (currentState.mode !== "text" || isRunningCommandRef.current) return;
+        const { inputType } = event as InputEvent;
+        const { editingElement } = currentState;
+        if (!editingElement.contains(event.target as Node)) return;
+        if (replacedTextRef.current === editingElement) {
+          event.preventDefault();
+          heldKeysRef.current +=
+            inputType === "insertParagraph" || inputType === "insertLineBreak"
+              ? "\n"
+              : inputType === "deleteContentBackward"
+                ? "\b"
+                : inputType === "insertText"
+                  ? ((event as InputEvent).data ?? "")
+                  : "";
+          return;
+        }
+        // On-screen keyboards send no key for Enter and Backspace.
+        if (
+          inputType === "insertParagraph" ||
+          inputType === "insertLineBreak"
+        ) {
+          event.preventDefault();
+          insertBreakRef.current(currentState, false);
+          return;
+        }
+        if (
+          inputType === "deleteContentBackward" &&
+          leaveListRef.current(currentState, "Backspace")
+        ) {
+          event.preventDefault();
+          return;
+        }
         interceptTextInsertion(
           event as InputEvent,
           currentState.editingElement,
@@ -2970,8 +3410,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       function onDocInput(event: Event): void {
         const currentState = stateRef.current;
-        if (currentState.mode !== "text") return;
+        if (currentState.mode !== "text" || isRunningCommandRef.current) return;
         repairRunStyling(currentState.editingElement, currentState.nodeId);
+        syncMarkersRef.current(currentState.editingElement);
         const target = event.target as HTMLElement;
         const selection = window.getSelection();
         const anchorNode = selection?.anchorNode;
@@ -3015,10 +3456,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       document.addEventListener("pointermove", onDocPointerMove, true);
       document.addEventListener("pointerup", onDocPointerUp, true);
       document.addEventListener("keydown", onDocKeyDown, true);
+      document.addEventListener("click", onDocClick, true);
       document.addEventListener("copy", onDocCopy, true);
       document.addEventListener("cut", onDocCopy, true);
       document.addEventListener("paste", onDocPaste, true);
       document.addEventListener("beforeinput", onDocBeforeInput, true);
+      document.addEventListener("compositionstart", onDocComposition, true);
+      document.addEventListener("compositionend", onDocComposition, true);
       document.addEventListener("input", onDocInput, true);
       window.addEventListener("pointerdown", onWindowEvent);
       window.addEventListener("keydown", onWindowEvent);
@@ -3027,10 +3471,17 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         document.removeEventListener("pointermove", onDocPointerMove, true);
         document.removeEventListener("pointerup", onDocPointerUp, true);
         document.removeEventListener("keydown", onDocKeyDown, true);
+        document.removeEventListener("click", onDocClick, true);
         document.removeEventListener("copy", onDocCopy, true);
         document.removeEventListener("cut", onDocCopy, true);
         document.removeEventListener("paste", onDocPaste, true);
         document.removeEventListener("beforeinput", onDocBeforeInput, true);
+        document.removeEventListener(
+          "compositionstart",
+          onDocComposition,
+          true,
+        );
+        document.removeEventListener("compositionend", onDocComposition, true);
         document.removeEventListener("input", onDocInput, true);
         window.removeEventListener("pointerdown", onWindowEvent);
         window.removeEventListener("keydown", onWindowEvent);
@@ -3044,6 +3495,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       removeIfEmptyTextBoxRef,
       moveToCellRef,
       stepCellRef,
+      changeIndentRef,
+      toggleListRef,
+      leaveListRef,
+      insertLinesRef,
+      insertBreakRef,
+      syncMarkersRef,
       getCellAtPointRef,
       getCellRangeRef,
       stepCellByArrowRef,
@@ -4366,6 +4823,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (mod && key === "d") {
         event.preventDefault();
         runShortcut(duplicateSelection);
+        return;
+      }
+
+      const list = LIST_KEYS[event.code];
+      if (list && mod && event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        toggleList(list);
         return;
       }
 

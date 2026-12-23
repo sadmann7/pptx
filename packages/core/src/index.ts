@@ -13,6 +13,7 @@ export type {
 export {
   applyEdit,
   copyNodes,
+  getParagraphStyles,
   getTableCellOrigin,
   getTableCellRange,
 } from "./edit/operation";
@@ -45,8 +46,6 @@ export type {
   MoveSlideOperation,
   NodeClipboard,
   NodeOrder,
-  ParagraphAlign,
-  ParagraphStyle,
   PasteNodesOperation,
   ReorderNodeOperation,
   SetNodeTransformOperation,
@@ -66,6 +65,13 @@ export type {
   TextRange,
   TextStyle,
 } from "./edit/operation";
+export { MAX_PARAGRAPH_LEVEL } from "./edit/paragraph-style";
+export type {
+  ParagraphAlign,
+  ParagraphList,
+  ParagraphStyle,
+  ResolvedParagraphStyle,
+} from "./edit/paragraph-style";
 export type { MediaResolver, ResolvedMedia } from "./media/resolve";
 export { PptxPackage } from "./ooxml/package";
 export type { PptxSaveOptions } from "./ooxml/package";
@@ -117,6 +123,7 @@ export type {
 
 export type { PdfjsConfig, PdfjsOptions } from "./media/pdf";
 export { PPTX_ATTRS, PPTX_DATASET } from "./renderer/dom-attributes";
+export { updateListMarkers } from "./renderer/list-marker";
 export { renderLayout, renderSlide, renderThumbnail } from "./renderer/slide";
 export type {
   SlideHandle,

@@ -91,23 +91,6 @@ function isShortImplicitSingleLineLabel(textBody: TextBody): boolean {
   return length > 0 && length <= IMPLICIT_SINGLE_LINE_LABEL_MAX_CHARS;
 }
 
-function visibleParagraphCount(textBody: TextBody): number {
-  return textBody.paragraphs.filter((paragraph) =>
-    paragraph.runs.some((run) => run.text != null && run.text.length > 0),
-  ).length;
-}
-
-function hasExplicitParagraphSpacing(textBody: TextBody): boolean {
-  return textBody.paragraphs.some((paragraph) => {
-    const pPr = paragraph.properties;
-    return (
-      pPr?.child("lnSpc").exists() ||
-      pPr?.child("spcBef").exists() ||
-      pPr?.child("spcAft").exists()
-    );
-  });
-}
-
 function paragraphHasBullet(
   textBody: TextBody,
   paragraph: TextBody["paragraphs"][number],
@@ -357,6 +340,8 @@ const WRAPPED_AUTOFIT_HEIGHT_TOLERANCE = 1.1;
 // Single-paragraph CJK spAutoFit boxes are especially sensitive to browser font
 // metric overhang; allow a larger margin without applying one-line shrink.
 const SINGLE_PARAGRAPH_WRAPPED_AUTOFIT_HEIGHT_TOLERANCE = 1.25;
+// The saved scale is PowerPoint's own fit, so only a clear overflow means the fonts differ.
+const NORM_AUTOFIT_HEIGHT_TOLERANCE = 1.2;
 const WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX = 1;
 const NO_AUTOFIT_TITLE_METRIC_SCALE_FLOOR = 0.9;
 const SP_AUTOFIT_UNWRAPPED_WIDTH_SCALE_FLOOR = 0.9;
@@ -2600,15 +2585,9 @@ export function renderShape(
 
       let needsDynamicAutofit = false;
       if (hasNormAutofit && normAutofit) {
-        textContainer.style.overflowY = "hidden";
-        const lnSpcReduction = normAutofit.numAttr("lnSpcReduction") ?? 0;
         // renderTextBody already applies normAutofit@fontScale to font sizes; the
         // container transform is reserved for additional browser-measured shrink.
         needsDynamicAutofit = true;
-        if (lnSpcReduction > 0) {
-          const lnFactor = 1 - lnSpcReduction / 100000;
-          textContainer.style.lineHeight = `${lnFactor}`;
-        }
       }
       // spAutoFit asks PowerPoint to grow the shape, but the absolutely positioned
       // shape cannot resize here, so bounded scaling keeps text from bleeding
@@ -2759,34 +2738,17 @@ export function renderShape(
               ...(fontRefColor ? { fontRefColor } : {}),
               ...(isVerticalText ? { isVerticalText } : {}),
               ...(hasSpAutoFit && !hasNormAutofit
-                ? (() => {
-                    const paragraphCount = visibleParagraphCount(node.textBody);
-                    const hasExplicitSpacing = hasExplicitParagraphSpacing(
-                      node.textBody,
-                    );
-                    const shouldUseOfficeWrappedLineHeight =
-                      !hasExplicitSpacing &&
-                      textWrap !== "none" &&
-                      (paragraphCount > 1 ||
-                        visibleTextLength(node.textBody) >
-                          IMPLICIT_SINGLE_LINE_LABEL_MAX_CHARS);
-
-                    return {
-                      trimOuterParagraphSpacing: true,
-                      ...(isSingleLineSpAutoFit &&
-                      !isVerticalText &&
-                      (textWrap === "none" || hasCenteredParagraphs)
-                        ? {
-                            compactSingleLineSpacing: true,
-                            defaultLineHeight: "1",
-                          }
-                        : shouldUseOfficeWrappedLineHeight
-                          ? {
-                              defaultLineHeight: "1.1",
-                            }
-                          : {}),
-                    };
-                  })()
+                ? {
+                    trimOuterParagraphSpacing: true,
+                    ...(isSingleLineSpAutoFit &&
+                    !isVerticalText &&
+                    (textWrap === "none" || hasCenteredParagraphs)
+                      ? {
+                          compactSingleLineSpacing: true,
+                          defaultLineHeight: "1",
+                        }
+                      : {}),
+                  }
                 : {}),
             }
           : undefined;
@@ -2830,10 +2792,10 @@ export function renderShape(
         const autofit: AutofitJob = {
           prepare: () => {
             // Measuring relocates the wrapper, which is only safe while it has no parent.
-            // A deferred pass may find its slide detached for minutes (an off-screen
+            // A deferred pass may find its slide detached or hidden for minutes (an off-screen
             // thumbnail keeps its DOM), where relocating would delete the shape for good
             // and measuring in place reads zero, so it waits for the slide to come back.
-            if (!wrapper.isConnected && wrapper.parentNode) {
+            if (wrapper.parentNode && !isMeasurable()) {
               waitForReattach();
               return false;
             }
@@ -2874,7 +2836,9 @@ export function renderShape(
                 containerW + WRAPPED_AUTOFIT_WIDTH_TOLERANCE_PX;
             const wrappedHeightTolerance = isSingleLineSpAutoFit
               ? SINGLE_PARAGRAPH_WRAPPED_AUTOFIT_HEIGHT_TOLERANCE
-              : WRAPPED_AUTOFIT_HEIGHT_TOLERANCE;
+              : hasNormAutofit
+                ? NORM_AUTOFIT_HEIGHT_TOLERANCE
+                : WRAPPED_AUTOFIT_HEIGHT_TOLERANCE;
             wrappedHeightFits =
               containerH > 0 &&
               (wrappedContentH <= containerH ||
@@ -2903,6 +2867,8 @@ export function renderShape(
               !isVerticalText &&
               !spAutoFitAllowsHorizontalOverflow &&
               !wrappedFits &&
+              // Fitting the text on one line would shrink a wrapped paragraph to nothing.
+              !(hasNormAutofit && wrappedWidthFits && textWrap !== "none") &&
               (!wrappedWidthFits ||
                 !wrappedHeightFits ||
                 isSingleLineSpAutoFit ||

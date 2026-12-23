@@ -85,6 +85,7 @@ export interface SelectionController {
   reorder: (order: NodeOrder) => Promise<void>;
   setTextStyle: (style: TextStyle) => Promise<void>;
   setParagraphStyle: (style: ParagraphStyle) => Promise<void>;
+  changeIndent: (step: 1 | -1) => Promise<void>;
   changeTable: (change: TableChange) => Promise<void>;
   setTableCellStyle: (style: TableCellStyle) => Promise<void>;
   prepareTextHistory: (target: EventTarget | null) => boolean;
@@ -314,6 +315,12 @@ export interface UseSelectionResult {
 
   /** Formats the paragraphs the text selection touches, or every paragraph in the selected shapes. */
   setParagraphStyle: (style: ParagraphStyle) => Promise<void>;
+
+  /**
+   * Moves the paragraphs `setParagraphStyle` would format one indent level in (`1`) or out
+   * (`-1`), each from its own level, like Tab and Shift+Tab while editing text.
+   */
+  changeIndent: (step: 1 | -1) => Promise<void>;
 }
 
 function requireController(channel: SelectionChannel): SelectionController {
@@ -507,6 +514,10 @@ export function useSelection(): UseSelectionResult {
     setParagraphStyle: React.useCallback(
       async (style: ParagraphStyle) =>
         requireController(channel).setParagraphStyle(style),
+      [channel],
+    ),
+    changeIndent: React.useCallback(
+      async (step: 1 | -1) => requireController(channel).changeIndent(step),
       [channel],
     ),
   };

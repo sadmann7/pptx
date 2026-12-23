@@ -1,6 +1,9 @@
 import type {
   ParagraphAlign,
+  ParagraphList,
+  ResolvedParagraphStyle,
   SetTextBodyParagraph,
+  SetTextBodyRun,
   ShapeNodeData,
   SlideNode,
   TableCellAddress,
@@ -9,7 +12,7 @@ import type {
   TextPosition,
   TextRange,
 } from "@diceui/pptx-core";
-import { PPTX_ATTRS, PPTX_DATASET } from "@diceui/pptx-core";
+import { PPTX_ATTRS, PPTX_DATASET, updateListMarkers } from "@diceui/pptx-core";
 
 /** Formatting of the current text, as a toolbar shows it. */
 export interface ActiveTextStyle {
@@ -29,6 +32,16 @@ export interface ActiveTextStyle {
   fontSize: number | null;
   /** Paragraph alignment, or `null` when the selected paragraphs differ. */
   align: ParagraphAlign | null;
+  /** List marker, or `null` when the selected paragraphs differ. */
+  list: ParagraphList | null;
+  /** Indent level from 0 to 8, or `null` when the selected paragraphs differ. */
+  level: number | null;
+  /** Line spacing as a multiple of single spacing, or `null` when it differs or is set in points. */
+  lineSpacing: number | null;
+  /** Points above each paragraph, or `null` when the selected paragraphs differ. */
+  spaceBefore: number | null;
+  /** Points below each paragraph, or `null` when the selected paragraphs differ. */
+  spaceAfter: number | null;
 }
 
 // The renderer's zero-width line-height spacers must not reach the model.
@@ -50,16 +63,28 @@ export function getParagraphElements(container: HTMLElement): HTMLElement[] {
 }
 
 // The `<br>` a browser adds to keep an empty line open has nothing after it, unlike an `a:br` one.
-function isRenderedBreak(element: HTMLBRElement): boolean {
-  return (
-    element.nextSibling !== null && !element.hasAttribute(PPTX_ATTRS.emptyLine)
-  );
+function isRenderedBreak(
+  element: HTMLBRElement,
+  paragraph: HTMLElement,
+): boolean {
+  if (element.hasAttribute(PPTX_ATTRS.emptyLine)) return false;
+  for (
+    let node: Node | null = element;
+    node && node !== paragraph;
+    node = node.parentNode
+  ) {
+    if (node.nextSibling) return true;
+  }
+  return false;
 }
 
-function getTextLeaves(paragraph: HTMLElement): (Text | HTMLBRElement)[] {
+function getTextLeaves(
+  paragraph: HTMLElement,
+  within: HTMLElement = paragraph,
+): (Text | HTMLBRElement)[] {
   const leaves: (Text | HTMLBRElement)[] = [];
   const walker = document.createTreeWalker(
-    paragraph,
+    within,
     NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
     {
       acceptNode: (node) =>
@@ -72,7 +97,10 @@ function getTextLeaves(paragraph: HTMLElement): (Text | HTMLBRElement)[] {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.nodeType === Node.TEXT_NODE) {
       leaves.push(node as Text);
-    } else if (node instanceof HTMLBRElement && isRenderedBreak(node)) {
+    } else if (
+      node instanceof HTMLBRElement &&
+      isRenderedBreak(node, paragraph)
+    ) {
       leaves.push(node);
     }
   }
@@ -142,6 +170,29 @@ export function getTextRange(
   );
   const end = getTextPosition(container, range.endContainer, range.endOffset);
   return start && end ? { start, end } : null;
+}
+
+// Chrome ends a triple-click at the start of the next paragraph, which then counts as selected.
+export function trimTripleClick(container: HTMLElement): void {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!container.contains(range.commonAncestorContainer)) return;
+  const text = getTextRange(container, range);
+  if (
+    !text ||
+    text.end.offset !== 0 ||
+    text.end.paragraphIndex === text.start.paragraphIndex
+  )
+    return;
+  const paragraphIndex = text.end.paragraphIndex - 1;
+  const paragraph = getParagraphElements(container)[paragraphIndex];
+  const end = getDomPoint(container, {
+    paragraphIndex,
+    offset: getParagraphText(paragraph).length,
+  });
+  if (end)
+    selection.setBaseAndExtent(range.startContainer, range.startOffset, ...end);
 }
 
 export function getDomPoint(
@@ -226,6 +277,7 @@ function getShared<T>(values: T[]): T | null {
 export function getActiveTextStyle(
   runs: HTMLElement[],
   paragraphs: HTMLElement[],
+  paragraphStyles: ResolvedParagraphStyle[] = [],
 ): ActiveTextStyle | null {
   if (runs.length === 0) return null;
   const styles = runs.map((run) => {
@@ -262,6 +314,11 @@ export function getActiveTextStyle(
         toAlign(getComputedStyle(paragraph).textAlign),
       ),
     ),
+    list: getShared(paragraphStyles.map((style) => style.list)),
+    level: getShared(paragraphStyles.map((style) => style.level)),
+    lineSpacing: getShared(paragraphStyles.map((style) => style.lineSpacing)),
+    spaceBefore: getShared(paragraphStyles.map((style) => style.spaceBefore)),
+    spaceAfter: getShared(paragraphStyles.map((style) => style.spaceAfter)),
   };
 }
 
@@ -376,13 +433,20 @@ function readRunsFromParagraphElement(
     ) {
       const runIndex = Number(child.dataset[PPTX_DATASET.run]);
       const sourceRun: [number, number] = [defaultSourceParagraph, runIndex];
-      const text = cleanText(child.textContent);
-      if (text.length > 0) {
-        runs.push({ text, sourceRun });
-        lastSourceRun = sourceRun;
+      lastSourceRun = sourceRun;
+      let text = "";
+      for (const leaf of getTextLeaves(paragraphDiv, child)) {
+        if (leaf instanceof HTMLBRElement) {
+          if (text) runs.push({ text, sourceRun });
+          runs.push({ text: "\n", sourceRun });
+          text = "";
+        } else {
+          text += cleanText(leaf.data);
+        }
       }
+      if (text) runs.push({ text, sourceRun });
     } else if (child instanceof HTMLBRElement) {
-      if (isRenderedBreak(child))
+      if (isRenderedBreak(child, paragraphDiv))
         runs.push({ text: "\n", sourceRun: lastSourceRun });
     } else if (child.nodeType === Node.TEXT_NODE) {
       const text = cleanText(child.textContent);
@@ -402,6 +466,110 @@ function readRunsFromParagraphElement(
   }
 
   return runs;
+}
+
+function sliceRuns(
+  runs: SetTextBodyRun[],
+  start: number,
+  end: number,
+): SetTextBodyRun[] {
+  let position = 0;
+  const sliced = runs.flatMap((run) => {
+    const text = run.text.slice(
+      Math.max(0, start - position),
+      Math.max(0, end - position),
+    );
+    position += run.text.length;
+    return text ? [{ ...run, text }] : [];
+  });
+  return sliced.length > 0
+    ? sliced
+    : [{ text: "", sourceRun: runs[0]?.sourceRun }];
+}
+
+/** Replaces a range with lines of text, each after the first in a paragraph of its own. */
+export function replaceTextRange(
+  paragraphs: SetTextBodyParagraph[],
+  { start, end }: TextRange,
+  lines: string[],
+): { paragraphs: SetTextBodyParagraph[]; caret: TextPosition } {
+  const first = paragraphs[start.paragraphIndex];
+  const last = paragraphs[end.paragraphIndex];
+  const before = sliceRuns(first.runs, 0, start.offset);
+  const after = sliceRuns(last.runs, end.offset, Infinity);
+  const { sourceRun } = before[before.length - 1];
+
+  const inserted = lines.map((line, index) => {
+    const runs = [
+      ...(index === 0 ? before : []),
+      { text: line, sourceRun },
+      ...(index === lines.length - 1 ? after : []),
+    ];
+    const visible = runs.filter((run) => run.text);
+    return { ...first, runs: visible.length > 0 ? visible : runs.slice(0, 1) };
+  });
+  return {
+    paragraphs: [
+      ...paragraphs.slice(0, start.paragraphIndex),
+      ...inserted,
+      ...paragraphs.slice(end.paragraphIndex + 1),
+    ],
+    caret: {
+      paragraphIndex: start.paragraphIndex + lines.length - 1,
+      offset:
+        lines[lines.length - 1].length +
+        (lines.length === 1 ? start.offset : 0),
+    },
+  };
+}
+
+export function getMarker(paragraph: Element): HTMLElement | null {
+  return paragraph.querySelector<HTMLElement>(`[${PPTX_ATTRS.bullet}]`);
+}
+
+export function getMarkers(container: HTMLElement): Map<string, HTMLElement> {
+  const markers = new Map<string, HTMLElement>();
+  for (const paragraph of getParagraphElements(container)) {
+    const marker = getMarker(paragraph);
+    const index = paragraph.dataset[PPTX_DATASET.paragraph];
+    if (marker && index !== undefined)
+      markers.set(index, marker.cloneNode(true) as HTMLElement);
+  }
+  return markers;
+}
+
+// Splitting and joining paragraphs drops or doubles their markers, so every
+// paragraph gets back the one it was rendered with, and the numbers catch up.
+export function restoreMarkers(
+  container: HTMLElement,
+  markers: Map<string, HTMLElement>,
+  activeParagraph: HTMLElement | null,
+): void {
+  if (markers.size === 0) return;
+  for (const paragraph of getParagraphElements(container)) {
+    if (paragraph === container) return;
+    const template = markers.get(
+      paragraph.dataset[PPTX_DATASET.paragraph] ?? "",
+    );
+    const [first, ...extra] = paragraph.querySelectorAll<HTMLElement>(
+      `[${PPTX_ATTRS.bullet}]`,
+    );
+    for (const marker of template ? extra : [first, ...extra]) marker?.remove();
+    if (!template) continue;
+    const marker = first ?? (template.cloneNode(true) as HTMLElement);
+    // Chrome's select-all drops the selection when it starts at a selectable marker.
+    marker.style.userSelect = "none";
+    if (paragraph.firstChild !== marker) paragraph.prepend(marker);
+    // Chrome cuts off an IME composition that starts right after an absolute marker.
+    if (template.style.position === "absolute") {
+      const isInline =
+        paragraph === activeParagraph && !getParagraphText(paragraph);
+      marker.style.position = isInline ? "static" : "absolute";
+      marker.style.display = "inline-block";
+      marker.style.marginInlineStart = isInline ? `-${marker.style.width}` : "";
+    }
+  }
+  updateListMarkers(container, activeParagraph);
 }
 
 export function getTableCells(node: SlideNode): TableCellAddress[] {

@@ -20,6 +20,7 @@ import { createRenderContext, RenderContext } from "./context";
 import { PPTX_ATTRS } from "./dom-attributes";
 import { renderGroup } from "./group";
 import { renderImage } from "./image";
+import { trackLineSpacing } from "./line-height";
 import { renderShape } from "./shape";
 import { renderTable } from "./table";
 
@@ -204,6 +205,7 @@ function resetTypography(container: HTMLElement): void {
   container.style.letterSpacing = "normal";
   container.style.textDecoration = "none";
   container.style.textTransform = "none";
+  container.style.textAlign = "start";
 }
 
 function temporarilyConnectForMeasurement(container: HTMLElement): () => void {
@@ -314,6 +316,7 @@ export function renderThumbnail(
   } catch {
     // Outer guard for any unexpected renderer failure.
   }
+  const untrackLineSpacing = trackLineSpacing(container);
 
   const mediaUrlCache = ctx.mediaUrlCache;
   let disposed = false;
@@ -321,6 +324,7 @@ export function renderThumbnail(
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    untrackLineSpacing();
     if (!isSharedCache) {
       for (const url of mediaUrlCache.values()) URL.revokeObjectURL(url);
       mediaUrlCache.clear();
@@ -467,6 +471,7 @@ export function renderSlide(
       restoreMeasurementMount();
     }
   }
+  cleanups.push(trackLineSpacing(container, autofitJobs));
 
   let disposed = false;
   const mediaUrlCache = ctx.mediaUrlCache;

@@ -27,6 +27,8 @@ declare global {
     __slideHeight?: number;
     __showSlide?: (index: number) => Promise<void>;
     __getStructure?: () => SerializedPresentation;
+    // Adds the deck's embedded fonts, which the harness doesn't do by itself.
+    __loadFonts?: () => Promise<void>;
     __editingReady?: boolean;
     __editStore?: PresentationStore;
     __editsSettled?: () => Promise<void>;

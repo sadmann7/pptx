@@ -31,3 +31,13 @@ describe("slide container clipping", () => {
     expect(element.style.overflow).toBe("visible");
   });
 });
+
+it("keeps the page's text alignment out of the slide", async () => {
+  const button = document.createElement("button");
+  button.style.textAlign = "center";
+  const slide = await renderContainer();
+  button.append(slide);
+  document.body.append(button);
+  expect(getComputedStyle(slide).textAlign).toBe("start");
+  button.remove();
+});

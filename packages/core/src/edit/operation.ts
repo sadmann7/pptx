@@ -35,9 +35,22 @@ import {
 } from "../ooxml/rel";
 import { degToAngle, emuToPx, pxToEmu } from "../ooxml/unit";
 import { parseXml, SafeXmlNode } from "../ooxml/xml";
+import type { ParagraphStyleScope } from "../renderer/paragraph-style";
+import {
+  mergeInheritedParagraphStyle,
+  mergeParagraphStyle,
+} from "../renderer/paragraph-style";
+import type { ParagraphStyle, ResolvedParagraphStyle } from "./paragraph-style";
+import {
+  applyParagraphStyle,
+  resolveParagraphStyle,
+  validateParagraphStyle,
+} from "./paragraph-style";
 import {
   A_NS,
+  childNamed,
   CT_NS,
+  firstChildIn,
   insertChild,
   P_NS,
   R_NS,
@@ -183,13 +196,6 @@ export interface SetTextStyleOperation {
   cell?: TableCellAddress;
   style: TextStyle;
   range?: TextRange;
-}
-
-export type ParagraphAlign = "left" | "center" | "right" | "justify";
-
-/** Paragraph formatting. Omitted fields are left as they are. */
-export interface ParagraphStyle {
-  align?: ParagraphAlign;
 }
 
 /**
@@ -887,7 +893,17 @@ function applySetTextBody(
       return rPr;
     }
 
-    for (const opRun of opPara.runs) {
+    // A line feed inside `a:t` shows as a space, and Office copies soft breaks as
+    // vertical tabs, so each becomes an `a:br`. XML can't hold other control characters.
+    const opRuns = opPara.runs.flatMap((run) =>
+      run.text
+        .replace(/\v/g, "\n")
+        .replace(/(?![\t\n])\p{Cc}/gu, "")
+        .split(/(\n)/)
+        .filter((text, _, parts) => text || parts.length === 1)
+        .map((text) => ({ ...run, text })),
+    );
+    for (const opRun of opRuns) {
       let rPrElement: Element | null = null;
       if (opRun.sourceRun) {
         const [srcPI, srcRI] = opRun.sourceRun;
@@ -1324,13 +1340,6 @@ const RPR_AFTER_FILL_LOCAL_NAMES = new Set([
   ...RPR_AFTER_LATIN_LOCAL_NAMES,
 ]);
 
-const ALIGN_TO_OOXML: Record<ParagraphAlign, string> = {
-  left: "l",
-  center: "ctr",
-  right: "r",
-  justify: "just",
-};
-
 function parseHexColor(value: string): string {
   const match = /^#?([0-9a-fA-F]{6})$/.exec(value);
   if (!match) {
@@ -1339,23 +1348,6 @@ function parseHexColor(value: string): string {
     );
   }
   return match[1].toUpperCase();
-}
-
-function firstChildIn(
-  parent: Element,
-  localNames: ReadonlySet<string>,
-): Element | null {
-  for (const child of parent.children) {
-    if (localNames.has(child.localName)) return child;
-  }
-  return null;
-}
-
-function childNamed(parent: Element, localName: string): Element | null {
-  for (const child of parent.children) {
-    if (child.localName === localName) return child;
-  }
-  return null;
 }
 
 function runText(run: Element): string {
@@ -1602,24 +1594,56 @@ function applySetTextStyle(
   );
 }
 
+function getParagraphStyleScope(
+  pres: PresentationData,
+  slide: SlideData,
+): ParagraphStyleScope {
+  const layoutPath = pres.slideToLayout.get(slide.index) || slide.layoutIndex;
+  return {
+    presentation: pres,
+    layout: pres.layouts.get(layoutPath),
+    master: pres.masters.get(pres.layoutToMaster.get(layoutPath) ?? ""),
+  };
+}
+
 function applySetParagraphStyle(
   pres: PresentationData,
   op: SetParagraphStyleOperation,
 ): EditResult {
+  // Fails on a bad value before any paragraph is touched.
+  validateParagraphStyle(op.style);
+  const slide = findSlide(pres, op.slideId);
+  const { textBody } = findTextTarget(pres, slide, op.nodeId, op.cell);
+  const { placeholder } = findNode(pres, slide, op.nodeId);
+  const scope = getParagraphStyleScope(pres, slide);
+  const { paragraphs } = textBody;
   return rewriteParagraphs(pres, op.slideId, op.nodeId, op.cell, (count) =>
     paragraphSpans(count, op.range).map(([index]) => [
       index,
-      (paragraph) => {
-        let pPr = childNamed(paragraph, "pPr");
-        if (!pPr) {
-          pPr = paragraph.ownerDocument.createElementNS(A_NS, "a:pPr");
-          // pPr is the first child of a:p.
-          paragraph.insertBefore(pPr, paragraph.firstElementChild);
-        }
-        if (op.style.align)
-          pPr.setAttribute("algn", ALIGN_TO_OOXML[op.style.align]);
-      },
+      (element) =>
+        applyParagraphStyle(element, op.style, paragraphs[index], (level) =>
+          mergeInheritedParagraphStyle(scope, textBody, level, placeholder),
+        ),
     ]),
+  );
+}
+
+/** Returns the list, indent, and spacing each paragraph of a shape or table cell shows, inherited values included. */
+export function getParagraphStyles(
+  pres: PresentationData,
+  slideId: string,
+  nodeId: string,
+  cell?: TableCellAddress,
+): ResolvedParagraphStyle[] {
+  const slide = findSlide(pres, slideId);
+  const { textBody } = findTextTarget(pres, slide, nodeId, cell);
+  const { placeholder } = findNode(pres, slide, nodeId);
+  const scope = getParagraphStyleScope(pres, slide);
+  return textBody.paragraphs.map((paragraph) =>
+    resolveParagraphStyle(
+      mergeParagraphStyle(scope, textBody, paragraph, placeholder),
+      paragraph,
+    ),
   );
 }
 

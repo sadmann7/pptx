@@ -39,20 +39,33 @@ describe("paragraph alignment", () => {
 });
 
 describe("line spacing", () => {
-  it("maps spcPct to a unitless line-height (150000 → 1.5)", async () => {
+  it("maps spcPct to a unitless line-height, 1.2 times the font size per line", async () => {
     const paragraph = await renderParagraph(
       `<a:pPr><a:lnSpc><a:spcPct val="150000"/></a:lnSpc></a:pPr>`,
     );
-    expect(parseFloat(paragraph.style.lineHeight)).toBeCloseTo(1.5, 3);
+    expect(parseFloat(paragraph.style.lineHeight)).toBeCloseTo(1.8, 3);
     // Unitless: CSS percentage would be inherited as a fixed px value.
     expect(paragraph.style.lineHeight).not.toMatch(/%|pt|px/);
   });
 
-  it("maps spcPct 100000 to single spacing (1.0)", async () => {
+  it("leaves spcPct 100000 at the font's own line height", async () => {
     const paragraph = await renderParagraph(
       `<a:pPr><a:lnSpc><a:spcPct val="100000"/></a:lnSpc></a:pPr>`,
     );
-    expect(parseFloat(paragraph.style.lineHeight)).toBeCloseTo(1, 3);
+    expect(paragraph.style.lineHeight).toBe("");
+  });
+
+  it("gives runs in another font their own line-height", async () => {
+    const run = (font: string) =>
+      `<a:r><a:rPr><a:latin typeface="${font}"/></a:rPr><a:t>x</a:t></a:r>`;
+    const paragraph = await renderParagraph(
+      `<a:pPr><a:lnSpc><a:spcPct val="150000"/></a:lnSpc></a:pPr>`,
+      run("Arial") + run("Georgia") + run("Arial"),
+    );
+    const lineHeights = spansOf(paragraph).map((span) =>
+      Number.parseFloat(span.style.lineHeight || "0"),
+    );
+    expect(lineHeights).toEqual([1.8, 1.8, 1.8]);
   });
 
   it("maps spcPts (hundredths of pt) to an absolute pt line-height", async () => {

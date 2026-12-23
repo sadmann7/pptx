@@ -9,8 +9,14 @@ export const PPTX_ATTRS = {
   paragraph: "data-pptx-p",
   /** Styled run span inside a paragraph; the value is the source run index. */
   run: "data-pptx-r",
-  /** Bullet marker span inside a paragraph (excluded from text read-back). */
+  /** Bullet marker span inside a paragraph, excluded from text read-back; the value is its character. */
   bullet: "data-pptx-bullet",
+  /** Numbered marker's OOXML scheme, such as "arabicPeriod". */
+  autoNumber: "data-pptx-auto-number",
+  /** First number of a numbered list that sets one. */
+  startAt: "data-pptx-start-at",
+  /** Paragraph's indent level, from 1; absent at the top level. */
+  level: "data-pptx-level",
   /** Placeholder prompt overlay ("Click to add text"). */
   placeholderPrompt: "data-pptx-placeholder-prompt",
   /** Wrapper of an empty placeholder shape. */
@@ -32,6 +38,9 @@ export const PPTX_DATASET = {
   paragraph: "pptxP",
   run: "pptxR",
   bullet: "pptxBullet",
+  autoNumber: "pptxAutoNumber",
+  startAt: "pptxStartAt",
+  level: "pptxLevel",
   fontScale: "pptxFontScale",
   cell: "pptxCell",
   emptyLine: "pptxEmptyLine",

@@ -20,6 +20,7 @@ import {
   renderSlide,
   serializePresentation,
 } from "@diceui/pptx-core";
+import { loadEmbeddedFonts } from "@diceui/pptx-core/fonts";
 
 type ScaleMode = "zoom" | "transform";
 
@@ -97,6 +98,11 @@ async function main(): Promise<void> {
     window.__getStructure = () => {
       if (!presentation) throw new Error("no presentation loaded");
       return serializePresentation(presentation);
+    };
+
+    window.__loadFonts = async () => {
+      if (!presentation) throw new Error("no presentation loaded");
+      await loadEmbeddedFonts(presentation).complete;
     };
 
     await showSlide(slideIndex);

@@ -129,7 +129,15 @@ describe("bodyPr normAutofit", () => {
     );
     const [paragraph] = paragraphsOf(container);
     // 1.0 single spacing reduced by 20%.
-    expect(parseFloat(paragraph.style.lineHeight)).toBeCloseTo(0.8, 3);
+    expect(parseFloat(paragraph.style.lineHeight)).toBeCloseTo(0.96, 3);
+  });
+
+  it("lets text that runs past the box show, as PowerPoint does", async () => {
+    const container = await renderBody(
+      `<a:bodyPr><a:normAutofit/></a:bodyPr>`,
+      `<a:p><a:r><a:rPr/><a:t>MARKER</a:t></a:r></a:p>`,
+    );
+    expect(container.style.overflowY).toBe("visible");
   });
 
   it("scales bullets along with the text", async () => {

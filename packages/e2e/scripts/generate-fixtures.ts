@@ -10,6 +10,7 @@
  * - tables-groups.pptx  unequal tblGrid widths; nested groups with chOff/chExt
  * - table-borders.pptx  styleless table grid; per-cell tcPr borders that disagree
  * - pictures.pptx       one embedded PNG picture (media blob URL lifecycle)
+ * - lists.pptx          bullets from a list style, nested numbers, right-to-left bullets
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -283,6 +284,73 @@ ${plainRect(id + 2, 914400, 0, 914400, 914400, "00B050")}
 </p:grpSp>`;
 }
 
+function listBox(
+  id: number,
+  y: number,
+  paragraphs: string,
+  listStyle = "<a:lstStyle/>",
+): string {
+  return `<p:sp>
+<p:nvSpPr><p:cNvPr id="${id}" name="List ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+<p:spPr>
+<a:xfrm><a:off x="914400" y="${y}"/><a:ext cx="6096000" cy="1143000"/></a:xfrm>
+<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+</p:spPr>
+<p:txBody><a:bodyPr wrap="square"/>${listStyle}
+${paragraphs}
+</p:txBody>
+</p:sp>`;
+}
+
+function listParagraph(text: string, pPr = "", lang = "en-US"): string {
+  return `<a:p>${pPr}<a:r><a:rPr lang="${lang}" sz="1800"/><a:t>${text}</a:t></a:r></a:p>`;
+}
+
+async function buildLists(): Promise<ArrayBuffer> {
+  const bulletStyle = `<a:lstStyle>
+<a:lvl1pPr marL="285750" indent="-285750"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="600"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/></a:lvl1pPr>
+<a:lvl2pPr marL="742950" indent="-285750"><a:buFont typeface="Arial"/><a:buChar char="–"/></a:lvl2pPr>
+</a:lstStyle>`;
+  const number = (level: number, type: string) =>
+    `<a:pPr marL="${342900 + 457200 * level}"${level ? ` lvl="${level}"` : ""} indent="-342900"><a:buFont typeface="+mj-lt"/><a:buAutoNum type="${type}"/></a:pPr>`;
+  const rtl = `<a:pPr marL="285750" indent="-285750" algn="r" rtl="1"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>`;
+  return buildCustomPptx({
+    slides: [
+      [
+        listBox(
+          2,
+          457200,
+          listParagraph("Apples") +
+            listParagraph("Green", '<a:pPr lvl="1"/>') +
+            listParagraph("Pears"),
+          bulletStyle,
+        ),
+        listBox(
+          3,
+          1828800,
+          listParagraph("First", number(0, "arabicPeriod")) +
+            listParagraph("Nested", number(1, "alphaLcPeriod")) +
+            listParagraph("Second", number(0, "arabicPeriod")),
+        ),
+        listBox(
+          4,
+          3200400,
+          listParagraph("תפוחים", rtl, "he-IL") +
+            listParagraph("אגסים", rtl, "he-IL"),
+        ),
+        listBox(
+          5,
+          4343400,
+          listParagraph(
+            "One long line that runs past the right edge of its text box because wrapping is off",
+          ),
+        ).replace('wrap="square"', 'wrap="none"'),
+      ].join("\n"),
+    ],
+    contentTypesXml: contentTypesXml(1),
+  });
+}
+
 async function buildBasic(): Promise<ArrayBuffer> {
   return buildCustomPptx({
     slides: [
@@ -377,6 +445,7 @@ async function main(): Promise<void> {
     ["tables-groups.pptx", buildTablesGroups()],
     ["table-borders.pptx", buildTableBorders()],
     ["pictures.pptx", buildPictures()],
+    ["lists.pptx", buildLists()],
   ];
 
   for (const [name, bufferPromise] of decks) {
