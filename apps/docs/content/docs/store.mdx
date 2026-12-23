@@ -248,29 +248,30 @@ await store.edit({ type: "deleteSlide", slideId });
 
 These have examples under [Programmatic edits](/docs/editing#programmatic-edits).
 
-| Operation            | Does                                                                                     |
-| -------------------- | ---------------------------------------------------------------------------------------- |
-| `setTextStyle`       | Bold, italic, underline, strikethrough, color, font, and size, for a `range` or all text |
-| `setParagraphStyle`  | Alignment, lists, indent level, and spacing, for the paragraphs a `range` touches or all |
-| `setOutline`         | A shape's or picture's outline color and width                                           |
-| `addSlide`           | A new slide from a layout                                                                |
-| `setSlideBackground` | A slide's own background color, or `null` to inherit the layout's                        |
-| `addTextBox`         | A text box, centered and empty by default                                                |
-| `addShape`           | A preset shape, styled from the theme                                                    |
-| `addTable`           | A table of `rows` by `columns` empty cells, in the deck's default table style            |
-| `setTableGrid`       | A table's column widths and row heights, in px                                           |
-| `insertTableRow`     | An empty row at `index`, formatted like its neighbor                                     |
-| `deleteTableRow`     | Removes the row at `index`                                                               |
-| `insertTableColumn`  | An empty column at `index`, as wide as its neighbor                                      |
-| `deleteTableColumn`  | Removes the column at `index`                                                            |
-| `mergeTableCells`    | Merges the cells between `from` and `to` into one, keeping their text                    |
-| `splitTableCell`     | Splits a merged cell back into its cells                                                 |
-| `setTableCellStyle`  | Cell fill, borders, and vertical alignment, for a range of cells or the whole table      |
-| `setTableOptions`    | Turns the table style's header row, banded rows, and other parts on or off               |
-| `addImage`           | A PNG, JPEG, or GIF picture                                                              |
-| `duplicateNode`      | A copy of a shape, offset 10 px                                                          |
-| `reorderNode`        | Moves a shape to the front or back, or one step forward or backward                      |
-| `pasteNodes`         | Shapes copied with `copyNodes`, from this deck or another                                |
+| Operation            | Does                                                                                                      |
+| -------------------- | --------------------------------------------------------------------------------------------------------- |
+| `setTextStyle`       | Bold, italic, underline, strikethrough, color, highlight, link, font, and size, for a `range` or all text |
+| `setTextBoxStyle`    | A shape's vertical text alignment and autofit                                                             |
+| `setParagraphStyle`  | Alignment, lists, indent level, and spacing, for the paragraphs a `range` touches or all                  |
+| `setOutline`         | A shape's or picture's outline color and width                                                            |
+| `addSlide`           | A new slide from a layout                                                                                 |
+| `setSlideBackground` | A slide's own background color, or `null` to inherit the layout's                                         |
+| `addTextBox`         | A text box, centered and empty by default                                                                 |
+| `addShape`           | A preset shape, styled from the theme                                                                     |
+| `addTable`           | A table of `rows` by `columns` empty cells, in the deck's default table style                             |
+| `setTableGrid`       | A table's column widths and row heights, in px                                                            |
+| `insertTableRow`     | An empty row at `index`, formatted like its neighbor                                                      |
+| `deleteTableRow`     | Removes the row at `index`                                                                                |
+| `insertTableColumn`  | An empty column at `index`, as wide as its neighbor                                                       |
+| `deleteTableColumn`  | Removes the column at `index`                                                                             |
+| `mergeTableCells`    | Merges the cells between `from` and `to` into one, keeping their text                                     |
+| `splitTableCell`     | Splits a merged cell back into its cells                                                                  |
+| `setTableCellStyle`  | Cell fill, borders, and vertical alignment, for a range of cells or the whole table                       |
+| `setTableOptions`    | Turns the table style's header row, banded rows, and other parts on or off                                |
+| `addImage`           | A PNG, JPEG, or GIF picture                                                                               |
+| `duplicateNode`      | A copy of a shape, offset 10 px                                                                           |
+| `reorderNode`        | Moves a shape to the front or back, or one step forward or backward                                       |
+| `pasteNodes`         | Shapes copied with `copyNodes`, from this deck or another                                                 |
 
 Edits that create a slide return its id in `createdSlideId`; edits that create shapes return theirs in `createdNodeIds`.
 

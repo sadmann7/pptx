@@ -30,6 +30,10 @@ export interface ActiveTextStyle {
   fontFamily: string | null;
   /** Font size in points as rendered, or `null` when the selection mixes sizes. */
   fontSize: number | null;
+  /** Hex color behind the text, or `null` when there is none or the selection mixes them. */
+  highlight: string | null;
+  /** Address the text opens, or `null` when there is none, it differs, or it leads to a slide. */
+  link: string | null;
   /** Paragraph alignment, or `null` when the selected paragraphs differ. */
   align: ParagraphAlign | null;
   /** List marker, or `null` when the selected paragraphs differ. */
@@ -217,6 +221,29 @@ export function getDomPoint(
   return [paragraph, paragraph.childNodes.length];
 }
 
+// The link at a caret, across the runs that share it.
+export function expandToLink(
+  paragraph: HTMLElement,
+  offset: number,
+): [start: number, end: number] | null {
+  let position = 0;
+  let span: { href: string; start: number; end: number } | null = null;
+  for (const leaf of getTextLeaves(paragraph)) {
+    const run = leaf.parentElement?.closest(`[${PPTX_ATTRS.run}]`);
+    const href = run?.getAttribute("href") ?? null;
+    const start = position;
+    position += getLeafLength(leaf);
+    if (span && href === span.href) {
+      span.end = position;
+      continue;
+    }
+    if (span && offset <= span.end) break;
+    span =
+      href !== null && offset >= start ? { href, start, end: position } : null;
+  }
+  return span && offset <= span.end ? [span.start, span.end] : null;
+}
+
 const WORD_CHARACTER = /[\p{L}\p{N}_'’-]/u;
 
 // PowerPoint formats the word under a collapsed caret.
@@ -298,6 +325,10 @@ export function getActiveTextStyle(
           ?.trim()
           .replace(/^["']|["']$/g, "") || null,
       fontSize: getFontSize(run),
+      highlight: run.style.backgroundColor
+        ? toHexColor(computed.backgroundColor)
+        : null,
+      link: run.getAttribute("href"),
     };
   });
 
@@ -309,6 +340,8 @@ export function getActiveTextStyle(
     color: getShared(styles.map((style) => style.color)),
     fontFamily: getShared(styles.map((style) => style.fontFamily)),
     fontSize: getShared(styles.map((style) => style.fontSize)),
+    highlight: getShared(styles.map((style) => style.highlight)),
+    link: getShared(styles.map((style) => style.link)),
     align: getShared(
       paragraphs.map((paragraph) =>
         toAlign(getComputedStyle(paragraph).textAlign),
@@ -412,14 +445,63 @@ export function readBackTextBody(
   return paragraphs;
 }
 
+const UNLINKED_ATTRIBUTE = "data-presentation-unlinked";
+
+// Typing next to a link continues its formatting, but not the link.
+export function cloneRunTemplate(template: HTMLElement): HTMLElement {
+  if (!(template instanceof HTMLAnchorElement)) {
+    const clone = template.cloneNode(false) as HTMLElement;
+    clone.setAttribute(UNLINKED_ATTRIBUTE, "");
+    return clone;
+  }
+  const span = document.createElement("span");
+  span.style.cssText = template.style.cssText;
+  span.style.removeProperty("color");
+  span.style.removeProperty("text-decoration");
+  span.setAttribute(
+    PPTX_ATTRS.run,
+    template.getAttribute(PPTX_ATTRS.run) ?? "0",
+  );
+  span.setAttribute(UNLINKED_ATTRIBUTE, "");
+  return span;
+}
+
+// Lines with an exact height are in blocks of their own.
+export function getLineBlocks(paragraph: HTMLElement): HTMLElement[] {
+  return Array.from(paragraph.children).filter(
+    (child): child is HTMLDivElement =>
+      child instanceof HTMLDivElement &&
+      child.querySelector(`[${PPTX_ATTRS.run}], br`) !== null,
+  );
+}
+
+// Firefox removes the break at the end of a block when text changes beside it.
+export function repairLineBreaks(container: HTMLElement): void {
+  for (const paragraph of getParagraphElements(container)) {
+    for (const block of getLineBlocks(paragraph).slice(0, -1)) {
+      if (!(block.lastChild instanceof HTMLBRElement))
+        block.appendChild(document.createElement("br"));
+    }
+  }
+}
+
+function getParagraphNodes(paragraph: HTMLElement): Node[] {
+  const blocks = new Set<Node>(getLineBlocks(paragraph));
+  return Array.from(paragraph.childNodes).flatMap((child) =>
+    blocks.has(child) ? Array.from(child.childNodes) : [child],
+  );
+}
+
 function readRunsFromParagraphElement(
   paragraphDiv: HTMLElement,
   defaultSourceParagraph: number,
 ): SetTextBodyParagraph["runs"] {
   const runs: SetTextBodyParagraph["runs"] = [];
   let lastSourceRun: [number, number] | undefined;
+  // Browsers put what is typed at the end of a link after it.
+  let afterLink: { link?: null } = {};
 
-  for (const child of Array.from(paragraphDiv.childNodes)) {
+  for (const child of getParagraphNodes(paragraphDiv)) {
     if (
       child instanceof HTMLElement &&
       child.dataset[PPTX_DATASET.bullet] !== undefined
@@ -434,29 +516,37 @@ function readRunsFromParagraphElement(
       const runIndex = Number(child.dataset[PPTX_DATASET.run]);
       const sourceRun: [number, number] = [defaultSourceParagraph, runIndex];
       lastSourceRun = sourceRun;
+      const unlinked = child.hasAttribute(UNLINKED_ATTRIBUTE)
+        ? { link: null }
+        : {};
+      afterLink =
+        child instanceof HTMLAnchorElement ? { link: null } : unlinked;
       let text = "";
       for (const leaf of getTextLeaves(paragraphDiv, child)) {
         if (leaf instanceof HTMLBRElement) {
-          if (text) runs.push({ text, sourceRun });
-          runs.push({ text: "\n", sourceRun });
+          if (text) runs.push({ text, sourceRun, ...unlinked });
+          runs.push({ text: "\n", sourceRun, ...unlinked });
           text = "";
         } else {
-          text += cleanText(leaf.data);
+          // The first space here is typed as a non-breaking one.
+          text += child.hasAttribute(UNLINKED_ATTRIBUTE)
+            ? cleanText(leaf.data).replace(/\u00a0/g, " ")
+            : cleanText(leaf.data);
         }
       }
-      if (text) runs.push({ text, sourceRun });
+      if (text) runs.push({ text, sourceRun, ...unlinked });
     } else if (child instanceof HTMLBRElement) {
       if (isRenderedBreak(child, paragraphDiv))
-        runs.push({ text: "\n", sourceRun: lastSourceRun });
+        runs.push({ text: "\n", sourceRun: lastSourceRun, ...afterLink });
     } else if (child.nodeType === Node.TEXT_NODE) {
       const text = cleanText(child.textContent);
       if (text.length > 0) {
-        runs.push({ text, sourceRun: lastSourceRun });
+        runs.push({ text, sourceRun: lastSourceRun, ...afterLink });
       }
     } else if (child instanceof HTMLElement) {
       const text = cleanText(child.textContent);
       if (text.length > 0) {
-        runs.push({ text, sourceRun: lastSourceRun });
+        runs.push({ text, sourceRun: lastSourceRun, ...afterLink });
       }
     }
   }
@@ -482,9 +572,7 @@ function sliceRuns(
     position += run.text.length;
     return text ? [{ ...run, text }] : [];
   });
-  return sliced.length > 0
-    ? sliced
-    : [{ text: "", sourceRun: runs[0]?.sourceRun }];
+  return sliced.length > 0 ? sliced : [{ ...runs[0], text: "" }];
 }
 
 /** Replaces a range with lines of text, each after the first in a paragraph of its own. */
@@ -497,12 +585,12 @@ export function replaceTextRange(
   const last = paragraphs[end.paragraphIndex];
   const before = sliceRuns(first.runs, 0, start.offset);
   const after = sliceRuns(last.runs, end.offset, Infinity);
-  const { sourceRun } = before[before.length - 1];
+  const template = before[before.length - 1];
 
   const inserted = lines.map((line, index) => {
     const runs = [
       ...(index === 0 ? before : []),
-      { text: line, sourceRun },
+      { ...template, text: line },
       ...(index === lines.length - 1 ? after : []),
     ];
     const visible = runs.filter((run) => run.text);

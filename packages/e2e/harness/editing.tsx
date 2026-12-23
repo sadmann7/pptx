@@ -31,6 +31,8 @@ function Toolbar() {
     setTextStyle,
     setParagraphStyle,
     changeIndent,
+    textBoxStyle,
+    setTextBoxStyle,
     insertTextBox,
     insertTable,
     changeTable,
@@ -83,6 +85,44 @@ function Toolbar() {
         }
       >
         Spacing
+      </button>
+      <button
+        type="button"
+        data-testid="link"
+        onClick={() => void setTextStyle({ link: "https://example.com/" })}
+      >
+        Link
+      </button>
+      <button
+        type="button"
+        data-testid="unlink"
+        onClick={() => void setTextStyle({ link: null })}
+      >
+        Unlink
+      </button>
+      <button
+        type="button"
+        data-testid="highlight"
+        onClick={() => void setTextStyle({ highlight: "FFFF00" })}
+      >
+        Highlight
+      </button>
+      {(["none", "shrink", "resize"] as const).map((autofit) => (
+        <button
+          key={autofit}
+          type="button"
+          data-testid={`autofit-${autofit}`}
+          onClick={() => void setTextBoxStyle({ autofit })}
+        >
+          {autofit}
+        </button>
+      ))}
+      <button
+        type="button"
+        data-testid="align-bottom"
+        onClick={() => void setTextBoxStyle({ verticalAlign: "bottom" })}
+      >
+        Bottom
       </button>
       <button
         type="button"
@@ -145,6 +185,9 @@ function Toolbar() {
           list: textStyle?.list ?? null,
           level: textStyle?.level ?? null,
           lineSpacing: textStyle?.lineSpacing ?? null,
+          link: textStyle?.link ?? null,
+          highlight: textStyle?.highlight ?? null,
+          textBoxStyle,
         })}
       </output>
       {createPortal(

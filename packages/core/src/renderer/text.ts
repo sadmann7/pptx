@@ -746,6 +746,8 @@ export function renderTextBody(
       if (run.text === "\n") {
         atLineStart = true;
         if (useLineWrappers) {
+          // Takes no room at the end of a line, and lets text edits find the break.
+          currentLineDiv!.appendChild(document.createElement("br"));
           currentLineDiv = document.createElement("div");
           currentLineDiv.style.height = effectiveLineHeight!;
           currentLineDiv.style.overflow = "visible";

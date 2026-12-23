@@ -231,6 +231,25 @@ await store.edit({
   },
 });
 
+// Highlight text, or link it to a web or email address; `null` removes either
+await store.edit({
+  type: "setTextStyle",
+  slideId,
+  nodeId,
+  style: { highlight: "#fef08a", link: "https://example.com" },
+});
+
+// Align text vertically in its shape, and choose how the two adapt to each other
+await store.edit({
+  type: "setTextBoxStyle",
+  slideId,
+  nodeId,
+  style: {
+    verticalAlign: "middle", // or "top", "bottom"
+    autofit: "shrink", // text to fit the shape, or "resize" the shape, or "none"
+  },
+});
+
 // Align paragraphs, turn them into a list, or space them out
 await store.edit({
   type: "setParagraphStyle",
@@ -318,6 +337,8 @@ await targetStore.edit({
 
 In `setTextStyle`, `null` clears a value so it inherits from the layout, and a range's `end` is exclusive. Edits that create nodes return their ids in `createdNodeIds`.
 
+A shape with `"shrink"` or `"resize"` is fitted again by every edit that changes how much room its text takes, in the same undo step. Fitting measures the text, so it needs a browser.
+
 `presentation.layouts` lists each layout and its `name` for a "new slide from layout" picker.
 
 For a "Layout" picker like PowerPoint's, `getLayouts(presentation)` lists the layouts in the deck's order, and `getLayoutGroups(presentation)` splits them into groups at the section divider layouts some templates add. Render each one with [`Presentation.LayoutPreview`](/docs/components#layoutpreview). `setSlideLayout` moves each placeholder into one of the new layout's with the same type and index, then the same type, and a picture, table, or chart into a content placeholder. Content with no match stays where it was, and empty placeholders with no match are removed.
@@ -359,6 +380,8 @@ For UI that `Presentation.Controls` can't wrap, such as a context menu around th
 `textStyle` describes the selected text, including what it inherits from the layout, with `null` for mixed values. It is `null` when nothing with text is selected.
 
 `setParagraphStyle` takes `null` for `list`, `lineSpacing`, `spaceBefore`, and `spaceAfter` to go back to the inherited value. `changeIndent(1)` and `changeIndent(-1)` move each selected paragraph one level in or out from where it is, as <Kbd>Tab</Kbd> and <KbdGroup><Kbd>Shift</Kbd><Kbd>Tab</Kbd></KbdGroup> do.
+
+With a caret, `setTextStyle({ link })` changes the whole link it is in, or adds the address as text where there is no word. `textBoxStyle` and `setTextBoxStyle` do the same for vertical alignment and autofit, which belong to the shape.
 
 The hook also returns:
 

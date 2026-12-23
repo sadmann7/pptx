@@ -37,6 +37,8 @@ export interface RenderContext {
   // Skips work imperceptible at thumbnail scale: autofit measurement, ECharts
   // initialisation, and async EMF/PDF fallback rendering.
   thumbnail?: boolean;
+  // Lays text out at its own size, without the squeezes that hide font differences.
+  isMeasuring?: boolean;
 }
 
 export function createRenderContext(

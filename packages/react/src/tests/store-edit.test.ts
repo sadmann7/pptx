@@ -6,6 +6,7 @@
 import type {
   EditOperation,
   PictureNodeData,
+  SetNodeTransformOperation,
   ShapeNodeData,
 } from "@diceui/pptx-core";
 import { buildPresentation, readPptx } from "@diceui/pptx-core";
@@ -52,6 +53,26 @@ describe("store.edit", () => {
         text: "x",
       }),
     ).rejects.toThrow(/keepSourcePackage|readOnly/);
+  });
+
+  it("renders a slide again after a resize or a flip, but not after a move", async () => {
+    const store = await editableStore();
+    const slideId = store.getState().presentation!.slides[0].id;
+    const transform = async (
+      change: Pick<SetNodeTransformOperation, "position" | "size" | "flipH">,
+    ) => {
+      const before = store.getSlideContentRevision(slideId);
+      await store.edit({
+        type: "setNodeTransform",
+        slideId,
+        nodeId: "2",
+        ...change,
+      });
+      return store.getSlideContentRevision(slideId) - before;
+    };
+    expect(await transform({ position: { x: 5, y: 5 } })).toBe(0);
+    expect(await transform({ size: { w: 50, h: 50 } })).toBe(1);
+    expect(await transform({ flipH: true })).toBe(1);
   });
 
   it("applies an edit, bumps revisions, and notifies subscribers", async () => {

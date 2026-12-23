@@ -59,6 +59,7 @@ export type { ComponentRenderFn, RenderProp } from "./render";
 
 export { CONTROLS_ATTRIBUTE, useSelection } from "./selection/channel";
 export type {
+  ActiveTextBoxStyle,
   DrawTool,
   SelectionAnchor,
   TableChange,
@@ -132,12 +133,16 @@ export type {
   SetTextBodyParagraph,
   SetTextBodyRun,
   SetTextRunOperation,
+  SetTextBoxStyleOperation,
   SetTextStyleOperation,
   TableCellAddress,
   TableCellRange,
+  TextAutofit,
+  TextBoxStyle,
   TextPosition,
   TextRange,
   TextStyle,
+  TextVerticalAlign,
 } from "@diceui/pptx-core";
 
 export {

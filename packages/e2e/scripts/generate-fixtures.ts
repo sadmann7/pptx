@@ -10,6 +10,7 @@
  * - tables-groups.pptx  unequal tblGrid widths; nested groups with chOff/chExt
  * - table-borders.pptx  styleless table grid; per-cell tcPr borders that disagree
  * - pictures.pptx       one embedded PNG picture (media blob URL lifecycle)
+ * - text-box.pptx      a link, highlighted text, and each autofit mode
  * - lists.pptx          bullets from a list style, nested numbers, right-to-left bullets
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -351,6 +352,60 @@ async function buildLists(): Promise<ArrayBuffer> {
   });
 }
 
+function textBox(
+  id: number,
+  offY: number,
+  bodyPr: string,
+  paragraphs: string,
+  height = 457200,
+): string {
+  return `<p:sp>
+<p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+<p:spPr><a:xfrm><a:off x="457200" y="${offY}"/><a:ext cx="3657600" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+<p:txBody>${bodyPr}<a:lstStyle/>${paragraphs}</p:txBody>
+</p:sp>`;
+}
+
+async function buildTextBox(): Promise<ArrayBuffer> {
+  const run = (text: string, properties = "") =>
+    `<a:r><a:rPr lang="en-US" sz="1800">${properties}</a:rPr><a:t>${text}</a:t></a:r>`;
+  return buildCustomPptx({
+    slides: [
+      [
+        textBox(
+          2,
+          457200,
+          `<a:bodyPr wrap="square"><a:spAutoFit/></a:bodyPr>`,
+          `<a:p>${run("Read ")}${run("the docs", '<a:hlinkClick r:id="rId2"/>')}${run(" and ")}${run("this", '<a:highlight><a:srgbClr val="00FF00"/></a:highlight>')}</a:p>`,
+        ),
+        textBox(
+          3,
+          1828800,
+          `<a:bodyPr wrap="square" anchor="ctr"><a:normAutofit/></a:bodyPr>`,
+          `<a:p>${run("Shrinks")}</a:p>`,
+        ),
+        textBox(
+          4,
+          3200400,
+          `<a:bodyPr wrap="square" anchor="b"><a:noAutofit/></a:bodyPr>`,
+          `<a:p>${run("Stays")}</a:p>`,
+        ),
+        textBox(
+          5,
+          4572000,
+          `<a:bodyPr wrap="square"><a:noAutofit/></a:bodyPr>`,
+          `<a:p>${run("Plain")}</a:p><a:p><a:pPr><a:lnSpc><a:spcPts val="2400"/></a:lnSpc></a:pPr>${run("one")}<a:br><a:rPr lang="en-US" sz="1800"/></a:br>${run("two", '<a:hlinkClick r:id="rId2"/>')}</a:p>`,
+          1143000,
+        ),
+      ].join("\n"),
+    ],
+    contentTypesXml: contentTypesXml(1),
+    extraFiles: {
+      "ppt/slides/_rels/slide1.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${RELS_NS}"><Relationship Id="rId1" Type="${REL_TYPE_BASE}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="${REL_TYPE_BASE}/hyperlink" Target="https://pptx.diceui.com/docs" TargetMode="External"/></Relationships>`,
+    },
+  });
+}
+
 async function buildBasic(): Promise<ArrayBuffer> {
   return buildCustomPptx({
     slides: [
@@ -446,6 +501,7 @@ async function main(): Promise<void> {
     ["table-borders.pptx", buildTableBorders()],
     ["pictures.pptx", buildPictures()],
     ["lists.pptx", buildLists()],
+    ["text-box.pptx", buildTextBox()],
   ];
 
   for (const [name, bufferPromise] of decks) {

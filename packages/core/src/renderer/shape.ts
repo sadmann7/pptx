@@ -2741,6 +2741,7 @@ export function renderShape(
                 ? {
                     trimOuterParagraphSpacing: true,
                     ...(isSingleLineSpAutoFit &&
+                    !ctx.isMeasuring &&
                     !isVerticalText &&
                     (textWrap === "none" || hasCenteredParagraphs)
                       ? {

@@ -40,12 +40,29 @@ import {
   mergeInheritedParagraphStyle,
   mergeParagraphStyle,
 } from "../renderer/paragraph-style";
+import { isAllowedExternalUrl } from "../utils/url";
 import type { ParagraphStyle, ResolvedParagraphStyle } from "./paragraph-style";
 import {
   applyParagraphStyle,
   resolveParagraphStyle,
   validateParagraphStyle,
 } from "./paragraph-style";
+import type {
+  ResolvedTextBoxStyle,
+  TextBoxStyle,
+  TextFit,
+  TextVerticalAlign,
+} from "./text-box-style";
+import {
+  applyTextBoxStyle,
+  getIsFitStale,
+  getResizedTransform,
+  getShrunkBodyProperties,
+  measureTextFit,
+  resolveTextBoxStyle,
+  rewriteBodyProperties,
+  VERTICAL_ALIGN_TO_OOXML,
+} from "./text-box-style";
 import {
   A_NS,
   childNamed,
@@ -151,6 +168,8 @@ export interface SetTextBodyRun {
    * paragraph's first run.
    */
   sourceRun?: [number, number];
+  /** Set to `null` to leave out the link copied from the source run. */
+  link?: null;
 }
 
 /** A caret position inside a text body: a paragraph and a character offset in it. */
@@ -181,6 +200,10 @@ export interface TextStyle {
   fontFamily?: string | null;
   /** Font size in points. */
   fontSize?: number | null;
+  /** Hex color behind the text, with or without leading `#`. */
+  highlight?: string | null;
+  /** Web or email address the text opens, starting with `https:`, `http:` or `mailto:`. `null` removes any link. */
+  link?: string | null;
 }
 
 /**
@@ -210,6 +233,14 @@ export interface SetParagraphStyleOperation {
   cell?: TableCellAddress;
   style: ParagraphStyle;
   range?: TextRange;
+}
+
+/** Set how text sits in its shape: vertical alignment and autofit. */
+export interface SetTextBoxStyleOperation {
+  type: "setTextBoxStyle";
+  slideId: string;
+  nodeId: string;
+  style: TextBoxStyle;
 }
 
 /**
@@ -334,7 +365,7 @@ export interface SetTableGridOperation {
   rowHeights?: number[];
 }
 
-export type TableCellVerticalAlign = "top" | "middle" | "bottom";
+export type TableCellVerticalAlign = TextVerticalAlign;
 
 /** Cell formatting. Omitted fields are left as they are. */
 export interface TableCellStyle {
@@ -461,6 +492,7 @@ export type EditOperation =
   | SetTextBodyOperation
   | SetTextStyleOperation
   | SetParagraphStyleOperation
+  | SetTextBoxStyleOperation
   | AddSlideOperation
   | SetSlideLayoutOperation
   | SetSlideBackgroundOperation
@@ -508,16 +540,75 @@ export async function applyEdit(
 ): Promise<EditResult> {
   const { sourcePackage } = presentation;
   const dirtyPaths = sourcePackage?.getDirtyPaths();
+  const target = findFitTarget(presentation, op);
+  const fit = target && measureTextFit(presentation, ...target);
   const result = await applyOperation(presentation, op);
   if (!sourcePackage || !dirtyPaths) return result;
+  const undoRefit = target && refitText(presentation, target, fit);
 
   return {
     ...result,
     undo: () => {
+      undoRefit?.();
       result.undo();
       sourcePackage.restoreDirtyPaths(dirtyPaths);
     },
   };
+}
+
+type FitTarget = [slide: SlideData, shape: ShapeNodeData];
+
+// The shape whose autofit an operation can change.
+function findFitTarget(
+  pres: PresentationData,
+  op: EditOperation,
+): FitTarget | null {
+  switch (op.type) {
+    case "setTextRun":
+    case "setTextBody":
+    case "setTextStyle":
+    case "setParagraphStyle":
+    case "setTextBoxStyle":
+    case "setNodeTransform":
+      break;
+    default:
+      return null;
+  }
+  if (op.type === "setNodeTransform" && !op.size) return null;
+  const slide = findSlide(pres, op.slideId);
+  const node = findNode(pres, slide, op.nodeId);
+  return node.nodeType === "shape" ? [slide, node as ShapeNodeData] : null;
+}
+
+// PowerPoint fits the text again after each edit and saves the result, since
+// opening a file doesn't.
+function refitText(
+  pres: PresentationData,
+  [slide, shape]: FitTarget,
+  before: TextFit | null,
+): (() => void) | null {
+  const after = measureTextFit(pres, slide, shape);
+  if (!after) return null;
+  if (!getIsFitStale(before, after)) return null;
+
+  if (after.autofit === "resize") {
+    const transform = getResizedTransform(shape, after);
+    if (!transform) return null;
+    const { undo } = applySetNodeTransform(pres, {
+      type: "setNodeTransform",
+      slideId: slide.id,
+      nodeId: shape.id,
+      ...transform,
+    });
+    return undo;
+  }
+  const mutate = getShrunkBodyProperties(pres, slide, shape, after);
+  if (!mutate) return null;
+  return rewriteBodyProperties(
+    shape.textBody!,
+    requireElement(shape.source.child("txBody"), "txBody"),
+    mutate,
+  );
 }
 
 async function applyOperation(
@@ -528,7 +619,9 @@ async function applyOperation(
     case "setTextRun":
       return applySetTextRun(presentation, op);
     case "setTextBody":
-      return applySetTextBody(presentation, op);
+      return dropUnusedLinks(presentation, op, () =>
+        applySetTextBody(presentation, op),
+      );
     case "setNodeTransform":
       return applySetNodeTransform(presentation, op);
     case "setSolidFill":
@@ -542,9 +635,13 @@ async function applyOperation(
     case "deleteSlide":
       return applyDeleteSlide(presentation, op);
     case "setTextStyle":
-      return applySetTextStyle(presentation, op);
+      return dropUnusedLinks(presentation, op, () =>
+        applySetTextStyle(presentation, op),
+      );
     case "setParagraphStyle":
       return applySetParagraphStyle(presentation, op);
+    case "setTextBoxStyle":
+      return applySetTextBoxStyle(presentation, op);
     case "addSlide":
       return applyAddSlide(presentation, op);
     case "setSlideLayout":
@@ -916,6 +1013,10 @@ function applySetTextBody(
         rPrElement =
           resolveDefaultRPr(opPara.sourceParagraphIndex) ??
           endParaRPrAsRPr(opPara.sourceParagraphIndex);
+      }
+      if (rPrElement && opRun.link === null) {
+        rPrElement = rPrElement.cloneNode(true) as Element;
+        childNamed(rPrElement, "hlinkClick")?.remove();
       }
 
       if (opRun.text === "\n") {
@@ -1317,21 +1418,18 @@ const RPR_FILL_LOCAL_NAMES = new Set([
   "pattFill",
   "grpFill",
 ]);
+// rPr children that come after `a:hlinkClick` in the schema sequence.
+const RPR_AFTER_LINK_LOCAL_NAMES = new Set(["hlinkMouseOver", "rtl", "extLst"]);
 // rPr children that come after `a:latin` in the schema sequence.
 const RPR_AFTER_LATIN_LOCAL_NAMES = new Set([
   "ea",
   "cs",
   "sym",
   "hlinkClick",
-  "hlinkMouseOver",
-  "rtl",
-  "extLst",
+  ...RPR_AFTER_LINK_LOCAL_NAMES,
 ]);
-// rPr children that come after the fill in the schema sequence.
-const RPR_AFTER_FILL_LOCAL_NAMES = new Set([
-  "effectLst",
-  "effectDag",
-  "highlight",
+// rPr children that come after `a:highlight` in the schema sequence.
+const RPR_AFTER_HIGHLIGHT_LOCAL_NAMES = new Set([
   "uLnTx",
   "uLn",
   "uFillTx",
@@ -1339,6 +1437,16 @@ const RPR_AFTER_FILL_LOCAL_NAMES = new Set([
   "latin",
   ...RPR_AFTER_LATIN_LOCAL_NAMES,
 ]);
+// rPr children that come after the fill in the schema sequence.
+const RPR_AFTER_FILL_LOCAL_NAMES = new Set([
+  "effectLst",
+  "effectDag",
+  "highlight",
+  ...RPR_AFTER_HIGHLIGHT_LOCAL_NAMES,
+]);
+
+// Character formatting with its link already added to the slide's relationships.
+type RunStyle = Omit<TextStyle, "link"> & { link?: LinkRel | null };
 
 function parseHexColor(value: string): string {
   const match = /^#?([0-9a-fA-F]{6})$/.exec(value);
@@ -1387,7 +1495,7 @@ function setBoolAttr(
   if (value !== undefined) element.setAttribute(name, value ? "1" : "0");
 }
 
-function applyCharacterStyle(rPr: Element, style: TextStyle): void {
+function applyCharacterStyle(rPr: Element, style: RunStyle): void {
   const doc = rPr.ownerDocument;
 
   setBoolAttr(rPr, "b", style.bold);
@@ -1442,15 +1550,50 @@ function applyCharacterStyle(rPr: Element, style: TextStyle): void {
       latin.setAttribute("typeface", style.fontFamily);
     }
   }
+
+  if (style.highlight !== undefined) {
+    childNamed(rPr, "highlight")?.remove();
+    if (style.highlight !== null) {
+      const highlight = doc.createElementNS(A_NS, "a:highlight");
+      const srgb = doc.createElementNS(A_NS, "a:srgbClr");
+      srgb.setAttribute("val", parseHexColor(style.highlight));
+      highlight.appendChild(srgb);
+      rPr.insertBefore(
+        highlight,
+        firstChildIn(rPr, RPR_AFTER_HIGHLIGHT_LOCAL_NAMES),
+      );
+    }
+  }
+
+  if (style.link !== undefined) {
+    let link = childNamed(rPr, "hlinkClick");
+    if (style.link === null) {
+      link?.remove();
+    } else {
+      if (!link) {
+        link = doc.createElementNS(A_NS, "a:hlinkClick");
+        rPr.insertBefore(link, firstChildIn(rPr, RPR_AFTER_LINK_LOCAL_NAMES));
+      }
+      if (style.link.ids.has(link.getAttributeNS(R_NS, "id") ?? "")) return;
+      link.setAttributeNS(R_NS, "r:id", style.link.id);
+      // These describe the old address, and an action would still jump to its slide.
+      for (const name of ["action", "tooltip", "invalidUrl"])
+        link.removeAttribute(name);
+    }
+  }
 }
 
 function styleParagraph(
   paragraph: Element,
   from: number,
   to: number,
-  style: TextStyle,
+  style: RunStyle,
   whole: boolean,
 ): void {
+  // The paragraph mark can't become a link, but some decks give it one.
+  const { link, ...rest } = style;
+  const markStyle: RunStyle =
+    link === undefined ? rest : { ...rest, link: null };
   let position = 0;
   let hasRuns = false;
 
@@ -1495,7 +1638,7 @@ function styleParagraph(
     paragraph.appendChild(endParaRPr);
   }
   if (endParaRPr && (whole || to >= position))
-    applyCharacterStyle(endParaRPr, style);
+    applyCharacterStyle(endParaRPr, markStyle);
 }
 
 function paragraphSpans(
@@ -1580,17 +1723,92 @@ function rewriteParagraphs(
   };
 }
 
-function applySetTextStyle(
+async function applySetTextStyle(
   pres: PresentationData,
   op: SetTextStyleOperation,
-): EditResult {
+): Promise<EditResult> {
   // Fails on a bad value before any paragraph is touched.
-  if (op.style.color) parseHexColor(op.style.color);
-  return rewriteParagraphs(pres, op.slideId, op.nodeId, op.cell, (count) =>
-    paragraphSpans(count, op.range).map(([index, from, to]) => [
-      index,
-      (paragraph) => styleParagraph(paragraph, from, to, op.style, !op.range),
-    ]),
+  const { link: rawLink, ...style } = op.style;
+  const link = rawLink?.trim() ?? rawLink;
+  if (style.color) parseHexColor(style.color);
+  if (style.highlight) parseHexColor(style.highlight);
+  if (
+    typeof link === "string" &&
+    (/\s/.test(link) || !isAllowedExternalUrl(link))
+  )
+    throw new Error(`applyEdit: invalid link "${link}".`);
+
+  const slide = findSlide(pres, op.slideId);
+  findTextTarget(pres, slide, op.nodeId, op.cell);
+  const added = link ? await addLinkRel(pres, slide, link) : null;
+  try {
+    const result = rewriteParagraphs(
+      pres,
+      op.slideId,
+      op.nodeId,
+      op.cell,
+      (count) =>
+        paragraphSpans(count, op.range).map(([index, from, to]) => [
+          index,
+          (paragraph) =>
+            styleParagraph(
+              paragraph,
+              from,
+              to,
+              { ...style, link: added ?? (link === null ? null : undefined) },
+              !op.range,
+            ),
+        ]),
+    );
+    return {
+      ...result,
+      undo: () => {
+        result.undo();
+        added?.undo();
+      },
+    };
+  } catch (error) {
+    added?.undo();
+    throw error;
+  }
+}
+
+function applySetTextBoxStyle(
+  pres: PresentationData,
+  op: SetTextBoxStyleOperation,
+): EditResult {
+  const sourcePackage = requirePkg(pres);
+  const slide = findSlide(pres, op.slideId);
+  const { textBody, txBody } = findTextTarget(
+    pres,
+    slide,
+    op.nodeId,
+    undefined,
+  );
+  const undo = rewriteBodyProperties(
+    textBody,
+    requireElement(txBody, "txBody"),
+    (bodyPr) => applyTextBoxStyle(bodyPr, op.style),
+  );
+  sourcePackage.markDirty(slide.id);
+  return {
+    affectedSlideIds: [slide.id],
+    undo: () => {
+      undo();
+      sourcePackage.markDirty(slide.id);
+    },
+  };
+}
+
+/** Returns a shape's vertical alignment and autofit, inherited values included. */
+export function getTextBoxStyle(
+  pres: PresentationData,
+  slideId: string,
+  nodeId: string,
+): ResolvedTextBoxStyle {
+  const slide = findSlide(pres, slideId);
+  return resolveTextBoxStyle(
+    findTextTarget(pres, slide, nodeId, undefined).textBody,
   );
 }
 
@@ -1998,6 +2216,110 @@ async function addSlideRels(
       for (const id of ids) slide.rels.delete(id);
       if (existingText === undefined) sourcePackage.deleteEntry(relsPath);
       else sourcePackage.setEntry(relsPath, existingText);
+    },
+  };
+}
+
+const HYPERLINK_REL_TYPE =
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+
+interface LinkRel {
+  id: string;
+  // Every relationship to the same address.
+  ids: ReadonlySet<string>;
+}
+
+async function addLinkRel(
+  pres: PresentationData,
+  slide: SlideData,
+  target: string,
+): Promise<PartChange & LinkRel> {
+  const existing = [...slide.rels].flatMap(([id, rel]) =>
+    rel.type === HYPERLINK_REL_TYPE &&
+    rel.target === target &&
+    isExternalTargetMode(rel.targetMode)
+      ? [id]
+      : [],
+  );
+  if (existing.length > 0)
+    return { id: existing[0], ids: new Set(existing), undo: () => {} };
+  const { ids, undo } = await addSlideRels(pres, slide, [
+    { type: HYPERLINK_REL_TYPE, target, targetMode: "External" },
+  ]);
+  return { id: ids[0], ids: new Set(ids), undo };
+}
+
+function linkIdsIn(txBody: SafeXmlNode): Set<string> {
+  return new Set(
+    descendantsNamed(requireElement(txBody, "txBody"), "hlinkClick").flatMap(
+      (link) => link.getAttributeNS(R_NS, "id") || [],
+    ),
+  );
+}
+
+function getHasAttributeValue(element: Element, value: string): boolean {
+  return (
+    Array.from(element.attributes).some((attr) => attr.value === value) ||
+    Array.from(element.children).some((child) =>
+      getHasAttributeValue(child, value),
+    )
+  );
+}
+
+async function removeSlideRels(
+  pres: PresentationData,
+  slide: SlideData,
+  ids: string[],
+): Promise<PartChange> {
+  const sourcePackage = requirePkg(pres);
+  const relsPath = relsPathFor(slide.id);
+  const relsText = await sourcePackage.readText(relsPath);
+  if (relsText === undefined) return { undo: () => {} };
+  const root = parseXml(relsText);
+  for (const rel of root.children("Relationship")) {
+    if (ids.includes(rel.attr("Id") ?? "")) removeChild(rel.element!);
+  }
+  sourcePackage.setEntry(
+    relsPath,
+    serializePartText(requireElement(root, "slide rels root"), relsText),
+  );
+  const removed = ids.map((id) => [id, slide.rels.get(id)!] as const);
+  for (const id of ids) slide.rels.delete(id);
+  return {
+    undo: () => {
+      sourcePackage.setEntry(relsPath, relsText);
+      for (const [id, rel] of removed) slide.rels.set(id, rel);
+    },
+  };
+}
+
+// An address nothing on the slide links to anymore would stay readable in the saved file.
+async function dropUnusedLinks(
+  pres: PresentationData,
+  { slideId, nodeId, cell }: SetTextBodyOperation | SetTextStyleOperation,
+  edit: () => EditResult | Promise<EditResult>,
+): Promise<EditResult> {
+  const slide = findSlide(pres, slideId);
+  const { txBody } = findTextTarget(pres, slide, nodeId, cell);
+  const before = linkIdsIn(txBody);
+  const result = await edit();
+  const after = linkIdsIn(txBody);
+  const spTree = requireSpTree(pres, slide);
+  const unused = [...before].filter((id) => {
+    const type = slide.rels.get(id)?.type;
+    return (
+      !after.has(id) &&
+      (type === HYPERLINK_REL_TYPE || type === SLIDE_REL_TYPE) &&
+      !getHasAttributeValue(spTree.ownerDocument.documentElement, id)
+    );
+  });
+  if (unused.length === 0) return result;
+  const rels = await removeSlideRels(pres, slide, unused);
+  return {
+    ...result,
+    undo: () => {
+      rels.undo();
+      result.undo();
     },
   };
 }
@@ -2819,11 +3141,6 @@ const TCPR_FILLS = new Set([
   "grpFill",
 ]);
 const TCPR_AFTER_FILL = new Set(["headers", "extLst"]);
-const VERTICAL_ALIGN_TO_OOXML: Record<TableCellVerticalAlign, string> = {
-  top: "t",
-  middle: "ctr",
-  bottom: "b",
-};
 const OPPOSITE_LINE = {
   lnL: "lnR",
   lnR: "lnL",
