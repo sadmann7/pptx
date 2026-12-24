@@ -1,8 +1,12 @@
+import { expect, type Page, test } from "@playwright/test";
+import JSZip from "jszip";
 /**
  * A viewer that unmounts has to take its blob URLs and embedded fonts with it,
  * or every deck opened in a long-lived page stays in memory for good.
  */
-import { expect, type Page, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import sharp from "sharp";
 
 async function mountViewer(
   page: Page,
@@ -52,6 +56,42 @@ test("unmounting the viewer revokes the slide's picture URLs", async ({
 
   await page.evaluate(() => window.__unmountViewer?.());
   expect(await isBlobAlive(page, src)).toBe(false);
+});
+
+test("a revised deck shows its own picture under the same file name", async ({
+  page,
+}) => {
+  const fixture = join(import.meta.dirname, "../fixtures/pictures.pptx");
+  const zip = await JSZip.loadAsync(await readFile(fixture));
+  const [media] = zip.file(/^ppt\/media\//);
+  const image = {
+    width: 2,
+    height: 2,
+    channels: 3,
+    background: "red",
+  } as const;
+  zip.file(media.name, await sharp({ create: image }).png().toBuffer());
+  const revised = await zip.generateAsync({ type: "nodebuffer" });
+  await page.route("**/revised.pptx", (route) =>
+    route.fulfill({ body: revised }),
+  );
+
+  await page.goto("/editing.html?file=pictures.pptx");
+  await page.waitForFunction(() => window.__editingReady === true);
+  const picture = page.locator("[data-presentation-slide] img");
+  const width = () =>
+    picture.evaluate((image: HTMLImageElement) => image.naturalWidth);
+  await expect.poll(width).toBe(1);
+  const src = (await picture.getAttribute("src"))!;
+
+  await page.evaluate(async () => {
+    const file = await fetch("/revised.pptx").then((response) =>
+      response.arrayBuffer(),
+    );
+    await window.__editStore!.load(file, { embedFonts: false });
+  });
+  await expect.poll(width).toBe(2);
+  await expect.poll(() => isBlobAlive(page, src)).toBe(false);
 });
 
 const FONT_DECK = "adventure-club-pin-and-paper.pptx";

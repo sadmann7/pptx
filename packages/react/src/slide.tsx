@@ -15,7 +15,7 @@ import {
   useStoreContext,
   useStoreSelector,
 } from "./context";
-import { useLatestRef, useLazyRef } from "./hooks";
+import { useLatestRef } from "./hooks";
 import type { PrimitiveProps } from "./render";
 import { renderElement } from "./render";
 import { getPasteboardOverhang } from "./selection/geometry";
@@ -152,7 +152,11 @@ function SlideImpl({
 }: SlideImplProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const slideHandleRef = React.useRef<SlideHandle | null>(null);
-  const mediaUrlCacheRef = useLazyRef(() => new Map<string, string>());
+  const mediaUrlCache = React.useMemo(
+    () => new Map<string, string>(),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- decks reuse media paths for different files
+    [presentation],
+  );
   const nodeSnapshotRef =
     React.useRef<
       Map<
@@ -161,7 +165,7 @@ function SlideImpl({
       >
     >(null);
   const contentRevisionRef = React.useRef<number>(null);
-  const renderedSlideIdRef = React.useRef<string>(null);
+  const renderedSlideRef = React.useRef<SlideData>(null);
   // In a ref so an inline handler doesn't rebuild the slide DOM.
   const onNodeErrorRef = useLatestRef(onNodeError);
 
@@ -172,11 +176,12 @@ function SlideImpl({
     if (!slide.nodesMaterialized) materializeSlide(presentation, slide);
 
     // Only position changes are patched in place, since a resize needs re-layout. Different
-    // slides can have identical node snapshots, like one full-bleed picture each.
+    // slides can have identical node snapshots, like one full-bleed picture each, and so can
+    // slides with the same id in two decks.
     if (
       slideHandleRef.current &&
       nodeSnapshotRef.current &&
-      renderedSlideIdRef.current === slide.id &&
+      renderedSlideRef.current === slide &&
       contentRevisionRef.current === contentRevision
     ) {
       const prevSnapshot = nodeSnapshotRef.current;
@@ -209,7 +214,7 @@ function SlideImpl({
         }
         nodeSnapshotRef.current = buildNodeSnapshot(slide);
         contentRevisionRef.current = contentRevision;
-        renderedSlideIdRef.current = slide.id;
+        renderedSlideRef.current = slide;
         return;
       }
     }
@@ -222,7 +227,7 @@ function SlideImpl({
 
     const isEditable = presentation.sourcePackage != null;
     const slideHandle = renderSlide(presentation, slide, {
-      mediaUrlCache: mediaUrlCacheRef.current,
+      mediaUrlCache,
       placeholderPrompts: isEditable,
       // Shapes dragged past the slide edge stay visible, like PowerPoint's pasteboard.
       clipContent: !isEditable,
@@ -237,27 +242,31 @@ function SlideImpl({
     slideHandleRef.current = slideHandle;
     nodeSnapshotRef.current = buildNodeSnapshot(slide);
     contentRevisionRef.current = contentRevision;
-    renderedSlideIdRef.current = slide.id;
+    renderedSlideRef.current = slide;
   }, [
     presentation,
     slide,
     revision,
     contentRevision,
-    mediaUrlCacheRef,
+    mediaUrlCache,
     onNodeErrorRef,
   ]);
 
-  React.useEffect(() => {
-    const mediaUrlCache = mediaUrlCacheRef.current;
-    return () => {
-      if (slideHandleRef.current) {
-        slideHandleRef.current.dispose();
-        slideHandleRef.current = null;
-      }
+  React.useEffect(
+    () => () => {
+      slideHandleRef.current?.dispose();
+      slideHandleRef.current = null;
+    },
+    [],
+  );
+
+  React.useEffect(
+    () => () => {
       for (const url of mediaUrlCache.values()) URL.revokeObjectURL(url);
       mediaUrlCache.clear();
-    };
-  }, [mediaUrlCacheRef]);
+    },
+    [mediaUrlCache],
+  );
 
   const { width, height } = presentation;
   const isEditable = presentation.sourcePackage != null;
