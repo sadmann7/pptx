@@ -288,6 +288,56 @@ it("pastes SmartArt as it was copied when the original changes", async () => {
   ]);
 });
 
+it("keeps workbooks apart when their names differ only in letters it replaces", async () => {
+  const names = ["工作表1", "工作簿1"].map(
+    (name) => `ppt/embeddings/${name}.xlsx`,
+  );
+  const zip = await JSZip.loadAsync(
+    await buildGraphicFramesPptx([
+      sheetFrame(2),
+      sheetFrame(3).replaceAll('r:id="rId8"', 'r:id="rId11"'),
+    ]),
+  );
+  for (const name of names) zip.file(name, name);
+  const relsPath = "ppt/slides/_rels/slide1.xml.rels";
+  const rels = await zip.file(relsPath)!.async("string");
+  const packageRel = /<Relationship Id="rId8"[^>]*>/.exec(rels)![0];
+  const relTo = (id: string, name: string) =>
+    packageRel
+      .replace("rId8", id)
+      .replace(/Target="[^"]*"/, `Target="/${name}"`);
+  zip.file(
+    relsPath,
+    rels.replace(
+      packageRel,
+      relTo("rId8", names[0]) + relTo("rId11", names[1]),
+    ),
+  );
+  const pres = await parse(await zip.generateAsync({ type: "arraybuffer" }));
+  const [source, target] = pres.slides;
+  await applyEdit(pres, {
+    type: "pasteNodes",
+    slideId: target.id,
+    clipboard: await copyNodes(pres, source.id, ["2", "3"]),
+  });
+  const saved = await save(pres);
+  const pasted = [...target.rels.values()]
+    .filter(({ target: path }) => path.startsWith("/ppt/embeddings/"))
+    .map(({ target: path }) => saved.zip.file(path.slice(1))!.async("string"));
+  expect(await Promise.all(pasted)).toEqual(names);
+});
+
+it("declares the prefixes an embedded object's XML relies on", async () => {
+  const declaration = ` xmlns:v="urn:schemas-microsoft-com:vml"`;
+  const group = doubledGroup(
+    20,
+    sheetFrame(21).replace(declaration, "") + rectangle(22),
+  ).replace("<p:grpSp>", `<p:grpSp${declaration}>`);
+  const pres = await open([group]);
+  const { nodes } = await copyNodes(pres, pres.slides[0].id, ["21"]);
+  expect(nodes[0]).toContain(declaration);
+});
+
 it("lists what it can't copy whole", async () => {
   const pres = await open([
     slideLink(2),

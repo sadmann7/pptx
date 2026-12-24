@@ -4857,7 +4857,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (store.getState().presentation !== presentation) return;
       const copiedIds = nodeIds.filter((id) => !omittedNodeIds.includes(id));
       await deleteNodes(copiedIds);
-      if (copiedIds.length > 0 && omittedNodeIds.length > 0)
+      if (
+        copiedIds.length > 0 &&
+        omittedNodeIds.length > 0 &&
+        store.getActiveSlide()?.id === slideId
+      )
         setState({ mode: "selected", nodeIds: omittedNodeIds });
     }
 

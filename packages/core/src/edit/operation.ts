@@ -110,6 +110,7 @@ import {
   removeChild,
   serializePartText,
   setOrRemoveAttr,
+  XMLNS_NS,
 } from "./xml-mutation";
 
 /** A cell of a table, by row and grid column (both zero-based). */
@@ -2954,6 +2955,18 @@ function getIsDrawnBySlide(frame: Element): boolean {
   );
 }
 
+// `Requires` lists prefixes in plain text, so serializing drops ones declared further up.
+function declareRequiredPrefixes(copy: Element, original: Element): void {
+  for (const choice of descendantsNamed(copy, "Choice")) {
+    const prefixes = choice.getAttribute("Requires")?.trim().split(/\s+/) ?? [];
+    for (const prefix of prefixes) {
+      const uri = original.lookupNamespaceURI(prefix);
+      if (uri && !choice.lookupNamespaceURI(prefix))
+        choice.setAttributeNS(XMLNS_NS, `xmlns:${prefix}`, uri);
+    }
+  }
+}
+
 // A diagram's drawing is named by its data part, not by the frame.
 function diagramDrawingIdsIn(
   pres: PresentationData,
@@ -3018,6 +3031,7 @@ export async function copyNodes(
           xfrm.extElement.setAttribute("cy", String(pxToEmu(node.size.h)));
         }
       }
+      declareRequiredPrefixes(copy, element);
       const isDrawnBySlide = descendantsNamed(copy, "graphicFrame").some(
         getIsDrawnBySlide,
       );
@@ -3120,12 +3134,18 @@ function nextPartPaths(
   for (const path of requirePkg(pres).paths())
     next = Math.max(next, Number(split(path)[2]) + 1);
   const numbers = new Map<string, number>();
+  const taken = new Set<string>();
   return new Map(
-    sourcePaths.map((path) => {
-      const [, stem, number, extension = ""] = split(path);
+    sourcePaths.map((sourcePath) => {
+      const [, stem, number, extension = ""] = split(sourcePath);
       if (!numbers.has(number)) numbers.set(number, next++);
-      const name = `${stem}${numbers.get(number)}${extension}`;
-      return [path, name.replace(/[^\w./-]/g, "_")];
+      const pathWith = (value: number) =>
+        `${stem}${value}${extension}`.replace(/[^\w./-]/g, "_");
+      let path = pathWith(numbers.get(number)!);
+      // Part names that differ only in case are the same part.
+      if (taken.has(path.toLowerCase())) path = pathWith(next++);
+      taken.add(path.toLowerCase());
+      return [sourcePath, path];
     }),
   );
 }
