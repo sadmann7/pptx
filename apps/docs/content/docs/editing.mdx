@@ -343,7 +343,7 @@ await targetStore.edit({
 });
 ```
 
-`copyNodes` skips shapes that refer to other parts, such as charts and video, and lists them in `clipboard.omittedNodeIds`.
+`copyNodes` carries the images, charts, SmartArt and embedded objects the shapes use. It skips shapes it can't copy whole, such as video and links to other slides, and lists them in `clipboard.omittedNodeIds`, so don't delete those when you build a cut.
 
 In `setTextStyle`, `null` clears a value so it inherits from the layout, and a range's `end` is exclusive. Edits that create nodes return their ids in `createdNodeIds`.
 

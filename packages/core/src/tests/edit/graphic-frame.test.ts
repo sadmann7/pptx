@@ -171,7 +171,7 @@ describe.each([
     expect(frames(await saveAndReopen(pres))).toEqual([START]);
   });
 
-  it("leaves it out of a copy without losing the rest", async () => {
+  it("leaves it out of a copy when its data is missing, without losing the rest", async () => {
     const pres = await open(build(2), textShape);
     const clipboard = await copyNodes(pres, pres.slides[0].id, ["2", "9"]);
     expect(clipboard.omittedNodeIds).toEqual(["2"]);

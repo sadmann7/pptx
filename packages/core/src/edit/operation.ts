@@ -39,6 +39,7 @@ import {
   materializeSlide,
   normalizePlaceholderType,
   PresentationData,
+  registerChart,
   resolveNodePlaceholderInheritance,
   resolveSlideNodePlaceholders,
 } from "../model/presentation";
@@ -793,6 +794,7 @@ async function applyBatch(
 const PRESENTATION_PATH = "ppt/presentation.xml";
 const PRESENTATION_RELS_PATH = "ppt/_rels/presentation.xml.rels";
 const CONTENT_TYPES_PATH = "[Content_Types].xml";
+const EMPTY_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<Relationships xmlns="${RELS_NS}"/>`;
 const SLIDE_REL_TYPE =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
 const SLIDE_CONTENT_TYPE =
@@ -1333,12 +1335,12 @@ function getIsDrawingSharedAtOtherSize(
 
 // A diagram's shapes are placed in the frame's original size, which only the frame records.
 // Every frame that shares the drawing scales from it, so it's only written when they agree.
-function keepDiagramSpace(
+function getSizedDrawing(
   pres: PresentationData,
   slide: SlideData,
   node: SlideNode,
   size: NodeSize,
-): (() => void) | null {
+): { path: string; xml: string; previousXml: string } | null {
   if (!getIsDiagram(node)) return null;
   const { w, h } = node.childExtent;
   if (Math.abs(size.w - w) < 0.01 && Math.abs(size.h - h) < 0.01) return null;
@@ -1374,12 +1376,27 @@ function keepDiagramSpace(
   childNamed(properties, "xfrm")?.remove();
   properties.insertBefore(xfrm, properties.firstElementChild);
 
+  return {
+    path: drawing.path,
+    xml: serializePartText(root, drawing.xml),
+    previousXml: drawing.xml,
+  };
+}
+
+function keepDiagramSpace(
+  pres: PresentationData,
+  slide: SlideData,
+  node: SlideNode,
+  size: NodeSize,
+): (() => void) | null {
+  const drawing = getSizedDrawing(pres, slide, node, size);
+  if (!drawing) return null;
   const write = (xml: string) => {
     pres.diagramDrawings?.set(drawing.path, xml);
     requirePkg(pres).setEntry(drawing.path, xml);
   };
-  write(serializePartText(root, drawing.xml));
-  return () => write(drawing.xml);
+  write(drawing.xml);
+  return () => write(drawing.previousXml);
 }
 
 // Takes slide coordinates, like a node outside a group.
@@ -2673,6 +2690,15 @@ async function addMediaPart(
   };
 }
 
+function appendRel(root: Element, id: string, entry: RelEntry): void {
+  const element = root.ownerDocument.createElementNS(RELS_NS, "Relationship");
+  element.setAttribute("Id", id);
+  element.setAttribute("Type", entry.type);
+  element.setAttribute("Target", entry.target);
+  if (entry.targetMode) element.setAttribute("TargetMode", entry.targetMode);
+  insertChild(root, element, null);
+}
+
 async function addSlideRels(
   pres: PresentationData,
   slide: SlideData,
@@ -2681,25 +2707,14 @@ async function addSlideRels(
   const sourcePackage = requirePkg(pres);
   const relsPath = relsPathFor(slide.id);
   const existingText = await sourcePackage.readText(relsPath);
-  const relsText =
-    existingText ??
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<Relationships xmlns="${RELS_NS}"/>`;
+  const relsText = existingText ?? EMPTY_RELS;
   const relsRootElement = requireElement(parseXml(relsText), "slide rels root");
   const taken = new Map([...slide.rels, ...parseRels(relsText)]);
 
   const ids = entries.map((entry) => {
     const id = nextRelId(taken);
     taken.set(id, entry);
-    const relElement = relsRootElement.ownerDocument.createElementNS(
-      RELS_NS,
-      "Relationship",
-    );
-    relElement.setAttribute("Id", id);
-    relElement.setAttribute("Type", entry.type);
-    relElement.setAttribute("Target", entry.target);
-    if (entry.targetMode)
-      relElement.setAttribute("TargetMode", entry.targetMode);
-    insertChild(relsRootElement, relElement, null);
+    appendRel(relsRootElement, id, entry);
     slide.rels.set(id, entry);
     return id;
   });
@@ -2822,12 +2837,23 @@ async function dropUnusedLinks(
   };
 }
 
-/** A relationship copied nodes refer to, with the media part's bytes when it's internal. */
+/** A relationship copied nodes refer to, with what it leads to when that's in the deck. */
 export interface ClipboardRelationship {
   type: string;
   target: string;
   targetMode?: string;
+  /** The image it leads to. */
   media?: { data: Uint8Array; contentType: string; extension: string };
+  /** Key in `NodeClipboard.parts` of any other part it leads to. */
+  part?: string;
+}
+
+/** A part copied nodes need, such as a chart, a diagram's data or an embedded workbook. */
+export interface ClipboardPart {
+  data: Uint8Array;
+  contentType: string;
+  /** The part's own relationships, keyed by id. */
+  relationships: Record<string, ClipboardRelationship>;
 }
 
 /** Nodes copied off a slide, self-contained so they paste into any deck. */
@@ -2836,7 +2862,9 @@ export interface NodeClipboard {
   nodes: string[];
   /** Relationships the XML refers to, keyed by the ids it uses. */
   relationships: Record<string, ClipboardRelationship>;
-  /** Nodes left out because they refer to parts other than images (charts, diagrams, video). */
+  /** Parts other than images the nodes need, keyed by their path in the source deck. */
+  parts?: Record<string, ClipboardPart>;
+  /** Nodes left out because they refer to something that can't be copied (video, links to slides). */
   omittedNodeIds: string[];
 }
 
@@ -2852,13 +2880,20 @@ function relationshipIdsIn(element: Element): string[] {
   return ids;
 }
 
+function findContentTypeOverride(
+  ctRoot: SafeXmlNode,
+  partPath: string,
+): SafeXmlNode | undefined {
+  return ctRoot
+    .children("Override")
+    .find((o) => resolveRelTarget("", o.attr("PartName") ?? "") === partPath);
+}
+
 function contentTypeOf(
   ctRoot: SafeXmlNode,
   partPath: string,
 ): string | undefined {
-  const override = ctRoot
-    .children("Override")
-    .find((o) => o.attr("PartName") === `/${partPath}`);
+  const override = findContentTypeOverride(ctRoot, partPath);
   if (override) return override.attr("ContentType");
   const extension = partPath.slice(partPath.lastIndexOf(".") + 1).toLowerCase();
   return ctRoot
@@ -2867,9 +2902,81 @@ function contentTypeOf(
     ?.attr("ContentType");
 }
 
+const COPIED_PART_REL_TYPE =
+  /\/(?:chart|chartEx|diagram[A-Z]\w*|package|oleObject|tags)$/;
+
+async function copyRelationship(
+  source: { files: PptxPackage; media: Map<string, Uint8Array> },
+  ctRoot: SafeXmlNode,
+  rel: RelEntry,
+  dir: string,
+  parts: Record<string, ClipboardPart>,
+): Promise<ClipboardRelationship | undefined> {
+  const { type, target, targetMode } = rel;
+  if (isExternalTargetMode(targetMode)) return { type, target, targetMode };
+  if (type.endsWith("/slide")) return undefined;
+
+  const path = resolveRelTarget(dir, target);
+  if (parts[path]) return { type, target, part: path };
+  const data = source.media.get(path) ?? (await source.files.readBytes(path));
+  const contentType = contentTypeOf(ctRoot, path);
+  if (!data || !contentType) return undefined;
+  if (type === IMAGE_REL_TYPE) {
+    const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+    return { type, target, media: { data, contentType, extension } };
+  }
+
+  const part: ClipboardPart = { data, contentType, relationships: {} };
+  parts[path] = part;
+  const rels = parseRels(
+    (await source.files.readText(relsPathFor(path))) ?? "",
+  );
+  for (const [id, nested] of rels) {
+    const copied = await copyRelationship(
+      source,
+      ctRoot,
+      nested,
+      path.slice(0, path.lastIndexOf("/")),
+      parts,
+    );
+    if (!copied) return undefined;
+    part.relationships[id] = copied;
+  }
+  return { type, target, part: path };
+}
+
+// An old embedded object has no picture of its own, only a shape in the slide's VML drawing.
+function getIsDrawnBySlide(frame: Element): boolean {
+  return (
+    descendantsNamed(frame, "oleObj").some((object) =>
+      Boolean(object.getAttribute("spid")),
+    ) && descendantsNamed(frame, "pic").length === 0
+  );
+}
+
+// A diagram's drawing is named by its data part, not by the frame.
+function diagramDrawingIdsIn(
+  pres: PresentationData,
+  slide: SlideData,
+  element: Element,
+): string[] {
+  return descendantsNamed(element, "graphicFrame").flatMap((child) => {
+    const frame = new SafeXmlNode(child);
+    if (!isDiagramFrame(frame)) return [];
+    const drawing = findDiagramDrawing(frame, {
+      rels: slide.rels,
+      partPath: slide.id,
+      diagramDrawings: pres.diagramDrawings,
+    });
+    return [...slide.rels].flatMap(([id, rel]) =>
+      resolveRelTarget("ppt/slides", rel.target) === drawing?.path ? [id] : [],
+    );
+  });
+}
+
 /**
  * Copies nodes for `pasteNodes` in stacking order, writing out inherited or
- * grouped positions and carrying the image parts they use.
+ * grouped positions and carrying the parts they use, such as images and charts.
  */
 export async function copyNodes(
   pres: PresentationData,
@@ -2880,6 +2987,7 @@ export async function copyNodes(
   const slide = findSlide(pres, slideId);
   materializeSlide(pres, slide);
   const serializer = new XMLSerializer();
+  const files = sourcePackage.snapshot();
 
   // Everything is captured before the first await, since a cut deletes the
   // nodes right after copying them.
@@ -2898,6 +3006,8 @@ export async function copyNodes(
       const copy = element.cloneNode(true) as Element;
       if (parents.length > 0) {
         writeFrame(copy, node);
+        const drawing = getSizedDrawing(pres, slide, node, node.size);
+        if (drawing) files.setEntry(drawing.path, drawing.xml);
         bakeGroupFill(copy, getGroupFill(element.parentElement!));
       } else {
         const xfrm = getOrCreateXfrm(copy, node.id);
@@ -2908,55 +3018,53 @@ export async function copyNodes(
           xfrm.extElement.setAttribute("cy", String(pxToEmu(node.size.h)));
         }
       }
-      const rels = relationshipIdsIn(copy).flatMap((id) => {
+      const isDrawnBySlide = descendantsNamed(copy, "graphicFrame").some(
+        getIsDrawnBySlide,
+      );
+      for (const object of descendantsNamed(copy, "oleObj"))
+        object.removeAttribute("spid");
+      const rels = [
+        ...relationshipIdsIn(copy),
+        ...diagramDrawingIdsIn(pres, slide, copy),
+      ].flatMap((id) => {
         const rel = slide.rels.get(id);
         return rel ? [[id, rel] as const] : [];
       });
-      return { id: node.id, xml: serializer.serializeToString(copy), rels };
+      return {
+        id: node.id,
+        xml: serializer.serializeToString(copy),
+        rels,
+        isDrawnBySlide,
+      };
     });
 
-  const ctRoot = parseXml(
-    (await sourcePackage.readText(CONTENT_TYPES_PATH)) ?? "",
-  );
-  const clipboard: NodeClipboard = {
+  const ctRoot = parseXml((await files.readText(CONTENT_TYPES_PATH)) ?? "");
+  const source = { files, media: pres.media };
+  const clipboard: Required<NodeClipboard> = {
     nodes: [],
     relationships: {},
+    parts: {},
     omittedNodeIds: [],
   };
 
   for (const node of captured) {
     const relationships: Record<string, ClipboardRelationship> = {};
-    let supported = true;
+    const parts = { ...clipboard.parts };
+    let supported = !node.isDrawnBySlide;
 
     for (const [id, rel] of node.rels) {
-      if (isExternalTargetMode(rel.targetMode)) {
-        relationships[id] = {
-          type: rel.type,
-          target: rel.target,
-          targetMode: rel.targetMode,
-        };
-        continue;
-      }
-      if (rel.type !== IMAGE_REL_TYPE) {
+      const isCopied =
+        isExternalTargetMode(rel.targetMode) ||
+        rel.type === IMAGE_REL_TYPE ||
+        COPIED_PART_REL_TYPE.test(rel.type);
+      const copied =
+        isCopied &&
+        (await copyRelationship(source, ctRoot, rel, "ppt/slides", parts));
+      if (!copied) {
         supported = false;
         break;
       }
-      const partPath = resolveRelTarget("ppt/slides", rel.target);
-      const data =
-        pres.media.get(partPath) ?? (await sourcePackage.readBytes(partPath));
-      const extension = partPath
-        .slice(partPath.lastIndexOf(".") + 1)
-        .toLowerCase();
-      const contentType = contentTypeOf(ctRoot, partPath);
-      if (!data || !contentType) {
-        supported = false;
-        break;
-      }
-      relationships[id] = {
-        type: rel.type,
-        target: rel.target,
-        media: { data, contentType, extension },
-      };
+      relationships[id] = copied;
     }
     if (!supported) {
       clipboard.omittedNodeIds.push(node.id);
@@ -2965,6 +3073,7 @@ export async function copyNodes(
 
     clipboard.nodes.push(node.xml);
     Object.assign(clipboard.relationships, relationships);
+    clipboard.parts = parts;
   }
   return clipboard;
 }
@@ -3001,6 +3110,153 @@ async function findMediaPart(
   return undefined;
 }
 
+// Numbers are kept in step, since a diagram's drawing can be found by its data's number.
+function nextPartPaths(
+  pres: PresentationData,
+  sourcePaths: string[],
+): Map<string, string> {
+  const split = (path: string) => /^(.*?)(\d{0,6})(\.[^./]*)?$/.exec(path)!;
+  let next = 1;
+  for (const path of requirePkg(pres).paths())
+    next = Math.max(next, Number(split(path)[2]) + 1);
+  const numbers = new Map<string, number>();
+  return new Map(
+    sourcePaths.map((path) => {
+      const [, stem, number, extension = ""] = split(path);
+      if (!numbers.has(number)) numbers.set(number, next++);
+      const name = `${stem}${numbers.get(number)}${extension}`;
+      return [path, name.replace(/[^\w./-]/g, "_")];
+    }),
+  );
+}
+
+async function pasteRelationship(
+  pres: PresentationData,
+  rel: ClipboardRelationship,
+  partPaths: Map<string, string>,
+  changes: PartChange[],
+): Promise<RelEntry> {
+  const { type, target, targetMode, media, part } = rel;
+  if (part) return { type, target: `/${partPaths.get(part)}` };
+  if (!media) return { type, target, targetMode };
+  const existing = await findMediaPart(pres, media.data);
+  if (existing)
+    return {
+      type,
+      target: `../media/${existing.slice("ppt/media/".length)}`,
+    };
+  const added = await addMediaPart(
+    pres,
+    media.extension,
+    media.contentType,
+    media.data,
+  );
+  changes.push(added);
+  return { type, target: added.target };
+}
+
+async function addParts(
+  pres: PresentationData,
+  { parts = {}, relationships }: NodeClipboard,
+  partPaths: Map<string, string>,
+  slideRelIds: Map<string, string>,
+  changes: PartChange[],
+): Promise<void> {
+  const sourcePackage = requirePkg(pres);
+  const decoder = new TextDecoder();
+  const diagramData = new Set(
+    Object.values(relationships).flatMap(({ type, part }) =>
+      part && type.endsWith("/diagramData") ? [part] : [],
+    ),
+  );
+  const added: string[] = [];
+  const texts = new Map<string, string>();
+
+  for (const [sourcePath, path] of partPaths) {
+    const part = parts[sourcePath];
+    const relEntries = Object.entries(part.relationships);
+    if (relEntries.length > 0) {
+      const root = requireElement(parseXml(EMPTY_RELS), "part rels root");
+      for (const [id, rel] of relEntries) {
+        const entry = await pasteRelationship(pres, rel, partPaths, changes);
+        if (!entry.targetMode)
+          entry.target = encodeURI(
+            `/${resolveRelTarget("ppt/slides", entry.target)}`,
+          );
+        appendRel(root, id, entry);
+      }
+      const relsPath = relsPathFor(path);
+      texts.set(relsPath, serializePartText(root, EMPTY_RELS));
+      sourcePackage.setEntry(relsPath, texts.get(relsPath)!);
+      added.push(relsPath);
+    }
+
+    if (path.endsWith(".xml")) {
+      let text = decoder.decode(part.data);
+      if (diagramData.has(sourcePath))
+        text = text.replace(
+          /(<(?:\w+:)?dataModelExt\b[^>]*\srelId=")([^"]+)/,
+          (match, start, id) =>
+            slideRelIds.has(id) ? start + slideRelIds.get(id) : match,
+        );
+      texts.set(path, text);
+      if (path.startsWith("ppt/diagrams/"))
+        pres.diagramDrawings?.set(path, text);
+    }
+    const isRewritten = diagramData.has(sourcePath);
+    sourcePackage.setEntry(path, isRewritten ? texts.get(path)! : part.data);
+    added.push(path);
+  }
+
+  const ctText = (await sourcePackage.readText(CONTENT_TYPES_PATH)) ?? "";
+  const ctRoot = parseXml(ctText);
+  const ctRootElement = requireElement(ctRoot, "[Content_Types].xml root");
+  for (const [sourcePath, path] of partPaths) {
+    const { contentType } = parts[sourcePath];
+    if (contentTypeOf(ctRoot, path) === contentType) continue;
+    // A part another tool removed can leave its entry behind.
+    const leftover = findContentTypeOverride(ctRoot, path)?.element;
+    if (leftover) removeChild(leftover);
+    const override = ctRootElement.ownerDocument.createElementNS(
+      CT_NS,
+      "Override",
+    );
+    override.setAttribute("PartName", `/${path}`);
+    override.setAttribute("ContentType", contentType);
+    insertChild(ctRootElement, override, null);
+  }
+  sourcePackage.setEntry(
+    CONTENT_TYPES_PATH,
+    serializePartText(ctRootElement, ctText),
+  );
+
+  for (const { type, part } of Object.values(relationships)) {
+    if (!part || !type.endsWith("/chart")) continue;
+    const path = partPaths.get(part)!;
+    registerChart(
+      pres,
+      path,
+      texts.get(path) ?? "",
+      texts.get(relsPathFor(path)),
+      (related) => texts.get(related),
+    );
+  }
+
+  changes.push({
+    undo: () => {
+      for (const path of added) {
+        sourcePackage.deleteEntry(path);
+        pres.diagramDrawings?.delete(path);
+        pres.charts.delete(path);
+        pres.chartStyles?.delete(path);
+        pres.chartColorStyles?.delete(path);
+        pres.chartThemes?.delete(path);
+      }
+      sourcePackage.setEntry(CONTENT_TYPES_PATH, ctText);
+    },
+  });
+}
+
 async function applyPasteNodes(
   pres: PresentationData,
   op: PasteNodesOperation,
@@ -3013,37 +3269,23 @@ async function applyPasteNodes(
   const transformChanges: PartChange[] = [];
 
   const oldIds = Object.keys(op.clipboard.relationships);
+  const partPaths = nextPartPaths(pres, Object.keys(op.clipboard.parts ?? {}));
   const entries: RelEntry[] = [];
   for (const id of oldIds) {
-    const rel = op.clipboard.relationships[id];
-    if (!rel.media) {
-      entries.push({
-        type: rel.type,
-        target: rel.target,
-        targetMode: rel.targetMode,
-      });
-      continue;
-    }
-    const existing = await findMediaPart(pres, rel.media.data);
-    if (existing) {
-      entries.push({
-        type: rel.type,
-        target: `../media/${existing.slice("ppt/media/".length)}`,
-      });
-      continue;
-    }
-    const media = await addMediaPart(
-      pres,
-      rel.media.extension,
-      rel.media.contentType,
-      rel.media.data,
+    entries.push(
+      await pasteRelationship(
+        pres,
+        op.clipboard.relationships[id],
+        partPaths,
+        partChanges,
+      ),
     );
-    partChanges.push(media);
-    entries.push({ type: rel.type, target: media.target });
   }
   const rels = await addSlideRels(pres, slide, entries);
   partChanges.push(rels);
   const newIds = new Map(oldIds.map((id, index) => [id, rels.ids[index]]));
+  if (partPaths.size > 0)
+    await addParts(pres, op.clipboard, partPaths, newIds, partChanges);
 
   const extLst =
     Array.from(spTree.children).find((child) => child.localName === "extLst") ??
@@ -4681,9 +4923,7 @@ async function setLayoutRelationship(
   const sourcePackage = requirePkg(pres);
   const relsPath = relsPathFor(slide.id);
   const existingText = await sourcePackage.readText(relsPath);
-  const relsText =
-    existingText ??
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<Relationships xmlns="${RELS_NS}"/>`;
+  const relsText = existingText ?? EMPTY_RELS;
   const relsRootElement = requireElement(parseXml(relsText), "slide rels root");
   // Slides live in ppt/slides/, so the layout target is relative to it.
   const target = `../${layoutId.replace(/^ppt\//, "")}`;

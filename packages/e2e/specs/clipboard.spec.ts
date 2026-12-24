@@ -1,0 +1,112 @@
+/** Cutting, copying and pasting objects that keep their data in parts of their own. */
+import { expect, test, type Page } from "@playwright/test";
+
+// Room for the whole slide below the harness toolbar, which WebKit wraps more.
+test.use({ viewport: { width: 1280, height: 1000 } });
+
+const CHART = "2";
+const SMART_ART = "3";
+const SHEET = "4";
+const RECTANGLE = "5";
+const SLIDE_LINK = "6";
+
+const overlay = (page: Page) => page.locator("[data-presentation-selection]");
+
+async function open(page: Page) {
+  await page.goto("/editing.html?file=graphic-frames.pptx");
+  await page.waitForFunction(() => window.__editingReady === true);
+  await expect(overlay(page)).toHaveAttribute("data-mode", "idle");
+}
+
+async function select(page: Page, ids: string[]): Promise<void> {
+  for (const [index, id] of ids.entries()) {
+    const box = (await page
+      .locator(`[data-presentation-slide] [data-pptx-node-id="${id}"]`)
+      .first()
+      .boundingBox())!;
+    if (index > 0) await page.keyboard.down("Shift");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    if (index > 0) await page.keyboard.up("Shift");
+  }
+  await expectSelected(page, ids);
+}
+
+const readSelected = async (page: Page): Promise<string[]> =>
+  JSON.parse((await page.getByTestId("state").textContent())!).nodeIds ?? [];
+
+const expectSelected = (page: Page, ids: string[]) =>
+  expect.poll(() => readSelected(page)).toEqual(ids);
+
+const readNodes = (page: Page) =>
+  page.evaluate(() =>
+    window.__editStore!.getActiveSlide()!.nodes.map((node) => node.id),
+  );
+
+const canUndo = (page: Page) =>
+  page.evaluate(() => window.__editStore!.canUndo());
+
+for (const { name, ids, drawn } of [
+  { name: "a chart", ids: [CHART], drawn: "canvas, svg" },
+  { name: "SmartArt", ids: [SMART_ART], drawn: "text=Build" },
+  { name: "an embedded sheet", ids: [SHEET], drawn: "img" },
+  {
+    name: "all of them with a shape",
+    ids: [CHART, SMART_ART, SHEET, RECTANGLE],
+    drawn: "canvas, svg",
+  },
+]) {
+  test(`cuts and pastes ${name} in one undo step each`, async ({ page }) => {
+    await open(page);
+    const all = await readNodes(page);
+    const rest = all.filter((id) => !ids.includes(id));
+    await select(page, ids);
+
+    await page.keyboard.press("ControlOrMeta+x");
+    await expect.poll(() => readNodes(page)).toEqual(rest);
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect.poll(() => readNodes(page)).toHaveLength(all.length);
+
+    const pasted = (await readNodes(page)).slice(rest.length);
+    await expectSelected(page, pasted);
+    await expect(
+      page
+        .locator(`[data-presentation-slide] [data-pptx-node-id="${pasted[0]}"]`)
+        .locator(drawn)
+        .first(),
+    ).toBeVisible();
+
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(() => readNodes(page)).toEqual(rest);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(() => readNodes(page)).toEqual(all);
+    expect(await canUndo(page)).toBe(false);
+  });
+}
+
+test("cut leaves in place what it can't copy", async ({ page }) => {
+  await open(page);
+  const all = await readNodes(page);
+  await select(page, [RECTANGLE, SLIDE_LINK]);
+  await page.keyboard.press("ControlOrMeta+x");
+  await expect
+    .poll(() => readNodes(page))
+    .toEqual(all.filter((id) => id !== RECTANGLE));
+  await expectSelected(page, [SLIDE_LINK]);
+});
+
+test("cutting and pasting nothing leaves no undo step", async ({ page }) => {
+  await open(page);
+  const all = await readNodes(page);
+  await select(page, [SLIDE_LINK]);
+  await page.keyboard.press("ControlOrMeta+x");
+  await page.keyboard.press("ControlOrMeta+v");
+
+  await page.keyboard.press("Escape");
+  await select(page, [RECTANGLE]);
+  await page.keyboard.press("ControlOrMeta+c");
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect.poll(() => readNodes(page)).toHaveLength(all.length + 1);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => readNodes(page)).toEqual(all);
+  expect(await canUndo(page)).toBe(false);
+});

@@ -4,6 +4,7 @@ import type {
   EditOperation,
   EditResult,
   GroupNodeData,
+  NodeClipboard,
   NodeOrder,
   NodePosition,
   ParagraphList,
@@ -4845,7 +4846,22 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     async function deleteSelection(): Promise<void> {
-      const nodeIds = selectedNodesRef.current.map((n) => n.id);
+      await deleteNodes(selectedNodesRef.current.map((n) => n.id));
+    }
+
+    async function cutNodes(
+      nodeIds: string[],
+      copied: Promise<NodeClipboard>,
+    ): Promise<void> {
+      const { omittedNodeIds } = await copied;
+      if (store.getState().presentation !== presentation) return;
+      const copiedIds = nodeIds.filter((id) => !omittedNodeIds.includes(id));
+      await deleteNodes(copiedIds);
+      if (copiedIds.length > 0 && omittedNodeIds.length > 0)
+        setState({ mode: "selected", nodeIds: omittedNodeIds });
+    }
+
+    async function deleteNodes(nodeIds: string[]): Promise<void> {
       if (nodeIds.length === 0 || !slideId) return;
       try {
         await store.edit(
@@ -4888,15 +4904,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (!getIsDeckClipboardEvent(event)) return;
       event.preventDefault();
 
-      const token = stashNodes(
-        presentation,
-        slideId,
-        copyNodes(
-          presentation,
-          slideId,
-          nodes.map((node) => node.id),
-        ),
-      );
+      const nodeIds = nodes.map((node) => node.id);
+      const copied = copyNodes(presentation, slideId, nodeIds);
+      const token = stashNodes(presentation, slideId, copied);
       const text = nodes
         .flatMap((node) =>
           node.nodeType === "shape"
@@ -4907,7 +4917,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         )
         .join("\n");
       writeClipboardToken(event.clipboardData, token, text);
-      if (cut) runShortcut(deleteSelection);
+      if (cut) runShortcut(() => cutNodes(nodeIds, copied));
     }
 
     function pasteClipboard(event: ClipboardEvent): void {
@@ -4921,17 +4931,19 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const stashed = token ? takeStash(token, presentation, slideId) : null;
       if (stashed) {
         event.preventDefault();
-        commitEdit(
-          async () =>
-            store.edit({
+        commitEdit(async () => {
+          const clipboard = await stashed.clipboard;
+          if (clipboard.nodes.length === 0) return;
+          const offset = { x: stashed.offset, y: stashed.offset };
+          selectCreated(
+            await store.edit({
               type: "pasteNodes",
               slideId,
-              clipboard: await stashed.clipboard,
-              offset: { x: stashed.offset, y: stashed.offset },
+              clipboard,
+              offset,
             }),
-          undefined,
-          selectCreated,
-        );
+          );
+        });
         return;
       }
 

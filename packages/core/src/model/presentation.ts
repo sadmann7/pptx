@@ -96,6 +96,44 @@ function relsPathFor(filePath: string): string {
   return `${dir}/_rels/${fileName}.rels`;
 }
 
+export function registerChart(
+  pres: Pick<
+    PresentationData,
+    | "charts"
+    | "chartThemes"
+    | "chartStyles"
+    | "chartColorStyles"
+    | "sourcePackage"
+  >,
+  chartPath: string,
+  chartXml: string,
+  relsXml: string | undefined,
+  readPart: (path: string) => string | undefined,
+): void {
+  const chartRoot = parseXml(chartXml);
+  pres.sourcePackage?.registerXmlRoot(chartPath, chartRoot);
+  if (chartRoot.exists()) pres.charts.set(chartPath, chartRoot);
+
+  const rels = parseRels(relsXml ?? "");
+  const readRelated = (type: string): SafeXmlNode | undefined => {
+    const rel = findRelByType(rels, type);
+    if (!rel) return undefined;
+    const path = resolveRelTarget(basePath(chartPath), rel.target);
+    const xml = readPart(path);
+    if (!xml) return undefined;
+    const root = parseXml(xml);
+    pres.sourcePackage?.registerXmlRoot(path, root);
+    return root.exists() ? root : undefined;
+  };
+  const style = readRelated("chartStyle");
+  if (style) pres.chartStyles?.set(chartPath, style);
+  const colorStyle = readRelated("chartColorStyle");
+  if (colorStyle) pres.chartColorStyles?.set(chartPath, colorStyle);
+  const themeOverride = readRelated("themeOverride");
+  if (themeOverride)
+    pres.chartThemes?.set(chartPath, parseTheme(themeOverride));
+}
+
 function detectWps(presentationXml: string): boolean {
   // WPS adds its own namespace or processing instructions.
   return (
@@ -220,65 +258,19 @@ export function buildPresentation(
   const chartThemes = new Map<string, ThemeData>();
   const chartStyles = new Map<string, SafeXmlNode>();
   const chartColorStyles = new Map<string, SafeXmlNode>();
+  const readChartPart = (path: string) =>
+    files.chartStyles?.get(path) ??
+    files.chartColors?.get(path) ??
+    files.themeOverrides?.get(path) ??
+    files.themes.get(path);
   for (const [chartPath, chartXml] of files.charts) {
-    const chartRoot = parseXml(chartXml);
-    sourcePackage?.registerXmlRoot(chartPath, chartRoot);
-    if (chartRoot.exists()) {
-      charts.set(chartPath, chartRoot);
-    }
-
-    const chartRelsPath = relsPathFor(chartPath);
-    const chartRelsXml = files.chartRels?.get(chartRelsPath);
-    if (!chartRelsXml) continue;
-    const chartRels = parseRels(chartRelsXml);
-
-    const chartStyleRel = findRelByType(chartRels, "chartStyle");
-    if (chartStyleRel) {
-      const chartStylePath = resolveRelTarget(
-        basePath(chartPath),
-        chartStyleRel.target,
-      );
-      const chartStyleXml = files.chartStyles?.get(chartStylePath);
-      if (chartStyleXml) {
-        const chartStyleRoot = parseXml(chartStyleXml);
-        sourcePackage?.registerXmlRoot(chartStylePath, chartStyleRoot);
-        if (chartStyleRoot.exists()) chartStyles.set(chartPath, chartStyleRoot);
-      }
-    }
-
-    const chartColorStyleRel = findRelByType(chartRels, "chartColorStyle");
-    if (chartColorStyleRel) {
-      const chartColorStylePath = resolveRelTarget(
-        basePath(chartPath),
-        chartColorStyleRel.target,
-      );
-      const chartColorStyleXml = files.chartColors?.get(chartColorStylePath);
-      if (chartColorStyleXml) {
-        const chartColorStyleRoot = parseXml(chartColorStyleXml);
-        sourcePackage?.registerXmlRoot(
-          chartColorStylePath,
-          chartColorStyleRoot,
-        );
-        if (chartColorStyleRoot.exists())
-          chartColorStyles.set(chartPath, chartColorStyleRoot);
-      }
-    }
-
-    const themeOverrideRel = findRelByType(chartRels, "themeOverride");
-    if (!themeOverrideRel) continue;
-    const themeOverridePath = resolveRelTarget(
-      basePath(chartPath),
-      themeOverrideRel.target,
+    registerChart(
+      { charts, chartThemes, chartStyles, chartColorStyles, sourcePackage },
+      chartPath,
+      chartXml,
+      files.chartRels?.get(relsPathFor(chartPath)),
+      readChartPart,
     );
-    const themeOverrideXml =
-      files.themeOverrides?.get(themeOverridePath) ??
-      files.themes.get(themeOverridePath);
-    if (!themeOverrideXml) continue;
-    const themeOverrideRoot = parseXml(themeOverrideXml);
-    sourcePackage?.registerXmlRoot(themeOverridePath, themeOverrideRoot);
-    if (themeOverrideRoot.exists()) {
-      chartThemes.set(chartPath, parseTheme(themeOverrideRoot));
-    }
   }
 
   // sldId references presentation.xml.rels through `r:id`, which

@@ -76,6 +76,19 @@ export class PptxPackage {
     }
   }
 
+  /**
+   * A copy that later edits don't reach, without the changes still in live XML roots.
+   *
+   * @internal
+   */
+  snapshot(): PptxPackage {
+    const copy = new PptxPackage(this.zip);
+    for (const [key, content] of this.overrides)
+      copy.overrides.set(key, content);
+    for (const key of this.deleted) copy.deleted.add(key);
+    return copy;
+  }
+
   /** Lists the canonical paths of every part in the package. */
   paths(): string[] {
     const result = new Set<string>();
