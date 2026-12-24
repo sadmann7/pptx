@@ -3468,6 +3468,30 @@ function joinMerge(tc: Element, continuation: Element): void {
   }
 }
 
+// When a merged block loses its first row or column, the next one takes its place. That
+// goes for the block's hidden cells too, or they stay merged with cells that are gone.
+function passMergeOn(
+  tc: Element,
+  next: Element | undefined,
+  flag: "hMerge" | "vMerge",
+): void {
+  if (!next || !getIsMergeFlag(next, flag)) return;
+  next.removeAttribute(flag);
+  const [along, across] =
+    flag === "vMerge"
+      ? (["rowSpan", "gridSpan"] as const)
+      : (["gridSpan", "rowSpan"] as const);
+  const span = spanOf(tc, along);
+  if (span > 1) {
+    const text = childNamed(tc, "txBody");
+    const nextText = childNamed(next, "txBody");
+    if (text && nextText) next.replaceChild(text, nextText);
+    setSpan(next, along, span - 1);
+  }
+  const acrossSpan = tc.getAttribute(across);
+  if (acrossSpan !== null) next.setAttribute(across, acrossSpan);
+}
+
 function checkIndex(index: number, max: number, what: string): void {
   if (!Number.isInteger(index) || index < 0 || index > max) {
     throw new Error(`applyEdit: ${what} index ${index} is out of bounds.`);
@@ -3851,18 +3875,10 @@ function applyDeleteTableRow(
       throw new Error("applyEdit: cannot delete a table's last row.");
     const tr = rows[op.index];
     rowCells(tr).forEach((tc, column) => {
-      const rowSpan = spanOf(tc, "rowSpan");
-      if (rowSpan > 1) {
-        const next = rows[op.index + 1]
-          ? rowCells(rows[op.index + 1])[column]
-          : undefined;
-        if (!next) return;
-        const text = childNamed(tc, "txBody");
-        const nextText = childNamed(next, "txBody");
-        if (text && nextText) next.replaceChild(text, nextText);
-        next.removeAttribute("vMerge");
-        setSpan(next, "rowSpan", rowSpan - 1);
-      } else if (getIsMergeFlag(tc, "vMerge")) {
+      if (!getIsMergeFlag(tc, "vMerge")) {
+        const below = rows[op.index + 1];
+        passMergeOn(tc, below && rowCells(below)[column], "vMerge");
+      } else {
         const origin = rows
           .slice(0, op.index)
           .reverse()
@@ -3923,19 +3939,9 @@ function applyDeleteTableColumn(
       const cells = rowCells(tr);
       const tc = cells[op.index];
       if (!tc) continue;
-      const gridSpan = spanOf(tc, "gridSpan");
-      if (gridSpan > 1) {
-        const next = cells[op.index + 1];
-        if (next) {
-          const text = childNamed(tc, "txBody");
-          const nextText = childNamed(next, "txBody");
-          if (text && nextText) next.replaceChild(text, nextText);
-          next.removeAttribute("hMerge");
-          setSpan(next, "gridSpan", gridSpan - 1);
-          const rowSpan = tc.getAttribute("rowSpan");
-          if (rowSpan !== null) next.setAttribute("rowSpan", rowSpan);
-        }
-      } else if (getIsMergeFlag(tc, "hMerge")) {
+      if (!getIsMergeFlag(tc, "hMerge")) {
+        passMergeOn(tc, cells[op.index + 1], "hMerge");
+      } else {
         const origin = cells
           .slice(0, op.index)
           .reverse()

@@ -496,6 +496,137 @@ describe("merging table cells", () => {
     });
   });
 
+  const spans = (node: TableNodeData) =>
+    node.rows.map((row) =>
+      row.cells.map((c) =>
+        c.hMerge || c.vMerge
+          ? `${c.hMerge ? "h" : ""}${c.vMerge ? "v" : ""}`
+          : `${c.gridSpan}x${c.rowSpan}`,
+      ),
+    );
+
+  it.each([
+    {
+      type: "deleteTableRow" as const,
+      size: 2,
+      expected: [
+        ["2x1", "h", "1x1"],
+        ["1x1", "1x1", "1x1"],
+      ],
+    },
+    {
+      type: "deleteTableColumn" as const,
+      size: 2,
+      expected: [
+        ["1x2", "1x1"],
+        ["v", "1x1"],
+        ["1x1", "1x1"],
+      ],
+    },
+    {
+      type: "deleteTableRow" as const,
+      size: 3,
+      expected: [
+        ["3x2", "h", "h"],
+        ["v", "hv", "hv"],
+      ],
+    },
+    {
+      type: "deleteTableColumn" as const,
+      size: 3,
+      expected: [
+        ["2x3", "h"],
+        ["v", "hv"],
+        ["v", "hv"],
+      ],
+    },
+  ])(
+    "$type keeps the rest of a merged $size by $size block together",
+    async ({ type, size, expected }) => {
+      const pres = await openEditable([grid()]);
+      const slideId = pres.slides[0].id;
+      await applyEdit(pres, {
+        type: "mergeTableCells",
+        slideId,
+        nodeId: "2",
+        from: { row: 0, column: 0 },
+        to: { row: size - 1, column: size - 1 },
+      });
+      const merged = spans(tableOf(pres));
+      const text = cellText(tableOf(pres), 0, 0);
+
+      const removal = { type, slideId, nodeId: "2", index: 0 };
+      const result = await applyEdit(pres, removal);
+      expect(spans(tableOf(pres))).toEqual(expected);
+      expect(cellText(tableOf(pres), 0, 0)).toEqual(text);
+      const reopened = await saveAndReopen(pres);
+      expect(spans(reopened.slides[0].nodes[0] as TableNodeData)).toEqual(
+        expected,
+      );
+
+      result.undo();
+      expect(spans(tableOf(pres))).toEqual(merged);
+      expect(cellText(tableOf(pres), 0, 0)).toEqual(text);
+      await applyEdit(pres, removal);
+      expect(spans(tableOf(pres))).toEqual(expected);
+    },
+  );
+
+  it("shows every cell after a merged block loses its first column, then its first row", async () => {
+    const pres = await openEditable([grid()]);
+    const slideId = pres.slides[0].id;
+    await applyEdit(pres, {
+      type: "mergeTableCells",
+      slideId,
+      nodeId: "2",
+      from: { row: 0, column: 0 },
+      to: { row: 1, column: 1 },
+    });
+    for (const type of ["deleteTableColumn", "deleteTableRow"] as const)
+      await applyEdit(pres, { type, slideId, nodeId: "2", index: 0 });
+    expect(spans(tableOf(pres))).toEqual([
+      ["1x1", "1x1"],
+      ["1x1", "1x1"],
+    ]);
+  });
+
+  // PowerPoint repeats a block's spans on the hidden cells along its edges.
+  it.each(["deleteTableRow", "deleteTableColumn"] as const)(
+    "%s keeps a block merged in PowerPoint together",
+    async (type) => {
+      const pres = await openEditable([
+        table(2, [
+          [
+            cell("A", ' gridSpan="2" rowSpan="2"'),
+            cell("", ' rowSpan="2" hMerge="1"'),
+            cell("C"),
+          ],
+          [
+            cell("", ' gridSpan="2" vMerge="1"'),
+            cell("", ' hMerge="1" vMerge="1"'),
+            cell("F"),
+          ],
+        ]),
+      ]);
+      await applyEdit(pres, {
+        type,
+        slideId: pres.slides[0].id,
+        nodeId: "2",
+        index: 0,
+      });
+      const node = tableOf(pres);
+      expect(cellText(node, 0, 0)).toEqual(["A"]);
+      expect(spans(node)).toEqual(
+        type === "deleteTableRow"
+          ? [["2x1", "h", "1x1"]]
+          : [
+              ["1x2", "1x1"],
+              ["v", "1x1"],
+            ],
+      );
+    },
+  );
+
   it("rejects merging one cell and splitting a plain cell", async () => {
     const pres = await openEditable([grid()]);
     const slideId = pres.slides[0].id;
