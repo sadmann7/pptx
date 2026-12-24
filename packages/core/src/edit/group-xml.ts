@@ -72,7 +72,7 @@ export function undoAll(undos: (() => void)[]): () => void {
   };
 }
 
-function propertiesOf(shape: Element): Element | null {
+export function propertiesOf(shape: Element): Element | null {
   return shape.localName === "graphicFrame" || shape.localName === "contentPart"
     ? shape
     : childNamed(shape, shape.localName === "grpSp" ? "grpSpPr" : "spPr");

@@ -167,6 +167,10 @@ export function getIsShapeGroup(
   return node.nodeType === "group" && node.source.localName === "grpSp";
 }
 
+export function getIsDiagram(node: SlideNode): node is GroupNodeData {
+  return node.nodeType === "group" && node.source.localName === "graphicFrame";
+}
+
 export function parseGroupChildAt(
   pres: PresentationData,
   slide: SlideData,
