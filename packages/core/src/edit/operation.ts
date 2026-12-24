@@ -4254,12 +4254,14 @@ function nextSlidePartPath(sourcePackage: PptxPackage): string {
 }
 
 function nextRelId(rels: Map<string, RelEntry>): string {
-  let max = 0;
+  let next = 1;
   for (const rId of rels.keys()) {
-    const num = Number(rId.replace(/\D/g, ""));
-    if (Number.isFinite(num)) max = Math.max(max, num);
+    // Ids can hold a GUID or timestamp, too long to be an exact number.
+    const num = Number(/^rId(\d{1,9})$/.exec(rId)?.[1]);
+    if (num >= next) next = num + 1;
   }
-  return `rId${max + 1}`;
+  while (rels.has(`rId${next}`)) next++;
+  return `rId${next}`;
 }
 
 function nextSldIdNumber(ctx: SlideListContext): number {

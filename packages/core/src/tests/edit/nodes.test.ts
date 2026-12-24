@@ -733,6 +733,43 @@ describe("review fixes", () => {
     ]);
   });
 
+  it("gives each image its own relationship on a slide with long ids", async () => {
+    const longId = "R1234567890123456789012345678901a";
+    const buffer = await buildCustomPptx({
+      extraFiles: {
+        "ppt/slides/_rels/slide1.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="${longId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`,
+      },
+    });
+    const pres = buildPresentation(
+      await readPptx(buffer, { keepSourcePackage: true }),
+    );
+    const slideId = pres.slides[0].id;
+    const addImage = (width: number) =>
+      applyEdit(pres, {
+        type: "addImage",
+        slideId,
+        data: pngBytes(width, 10),
+        contentType: "image/png",
+      });
+    const imageTargets = ({ slides: [slide] }: PresentationData) =>
+      (slide.nodes as PictureNodeData[]).map(
+        (node) => slide.rels.get(node.blipEmbed!)?.target,
+      );
+
+    await addImage(10);
+    const second = await addImage(20);
+    const both = ["../media/image1.png", "../media/image2.png"];
+    expect([...pres.slides[0].rels.keys()]).toEqual([longId, "rId1", "rId2"]);
+    expect(imageTargets(pres)).toEqual(both);
+    expect(imageTargets(await saveAndReopen(pres))).toEqual(both);
+
+    second.undo();
+    expect(imageTargets(await saveAndReopen(pres))).toEqual(both.slice(0, 1));
+    await addImage(20);
+    expect(imageTargets(await saveAndReopen(pres))).toHaveLength(2);
+  });
+
   it("doesn't reuse an undone image's media path", async () => {
     const pres = await openEditable([""]);
     const slideId = pres.slides[0].id;
