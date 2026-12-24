@@ -155,7 +155,7 @@ export function buildGraphicFramesPptx(
     rectangle(5),
     slideLink(6),
   ],
-  second: string[] = [smartArtFrame(2)],
+  second: string[] = [smartArtFrame(2, [720, 400, 480, 200])],
   sheetPicture: Uint8Array = fakePngBytes(),
 ): Promise<ArrayBuffer> {
   return buildCustomPptx({
