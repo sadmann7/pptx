@@ -4884,7 +4884,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         for (const nodeId of nodeIds) onNodeDelete?.(nodeId, error);
         throw error;
       }
-      setState({ mode: "idle" });
+      if (store.getActiveSlide()?.id === slideId) setState({ mode: "idle" });
       for (const nodeId of nodeIds) onNodeDelete?.(nodeId);
     }
 
