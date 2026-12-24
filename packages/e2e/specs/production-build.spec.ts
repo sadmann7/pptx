@@ -40,6 +40,8 @@ for (const { core, alias } of CORES) {
       logLevel: "error",
       publicDir: join(E2E, "fixtures"),
       resolve: { alias },
+      // ECharts only reports a chart type or component it doesn't have outside production.
+      define: { "process.env.NODE_ENV": '"development"' },
       build: { outDir, rollupOptions: { input: join(root, "index.html") } },
     });
     const server = await preview({
@@ -51,7 +53,6 @@ for (const { core, alias } of CORES) {
     });
 
     try {
-      // ECharts reports a chart type or component it doesn't have here.
       const errors: string[] = [];
       page.on("console", (message) => {
         if (message.type() === "error") errors.push(message.text());
