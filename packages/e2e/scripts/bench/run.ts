@@ -206,18 +206,6 @@ async function buildHarness(): Promise<void> {
     logLevel: "warn",
     publicDir: false,
     esbuild: { jsx: "automatic" },
-    // Core declares `sideEffects: false`, which lets Vite 8 drop the ECharts
-    // registration in renderer/chart/echarts.ts and fail every chart.
-    plugins: [
-      {
-        name: "bench-keep-chart-registration",
-        transform(code, id) {
-          return id.includes("chart/echarts.ts")
-            ? { code, moduleSideEffects: true }
-            : null;
-        },
-      },
-    ],
     build: {
       minify: !profileDir,
       chunkSizeWarningLimit: 4096,
