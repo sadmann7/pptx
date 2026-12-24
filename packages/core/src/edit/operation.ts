@@ -2,6 +2,7 @@
 import {
   findNodeOnSlide,
   forgetGroupChildren,
+  getIsDiagram,
   getIsShapeGroup,
   getShapeGroupChildren,
   parseGroupChildAt,
@@ -20,7 +21,11 @@ import type { BaseNodeData, NodePosition, NodeSize } from "../model/nodes/base";
 import { parseBaseProps } from "../model/nodes/base";
 import type { GroupNodeData } from "../model/nodes/group";
 import { parseGroupNode } from "../model/nodes/group";
-import { parseRenderableChild } from "../model/nodes/parser";
+import {
+  findDiagramDrawing,
+  isDiagramFrame,
+  parseRenderableChild,
+} from "../model/nodes/parser";
 import type { PictureNodeData } from "../model/nodes/picture";
 import type {
   ShapeNodeData,
@@ -64,6 +69,7 @@ import {
   getGroupFill,
   getIsLocked,
   getUnionBounds,
+  propertiesOf,
   SHAPE_NAMES,
   shapesIn,
   undoAll,
@@ -1190,40 +1196,17 @@ interface XfrmHandle {
 
 // A node that inherits its transform, like a placeholder, has no xfrm of its
 // own, so moving it writes a new one into the slide part.
-function getOrCreateXfrm(node: SlideNode): XfrmHandle {
-  return getOrCreateXfrmOn(node.source, node.nodeType, node.id);
-}
-
-function getOrCreateXfrmOn(
-  source: SafeXmlNode,
-  nodeType: SlideNode["nodeType"],
-  label: string,
-): XfrmHandle {
-  const sourceElement = requireElement(source, "node element");
-  const doc = sourceElement.ownerDocument;
-
-  let container: Element;
-  let xfrmQualified: string;
-  let xfrmNs: string;
-  let insertRef: Element | null;
-
-  if (nodeType === "table" || nodeType === "chart") {
-    // Graphic frames carry p:xfrm directly, between nvGraphicFramePr and a:graphic.
-    container = sourceElement;
-    xfrmQualified = "p:xfrm";
-    xfrmNs = P_NS;
-    insertRef = source.child("graphic").element;
-  } else {
-    const prName = nodeType === "group" ? "grpSpPr" : "spPr";
-    container = requireElement(
-      source.child(prName),
-      `${prName} of node "${label}"`,
-    );
-    xfrmQualified = "a:xfrm";
-    xfrmNs = A_NS;
-    // xfrm is the first element in the shape-properties sequence.
-    insertRef = container.firstElementChild;
-  }
+function getOrCreateXfrm(shape: Element, label: string): XfrmHandle {
+  const doc = shape.ownerDocument;
+  const container = propertiesOf(shape);
+  if (!container)
+    throw new Error(`applyEdit: node "${label}" has no shape properties.`);
+  const isFrame = shape.localName === "graphicFrame";
+  const xfrmQualified = isFrame ? "p:xfrm" : "a:xfrm";
+  const xfrmNs = isFrame ? P_NS : A_NS;
+  const insertRef = isFrame
+    ? childNamed(shape, "graphic")
+    : container.firstElementChild;
 
   let xfrmElement: Element | null = null;
   for (const child of container.children) {
@@ -1318,8 +1301,90 @@ function scaleTableGrid(
   };
 }
 
+function getIsDrawingSharedAtOtherSize(
+  pres: PresentationData,
+  path: string,
+  { w, h }: NodeSize,
+): boolean {
+  return pres.slides.some((slide) => {
+    const partDir = slide.id.slice(0, slide.id.lastIndexOf("/"));
+    const isLinked = [...slide.rels.values()].some(
+      ({ target }) => resolveRelTarget(partDir, target) === path,
+    );
+    if (!isLinked) return false;
+    const root = slide.nodesMaterialized
+      ? slide.nodes[0]?.source.element?.ownerDocument.documentElement
+      : slide.sourceXml && parseXml(slide.sourceXml).element;
+    if (!root) return false;
+    return descendantsNamed(root, "graphicFrame").some((element) => {
+      const frame = new SafeXmlNode(element);
+      if (!isDiagramFrame(frame)) return false;
+      const drawing = findDiagramDrawing(frame, {
+        rels: slide.rels,
+        partPath: slide.id,
+        diagramDrawings: pres.diagramDrawings,
+      });
+      if (drawing?.path !== path) return false;
+      const { size } = parseBaseProps(frame);
+      return Math.abs(size.w - w) >= 0.01 || Math.abs(size.h - h) >= 0.01;
+    });
+  });
+}
+
+// A diagram's shapes are placed in the frame's original size, which only the frame records.
+// Every frame that shares the drawing scales from it, so it's only written when they agree.
+function keepDiagramSpace(
+  pres: PresentationData,
+  slide: SlideData,
+  node: SlideNode,
+  size: NodeSize,
+): (() => void) | null {
+  if (!getIsDiagram(node)) return null;
+  const { w, h } = node.childExtent;
+  if (Math.abs(size.w - w) < 0.01 && Math.abs(size.h - h) < 0.01) return null;
+  const drawing = findDiagramDrawing(node.source, {
+    rels: slide.rels,
+    partPath: slide.id,
+    diagramDrawings: pres.diagramDrawings,
+  });
+  if (!drawing) return null;
+  const root = requireElement(parseXml(drawing.xml), "diagram drawing root");
+  const spTree = childNamed(root, "spTree");
+  const properties = spTree && childNamed(spTree, "grpSpPr");
+  if (!properties) return null;
+  const { childExtent } = parseGroupNode(new SafeXmlNode(spTree));
+  if (childExtent.w > 0 && childExtent.h > 0) return null;
+  if (getIsDrawingSharedAtOtherSize(pres, drawing.path, node.childExtent))
+    return null;
+
+  const create = (name: string, attrs: Record<string, number>) => {
+    const element = root.ownerDocument.createElementNS(A_NS, name);
+    for (const [key, value] of Object.entries(attrs))
+      element.setAttribute(key, String(value));
+    return element;
+  };
+  const extent = { cx: pxToEmu(w), cy: pxToEmu(h) };
+  const xfrm = create("a:xfrm", {});
+  xfrm.append(
+    create("a:off", { x: 0, y: 0 }),
+    create("a:ext", extent),
+    create("a:chOff", { x: 0, y: 0 }),
+    create("a:chExt", extent),
+  );
+  childNamed(properties, "xfrm")?.remove();
+  properties.insertBefore(xfrm, properties.firstElementChild);
+
+  const write = (xml: string) => {
+    pres.diagramDrawings?.set(drawing.path, xml);
+    requirePkg(pres).setEntry(drawing.path, xml);
+  };
+  write(serializePartText(root, drawing.xml));
+  return () => write(drawing.xml);
+}
+
 // Takes slide coordinates, like a node outside a group.
 function transformGroupedNode(
+  pres: PresentationData,
   slide: SlideData,
   node: SlideNode,
   parents: GroupNodeData[],
@@ -1337,7 +1402,9 @@ function transformGroupedNode(
   // Tables and charts don't mirror with their group, so their own flips stay.
   if (node.nodeType === "table" || node.nodeType === "chart")
     Object.assign(own, { flipH: frame.flipH, flipV: frame.flipV });
+  const undoSpace = keepDiagramSpace(pres, slide, node, own.size);
   const undos = [writeFrame(shapeElementOf(node), own)];
+  if (undoSpace) undos.push(undoSpace);
   if (op.size && node.nodeType === "table") {
     const undoGrid = scaleTableGrid(node as TableNodeData, own.size);
     if (undoGrid) undos.push(undoGrid);
@@ -1355,7 +1422,7 @@ function applySetNodeTransform(
   const slide = findSlide(pres, op.slideId);
   const { node, parents } = findMatch(pres, slide, op.nodeId);
   if (parents.length > 0) {
-    const undo = transformGroupedNode(slide, node, parents, op);
+    const undo = transformGroupedNode(pres, slide, node, parents, op);
     sourcePackage.markDirty(slide.id);
     return {
       affectedSlideIds: [slide.id],
@@ -1374,8 +1441,10 @@ function applySetNodeTransform(
     flipV: node.flipV,
   };
 
-  const { xfrmElement, offElement, extElement, created } =
-    getOrCreateXfrm(node);
+  const { xfrmElement, offElement, extElement, created } = getOrCreateXfrm(
+    shapeElementOf(node),
+    node.id,
+  );
 
   const prevAttrs = {
     x: offElement.getAttribute("x") ?? undefined,
@@ -1398,7 +1467,9 @@ function applySetNodeTransform(
     node.position = { ...position };
   }
   let undoTableGrid: (() => void) | null = null;
+  let undoDiagramSpace: (() => void) | null = null;
   if (size) {
+    undoDiagramSpace = keepDiagramSpace(pres, slide, node, size);
     extElement.setAttribute("cx", String(pxToEmu(size.w)));
     extElement.setAttribute("cy", String(pxToEmu(size.h)));
     if (node.nodeType === "table")
@@ -1424,8 +1495,8 @@ function applySetNodeTransform(
 
   // Groups created without an xfrm need a child space matching the resolved
   // extent so children keep rendering 1:1.
-  if (created && node.nodeType === "group") {
-    const group = node as GroupNodeData;
+  if (created && getIsShapeGroup(node)) {
+    const group = node;
     const doc = xfrmElement.ownerDocument;
     const chOff = doc.createElementNS(A_NS, "a:chOff");
     chOff.setAttribute("x", offElement.getAttribute("x") ?? "0");
@@ -1445,6 +1516,7 @@ function applySetNodeTransform(
     affectedSlideIds: [slide.id],
     undo: () => {
       undoTableGrid?.();
+      undoDiagramSpace?.();
       if (created) {
         removeChild(xfrmElement);
       } else {
@@ -2444,6 +2516,8 @@ function applyUngroupNode(
     const isMirrored = child
       ? child.nodeType !== "table" && child.nodeType !== "chart"
       : element.localName !== "graphicFrame";
+    const undoSpace = child && keepDiagramSpace(pres, slide, child, frame.size);
+    if (undoSpace) undos.push(undoSpace);
     undos.push(
       writeFrame(element, isMirrored ? frame : { ...frame, flipH, flipV }),
     );
@@ -2826,11 +2900,7 @@ export async function copyNodes(
         writeFrame(copy, node);
         bakeGroupFill(copy, getGroupFill(element.parentElement!));
       } else {
-        const xfrm = getOrCreateXfrmOn(
-          new SafeXmlNode(copy),
-          node.nodeType,
-          node.id,
-        );
+        const xfrm = getOrCreateXfrm(copy, node.id);
         if (xfrm.created) {
           xfrm.offElement.setAttribute("x", String(pxToEmu(node.position.x)));
           xfrm.offElement.setAttribute("y", String(pxToEmu(node.position.y)));

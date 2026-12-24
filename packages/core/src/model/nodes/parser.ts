@@ -47,7 +47,7 @@ function isChartFrame(node: SafeXmlNode): boolean {
   return uri.includes("chart");
 }
 
-function isDiagramFrame(node: SafeXmlNode): boolean {
+export function isDiagramFrame(node: SafeXmlNode): boolean {
   const uri = node.child("graphic").child("graphicData").attr("uri") || "";
   return uri.includes("diagram");
 }
@@ -116,6 +116,7 @@ function buildDiagramGroup(
 ): GroupNodeData {
   const drawingRoot = parseXml(drawingXml);
   const spTree = drawingRoot.child("spTree");
+  const { childOffset, childExtent } = parseGroupNode(spTree);
   const children: SafeXmlNode[] = [];
 
   if (spTree.exists()) {
@@ -127,19 +128,22 @@ function buildDiagramGroup(
   return {
     ...base,
     nodeType: "group",
-    childOffset: { x: 0, y: 0 },
-    childExtent: { w: Math.max(1, base.size.w), h: Math.max(1, base.size.h) },
+    childOffset,
+    // PowerPoint leaves this out and draws the shapes at the frame's own size.
+    childExtent: {
+      w: Math.max(1, childExtent.w || base.size.w),
+      h: Math.max(1, childExtent.h || base.size.h),
+    },
     children,
   };
 }
 
-function parseDiagramFrame(
+export function findDiagramDrawing(
   graphicFrame: SafeXmlNode,
   ctx: RenderableChildParseContext,
-): GroupNodeData | undefined {
+): { path: string; xml: string } | undefined {
   if (!ctx.diagramDrawings) return undefined;
 
-  const base = parseBaseProps(graphicFrame);
   const partDir = containingDir(ctx.partPath);
   const drawingCandidates = Array.from(ctx.rels.values())
     .filter(
@@ -162,6 +166,18 @@ function parseDiagramFrame(
   if (relIds.exists()) {
     const dmRId = relIds.attr("r:dm") ?? relIds.attr("dm");
     const dmRel = dmRId ? ctx.rels.get(dmRId) : undefined;
+    const data =
+      dmRel && ctx.diagramDrawings.get(resolveRelTarget(partDir, dmRel.target));
+    const drawingRId = data?.match(
+      /<(?:\w+:)?dataModelExt\b[^>]*\srelId="([^"]+)"/,
+    )?.[1];
+    const drawingRel = drawingRId ? ctx.rels.get(drawingRId) : undefined;
+    if (drawingRel?.type.includes("diagramDrawing")) {
+      const path = resolveRelTarget(partDir, drawingRel.target);
+      const xml = ctx.diagramDrawings.get(path);
+      if (xml) return { path, xml };
+    }
+    // Part numbers usually match, for data that doesn't name its drawing.
     const dataNum = dmRel?.target.match(/data(\d+)/)?.[1];
     if (dataNum) {
       const drawingNum = Number.parseInt(dataNum, 10);
@@ -180,12 +196,22 @@ function parseDiagramFrame(
   }
 
   for (const candidate of drawingCandidates) {
-    const drawingPath = resolveRelTarget(partDir, candidate.target);
-    const drawingXml = ctx.diagramDrawings.get(drawingPath);
-    if (drawingXml) return buildDiagramGroup(base, drawingXml);
+    const path = resolveRelTarget(partDir, candidate.target);
+    const xml = ctx.diagramDrawings.get(path);
+    if (xml) return { path, xml };
   }
 
   return undefined;
+}
+
+function parseDiagramFrame(
+  graphicFrame: SafeXmlNode,
+  ctx: RenderableChildParseContext,
+): GroupNodeData | undefined {
+  const drawing = findDiagramDrawing(graphicFrame, ctx);
+  return (
+    drawing && buildDiagramGroup(parseBaseProps(graphicFrame), drawing.xml)
+  );
 }
 
 export function parseRenderableChild(
