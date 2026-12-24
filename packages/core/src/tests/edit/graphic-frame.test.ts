@@ -13,22 +13,29 @@ import { buildCustomPptx, fakePngBytes } from "../fixtures/fixture-extras";
 const REL =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const DRAWING = "ppt/diagrams/drawing1.xml";
+const LARGE = `cx="3810000" cy="1905000"`;
 
-const frame = (id: number, graphicData: string) => `<p:graphicFrame>
+const frame = (
+  id: number,
+  graphicData: string,
+  extent = `cx="1905000" cy="952500"`,
+) => `<p:graphicFrame>
 <p:nvGraphicFramePr><p:cNvPr id="${id}" name="Frame ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
-<p:xfrm><a:off x="952500" y="952500"/><a:ext cx="1905000" cy="952500"/></p:xfrm>
+<p:xfrm><a:off x="952500" y="952500"/><a:ext ${extent}/></p:xfrm>
 <a:graphic>${graphicData}</a:graphic></p:graphicFrame>`;
 
-const smartArt = (id: number) =>
+const smartArt = (id: number, data = "rId2", extent?: string) =>
   frame(
     id,
-    `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId2" r:lo="rId3" r:qs="rId4" r:cs="rId5"/></a:graphicData>`,
+    `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="${data}" r:lo="rId3" r:qs="rId4" r:cs="rId5"/></a:graphicData>`,
+    extent,
   );
 
-const embeddedSheet = (id: number) =>
+const embeddedSheet = (id: number, extent?: string) =>
   frame(
     id,
     `<a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"><p:oleObj r:id="rId7" progId="Excel.Sheet.12"><p:embed/><p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId8"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="952500" y="952500"/><a:ext cx="1905000" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:oleObj></a:graphicData>`,
+    extent,
   );
 
 const textShape = `<p:sp><p:nvSpPr><p:cNvPr id="9" name="Text"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:sp>`;
@@ -42,6 +49,9 @@ ${child}</p:grpSp>`;
 const drawing = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dsp:spTree><dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/><dsp:sp modelId="{1}"><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x="952500" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></dsp:spPr></dsp:sp></dsp:spTree></dsp:drawing>`;
 
+const diagramData = (drawingRelId: string) =>
+  `<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:ptLst/><dgm:extLst><a:ext xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" uri="http://schemas.microsoft.com/office/drawing/2008/diagram"><dsp:dataModelExt xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" relId="${drawingRelId}" minVer="http://schemas.openxmlformats.org/drawingml/2006/diagram"/></a:ext></dgm:extLst></dgm:dataModel>`;
+
 async function open(...shapes: string[]): Promise<PresentationData> {
   const rels = [
     ["slideLayout", "../slideLayouts/slideLayout1.xml"],
@@ -52,6 +62,9 @@ async function open(...shapes: string[]): Promise<PresentationData> {
     ["diagramDrawing", "../diagrams/drawing1.xml"],
     ["package", "../embeddings/sheet1.xlsx"],
     ["image", "../media/image1.png"],
+    ["diagramData", "../diagrams/data2.xml"],
+    ["diagramData", "../diagrams/data3.xml"],
+    ["diagramDrawing", "../diagrams/drawing2.xml"],
   ].map(
     ([type, target], index) =>
       `<Relationship Id="rId${index + 1}" Type="${REL}/${type}" Target="${target}"/>`,
@@ -61,6 +74,9 @@ async function open(...shapes: string[]): Promise<PresentationData> {
     extraFiles: {
       "ppt/slides/_rels/slide1.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join("")}</Relationships>`,
       [DRAWING]: drawing,
+      "ppt/diagrams/drawing2.xml": drawing,
+      "ppt/diagrams/data2.xml": diagramData("rId6"),
+      "ppt/diagrams/data3.xml": diagramData("rId11"),
       "ppt/embeddings/sheet1.xlsx": "sheet",
       "ppt/media/image1.png": fakePngBytes(),
     },
@@ -232,5 +248,35 @@ describe("a resized diagram", () => {
     expect(drawnDiagramShapes(await saveAndReopen(pres))).toContainEqual([
       100, 0, 100, 400,
     ]);
+  });
+
+  it.each([
+    { name: "whose part number is off by one", first: "rId9", second: "rId10" },
+    {
+      name: "of another size that shares its drawing",
+      first: "rId2",
+      second: "rId2",
+    },
+  ])(
+    "leaves a diagram $name alone when it's resized",
+    async ({ first, second }) => {
+      const pres = await open(smartArt(2, first), smartArt(3, second, LARGE));
+      await transform(pres, "2", { size: { w: 400, h: 300 } });
+      const untouched = [100, 0, 100, 100];
+      expect(drawnDiagramShapes(pres)[1]).toEqual(untouched);
+      expect(drawnDiagramShapes(await saveAndReopen(pres))[1]).toEqual(
+        untouched,
+      );
+    },
+  );
+
+  it("keeps its scale beside an embedded object of another size", async () => {
+    const pres = await open(smartArt(2), embeddedSheet(3, LARGE));
+    await transform(pres, "2", { size: { w: 400, h: 300 } });
+    const scaled = [200, 0, 200, 300];
+    expect(drawnDiagramShapes(pres)).toContainEqual(scaled);
+    expect(drawnDiagramShapes(await saveAndReopen(pres))).toContainEqual(
+      scaled,
+    );
   });
 });

@@ -47,7 +47,7 @@ function isChartFrame(node: SafeXmlNode): boolean {
   return uri.includes("chart");
 }
 
-function isDiagramFrame(node: SafeXmlNode): boolean {
+export function isDiagramFrame(node: SafeXmlNode): boolean {
   const uri = node.child("graphic").child("graphicData").attr("uri") || "";
   return uri.includes("diagram");
 }
@@ -166,6 +166,18 @@ export function findDiagramDrawing(
   if (relIds.exists()) {
     const dmRId = relIds.attr("r:dm") ?? relIds.attr("dm");
     const dmRel = dmRId ? ctx.rels.get(dmRId) : undefined;
+    const data =
+      dmRel && ctx.diagramDrawings.get(resolveRelTarget(partDir, dmRel.target));
+    const drawingRId = data?.match(
+      /<(?:\w+:)?dataModelExt\b[^>]*\srelId="([^"]+)"/,
+    )?.[1];
+    const drawingRel = drawingRId ? ctx.rels.get(drawingRId) : undefined;
+    if (drawingRel?.type.includes("diagramDrawing")) {
+      const path = resolveRelTarget(partDir, drawingRel.target);
+      const xml = ctx.diagramDrawings.get(path);
+      if (xml) return { path, xml };
+    }
+    // Part numbers usually match, for data that doesn't name its drawing.
     const dataNum = dmRel?.target.match(/data(\d+)/)?.[1];
     if (dataNum) {
       const drawingNum = Number.parseInt(dataNum, 10);

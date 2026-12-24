@@ -23,6 +23,7 @@ import type { GroupNodeData } from "../model/nodes/group";
 import { parseGroupNode } from "../model/nodes/group";
 import {
   findDiagramDrawing,
+  isDiagramFrame,
   parseRenderableChild,
 } from "../model/nodes/parser";
 import type { PictureNodeData } from "../model/nodes/picture";
@@ -1300,8 +1301,38 @@ function scaleTableGrid(
   };
 }
 
+function getIsDrawingSharedAtOtherSize(
+  pres: PresentationData,
+  path: string,
+  { w, h }: NodeSize,
+): boolean {
+  return pres.slides.some((slide) => {
+    const partDir = slide.id.slice(0, slide.id.lastIndexOf("/"));
+    const isLinked = [...slide.rels.values()].some(
+      ({ target }) => resolveRelTarget(partDir, target) === path,
+    );
+    if (!isLinked) return false;
+    const root = slide.nodesMaterialized
+      ? slide.nodes[0]?.source.element?.ownerDocument.documentElement
+      : slide.sourceXml && parseXml(slide.sourceXml).element;
+    if (!root) return false;
+    return descendantsNamed(root, "graphicFrame").some((element) => {
+      const frame = new SafeXmlNode(element);
+      if (!isDiagramFrame(frame)) return false;
+      const drawing = findDiagramDrawing(frame, {
+        rels: slide.rels,
+        partPath: slide.id,
+        diagramDrawings: pres.diagramDrawings,
+      });
+      if (drawing?.path !== path) return false;
+      const { size } = parseBaseProps(frame);
+      return Math.abs(size.w - w) >= 0.01 || Math.abs(size.h - h) >= 0.01;
+    });
+  });
+}
+
 // A diagram's shapes are placed in the frame's original size, which only the frame records.
-// Every frame that shares the drawing scales from it, so it's safe to write once.
+// Every frame that shares the drawing scales from it, so it's only written when they agree.
 function keepDiagramSpace(
   pres: PresentationData,
   slide: SlideData,
@@ -1323,6 +1354,8 @@ function keepDiagramSpace(
   if (!properties) return null;
   const { childExtent } = parseGroupNode(new SafeXmlNode(spTree));
   if (childExtent.w > 0 && childExtent.h > 0) return null;
+  if (getIsDrawingSharedAtOtherSize(pres, drawing.path, node.childExtent))
+    return null;
 
   const create = (name: string, attrs: Record<string, number>) => {
     const element = root.ownerDocument.createElementNS(A_NS, name);
@@ -1369,13 +1402,13 @@ function transformGroupedNode(
   // Tables and charts don't mirror with their group, so their own flips stay.
   if (node.nodeType === "table" || node.nodeType === "chart")
     Object.assign(own, { flipH: frame.flipH, flipV: frame.flipV });
+  const undoSpace = keepDiagramSpace(pres, slide, node, own.size);
   const undos = [writeFrame(shapeElementOf(node), own)];
+  if (undoSpace) undos.push(undoSpace);
   if (op.size && node.nodeType === "table") {
     const undoGrid = scaleTableGrid(node as TableNodeData, own.size);
     if (undoGrid) undos.push(undoGrid);
   }
-  const undoSpace = keepDiagramSpace(pres, slide, node, own.size);
-  if (undoSpace) undos.push(undoSpace);
   placeNode(node, frame);
   undos.push(fitGroups(slide, parents));
   return undoAll(undos);
@@ -2483,12 +2516,12 @@ function applyUngroupNode(
     const isMirrored = child
       ? child.nodeType !== "table" && child.nodeType !== "chart"
       : element.localName !== "graphicFrame";
+    const undoSpace = child && keepDiagramSpace(pres, slide, child, frame.size);
+    if (undoSpace) undos.push(undoSpace);
     undos.push(
       writeFrame(element, isMirrored ? frame : { ...frame, flipH, flipV }),
     );
     undos.push(bakeGroupFill(element, fill));
-    const undoSpace = child && keepDiagramSpace(pres, slide, child, frame.size);
-    if (undoSpace) undos.push(undoSpace);
   }
 
   const originalNext = elements.map((element) => element.nextElementSibling);
