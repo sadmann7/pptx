@@ -14,23 +14,27 @@ import {
   TitleComponent,
   TooltipComponent,
 } from "echarts/components";
-import { init, use as registerCharts } from "echarts/core";
+import { init as initECharts, use as registerCharts } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 
-registerCharts([
-  BarChart,
-  LineChart,
-  PieChart,
-  RadarChart,
-  ScatterChart,
-  CandlestickChart,
-  CustomChart,
-  GraphicComponent,
-  GridComponent,
-  LegendComponent,
-  TitleComponent,
-  TooltipComponent,
-  CanvasRenderer,
-]);
-
-export { init };
+// Registering at the top level would be a side effect, which bundlers drop from this package.
+export function init(
+  ...args: Parameters<typeof initECharts>
+): ReturnType<typeof initECharts> {
+  registerCharts([
+    BarChart,
+    LineChart,
+    PieChart,
+    RadarChart,
+    ScatterChart,
+    CandlestickChart,
+    CustomChart,
+    GraphicComponent,
+    GridComponent,
+    LegendComponent,
+    TitleComponent,
+    TooltipComponent,
+    CanvasRenderer,
+  ]);
+  return initECharts(...args);
+}

@@ -14,18 +14,21 @@ pnpm report
 ```
 
 The Playwright config starts the harness itself, so no dev server is needed.
+`production-build` also tests core's published bundle, so run
+`pnpm -F @diceui/pptx-core build` first when you call Playwright directly.
 
 ## Layers
 
-| Spec             | Asserts on                                                                              |
-| ---------------- | --------------------------------------------------------------------------------------- |
-| `structural`     | the parsed model: nodes, transforms, text, with no pixels involved                      |
-| `render`         | screenshot baselines per browser                                                        |
-| `table-borders`  | border ownership and hairline rasterization at fractional scale                         |
-| `navigation`     | switching slides in a loaded deck                                                       |
-| `exported-decks` | every slide of an exported deck renders with content and no failures                    |
-| `oracle`         | SSIM and painted coverage against PNGs exported from real PowerPoint                    |
-| `editing`        | a toolbar outside the slide formats text without ending the editing (not in webkit yet) |
+| Spec               | Asserts on                                                                                |
+| ------------------ | ----------------------------------------------------------------------------------------- |
+| `structural`       | the parsed model: nodes, transforms, text, with no pixels involved                        |
+| `render`           | screenshot baselines per browser                                                          |
+| `table-borders`    | border ownership and hairline rasterization at fractional scale                           |
+| `navigation`       | switching slides in a loaded deck                                                         |
+| `exported-decks`   | every slide of an exported deck renders with content and no failures                      |
+| `production-build` | charts draw in a production build of core's source and of its published bundle (chromium) |
+| `oracle`           | SSIM and painted coverage against PNGs exported from real PowerPoint                      |
+| `editing`          | a toolbar outside the slide formats text without ending the editing (not in webkit yet)   |
 
 Structural specs are the cheapest place to pin a parser fix; reach for pixels
 only when the bug is in how something rasterizes.
