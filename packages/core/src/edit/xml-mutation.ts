@@ -9,6 +9,7 @@ export const RELS_NS =
   "http://schemas.openxmlformats.org/package/2006/relationships";
 export const CT_NS =
   "http://schemas.openxmlformats.org/package/2006/content-types";
+export const XMLNS_NS = "http://www.w3.org/2000/xmlns/";
 
 const DEFAULT_XML_DECLARATION =
   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n';

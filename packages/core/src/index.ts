@@ -39,6 +39,7 @@ export type {
   TableOptions,
   TableCellRange,
   BatchOperation,
+  ClipboardPart,
   ClipboardRelationship,
   DeleteNodeOperation,
   DeleteSlideOperation,

@@ -12,6 +12,7 @@
  * - pictures.pptx       one embedded PNG picture (media blob URL lifecycle)
  * - text-box.pptx      a link, highlighted text, and each autofit mode
  * - lists.pptx          bullets from a list style, nested numbers, right-to-left bullets
+ * - graphic-frames.pptx  a chart, SmartArt and an embedded sheet, SmartArt on slide two
  * - groups.pptx        three loose shapes, a scaled and turned group, a group in a group
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -19,6 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildCustomPptx } from "../../core/src/tests/fixtures/fixture-extras";
+import { buildGraphicFramesPptx } from "../../core/src/tests/fixtures/graphic-frames-pptx";
 
 const FIXTURES_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -563,6 +565,10 @@ async function main(): Promise<void> {
     ["basic.pptx", buildBasic()],
     ["bom-rels.pptx", buildBomRels()],
     ["nested-charts.pptx", buildNestedCharts()],
+    [
+      "graphic-frames.pptx",
+      buildGraphicFramesPptx(undefined, undefined, PIXEL_PNG),
+    ],
     ["tables-groups.pptx", buildTablesGroups()],
     ["table-borders.pptx", buildTableBorders()],
     ["pictures.pptx", buildPictures()],
