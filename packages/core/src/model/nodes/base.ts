@@ -51,6 +51,14 @@ export interface BaseNodeData {
   source: SafeXmlNode;
 }
 
+export const SHAPE_NAMES = new Set([
+  "sp",
+  "pic",
+  "grpSp",
+  "graphicFrame",
+  "cxnSp",
+]);
+
 // The non-visual properties wrapper is named per shape kind: p:nvSpPr, p:nvPicPr,
 // p:nvGrpSpPr, p:nvGraphicFramePr (tables and charts), or p:nvCxnSpPr.
 function findNvProps(node: SafeXmlNode): {

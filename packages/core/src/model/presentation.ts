@@ -1,6 +1,12 @@
 ﻿import type { MediaResolver } from "../media/resolve";
 import type { PptxPackage } from "../ooxml/package";
-import { parseRels, RelEntry, resolveRelTarget } from "../ooxml/rel";
+import {
+  containingDir,
+  parseRels,
+  RelEntry,
+  relsPathFor,
+  resolveRelTarget,
+} from "../ooxml/rel";
 import { emuToPx } from "../ooxml/unit";
 import { parseXml, SafeXmlNode } from "../ooxml/xml";
 import { PptxFiles } from "../ooxml/zip";
@@ -85,17 +91,6 @@ export interface BuildPresentationOptions {
   lazySlides?: boolean;
 }
 
-function basePath(filePath: string): string {
-  const idx = filePath.lastIndexOf("/");
-  return idx >= 0 ? filePath.substring(0, idx) : "";
-}
-
-function relsPathFor(filePath: string): string {
-  const dir = basePath(filePath);
-  const fileName = filePath.substring(filePath.lastIndexOf("/") + 1);
-  return `${dir}/_rels/${fileName}.rels`;
-}
-
 export function registerChart(
   pres: Pick<
     PresentationData,
@@ -118,7 +113,7 @@ export function registerChart(
   const readRelated = (type: string): SafeXmlNode | undefined => {
     const rel = findRelByType(rels, type);
     if (!rel) return undefined;
-    const path = resolveRelTarget(basePath(chartPath), rel.target);
+    const path = resolveRelTarget(containingDir(chartPath), rel.target);
     const xml = readPart(path);
     if (!xml) return undefined;
     const root = parseXml(xml);
@@ -211,7 +206,7 @@ export function buildPresentation(
       const themeRel = findRelByType(masterRels, "theme");
       if (themeRel) {
         const themePath = resolveRelTarget(
-          basePath(masterPath),
+          containingDir(masterPath),
           themeRel.target,
         );
         masterToTheme.set(masterPath, themePath);
@@ -222,7 +217,7 @@ export function buildPresentation(
         .flatMap((sldLayoutId) => {
           const rel = masterRels.get(sldLayoutId.attr("r:id") ?? "");
           return rel
-            ? [resolveRelTarget(basePath(masterPath), rel.target)]
+            ? [resolveRelTarget(containingDir(masterPath), rel.target)]
             : [];
         });
     }
@@ -245,7 +240,7 @@ export function buildPresentation(
       const masterRel = findRelByType(layoutRels, "slideMaster");
       if (masterRel) {
         const masterPath = resolveRelTarget(
-          basePath(layoutPath),
+          containingDir(layoutPath),
           masterRel.target,
         );
         layoutToMaster.set(layoutPath, masterPath);
@@ -342,7 +337,7 @@ export function buildPresentation(
 
     if (slideData.layoutIndex) {
       const layoutPath = resolveRelTarget(
-        basePath(slidePath),
+        containingDir(slidePath),
         slideData.layoutIndex,
       );
       slideData.layoutIndex = layoutPath;
@@ -389,7 +384,8 @@ export function buildPresentation(
   };
 
   if (!options.lazySlides) {
-    resolvePlaceholderInheritance(result);
+    for (const slide of slides)
+      resolveSlidePlaceholderInheritance(result, slide);
   }
 
   return result;
@@ -599,12 +595,6 @@ export function findPlaceholderTemplates(
   return { layout: layoutMatch?.node, master: masterMatch?.node };
 }
 
-function resolvePlaceholderInheritance(pres: PresentationData): void {
-  for (let i = 0; i < pres.slides.length; i++) {
-    resolveSlidePlaceholderInheritance(pres, pres.slides[i]);
-  }
-}
-
 function resolveSlidePlaceholderInheritance(
   pres: PresentationData,
   slide: SlideData,
@@ -617,13 +607,18 @@ function resolveSlidePlaceholderInheritance(
 export function getSlideTemplates(
   pres: PresentationData,
   slide: SlideData,
-): { layout?: LayoutData; master?: MasterData } {
+): {
+  layoutPath: string;
+  layout?: LayoutData;
+  masterPath?: string;
+  master?: MasterData;
+} {
   const layoutPath = pres.slideToLayout.get(slide.index) || slide.layoutIndex;
-  const masterPath = layoutPath
-    ? pres.layoutToMaster.get(layoutPath)
-    : undefined;
+  const masterPath = pres.layoutToMaster.get(layoutPath);
   return {
-    layout: layoutPath ? pres.layouts.get(layoutPath) : undefined,
+    layoutPath,
+    layout: pres.layouts.get(layoutPath),
+    masterPath,
     master: masterPath ? pres.masters.get(masterPath) : undefined,
   };
 }
@@ -634,7 +629,8 @@ export function resolveSlideNodePlaceholders(
   nodes: SlideNode[],
 ): void {
   const { layout, master } = getSlideTemplates(pres, slide);
-  resolveNodesPlaceholders(nodes, layout, master);
+  for (const node of nodes)
+    resolveNodePlaceholderInheritance(node, layout, master);
 }
 
 export function materializeSlide(
@@ -727,13 +723,22 @@ function toGroupChildXfrm(
   };
 }
 
-function resolveInheritedXfrm(
-  xfrm: { position: NodePosition; size: NodeSize },
-  options: PlaceholderInheritanceOptions,
-): { position: NodePosition; size: NodeSize } {
-  return options.parentGroup
-    ? toGroupChildXfrm(xfrm, options.parentGroup)
-    : xfrm;
+function tryInheritXfrm(
+  node: SlideNode | BaseNodeData,
+  entry: PlaceholderEntry,
+  { parentGroup }: PlaceholderInheritanceOptions,
+): boolean {
+  const slideXfrm = entry.absoluteXfrm ?? getPhXfrm(entry.node);
+  if (!slideXfrm) return false;
+
+  const xfrm = parentGroup
+    ? toGroupChildXfrm(slideXfrm, parentGroup)
+    : slideXfrm;
+  const sizeIsEmpty = node.size.w === 0 && node.size.h === 0;
+  const positionLooksDefault = node.position.y < 5; // Near the top counts as unset.
+  if (sizeIsEmpty || positionLooksDefault) node.position = xfrm.position;
+  if (sizeIsEmpty) node.size = xfrm.size;
+  return true;
 }
 
 export function resolveNodePlaceholderInheritance(
@@ -745,102 +750,40 @@ export function resolveNodePlaceholderInheritance(
   if (!node.placeholder) return;
 
   const { type, idx } = node.placeholder;
-  const findMasterMatch = (): PlaceholderEntry | undefined =>
-    master
-      ? findMatchingLayoutPlaceholder(
+  const textBody = "textBody" in node ? node.textBody : undefined;
+  const layoutMatch = layout && findLayoutPlaceholder(layout, type, idx);
+  let hasLayoutXfrm = false;
+
+  if (layoutMatch) {
+    inheritPlaceholderType(node.placeholder, layoutMatch.node);
+    hasLayoutXfrm = tryInheritXfrm(node, layoutMatch, options);
+
+    // A placeholder's bodyPr (anchor, insets) comes from its layout placeholder.
+    if (textBody) {
+      // By type alone: a master's date box can share an untyped placeholder's idx.
+      const masterEntry =
+        master &&
+        findMatchingLayoutPlaceholder(
           getMasterPlaceholderEntries(master),
-          node.placeholder?.type ?? type,
-          idx,
-        )
-      : undefined;
-  const sizeIsEmpty = node.size.w === 0 && node.size.h === 0;
-  const positionLooksDefault = node.position.y < 5; // Near the top counts as unset.
-
-  if (layout) {
-    const layoutMatch = findLayoutPlaceholder(layout, type, idx);
-    if (layoutMatch) {
-      inheritPlaceholderType(node.placeholder, layoutMatch.node);
-
-      const rawXfrm = layoutMatch.absoluteXfrm ?? getPhXfrm(layoutMatch.node);
-      if (rawXfrm) {
-        const xfrm = resolveInheritedXfrm(rawXfrm, options);
-        if (sizeIsEmpty) {
-          node.position = xfrm.position;
-          node.size = xfrm.size;
-        } else if (positionLooksDefault) {
-          node.position = xfrm.position;
-        }
-      }
-
-      // A placeholder's bodyPr (anchor, insets) comes from its layout placeholder.
-      if ("textBody" in node && node.textBody) {
-        // By type alone: a master's date box can share an untyped placeholder's idx.
-        const masterEntry =
-          master &&
-          findMatchingLayoutPlaceholder(
-            getMasterPlaceholderEntries(master),
-            node.placeholder.type ?? "body",
-          );
-        node.textBody.layoutBodyProperties = mergeBodyProperties(
-          getPhBodyPr(layoutMatch.node),
-          masterEntry && getPhBodyPr(masterEntry.node),
+          node.placeholder.type ?? "body",
         );
-      }
-
-      if (rawXfrm) {
-        const masterMatch = findMasterMatch();
-        if (masterMatch) {
-          inheritPlaceholderType(node.placeholder, masterMatch.node);
-          if (
-            "textBody" in node &&
-            node.textBody &&
-            !node.textBody.layoutBodyProperties
-          ) {
-            const masterBodyPr = getPhBodyPr(masterMatch.node);
-            if (masterBodyPr) {
-              node.textBody.layoutBodyProperties = masterBodyPr;
-            }
-          }
-        }
-        return;
-      }
+      textBody.layoutBodyProperties = mergeBodyProperties(
+        getPhBodyPr(layoutMatch.node),
+        masterEntry && getPhBodyPr(masterEntry.node),
+      );
     }
   }
 
-  const masterMatch = findMasterMatch();
-  if (masterMatch) {
-    inheritPlaceholderType(node.placeholder, masterMatch.node);
+  const masterMatch =
+    master &&
+    findMatchingLayoutPlaceholder(
+      getMasterPlaceholderEntries(master),
+      node.placeholder.type,
+      idx,
+    );
+  if (!masterMatch) return;
 
-    const rawXfrm = masterMatch.absoluteXfrm ?? getPhXfrm(masterMatch.node);
-    if (rawXfrm) {
-      const xfrm = resolveInheritedXfrm(rawXfrm, options);
-      if (sizeIsEmpty) {
-        node.position = xfrm.position;
-        node.size = xfrm.size;
-      } else if (positionLooksDefault) {
-        node.position = xfrm.position;
-      }
-    }
-
-    if (
-      "textBody" in node &&
-      node.textBody &&
-      !node.textBody.layoutBodyProperties
-    ) {
-      const masterBodyPr = getPhBodyPr(masterMatch.node);
-      if (masterBodyPr) {
-        node.textBody.layoutBodyProperties = masterBodyPr;
-      }
-    }
-  }
-}
-
-function resolveNodesPlaceholders(
-  nodes: SlideNode[],
-  layout: LayoutData | undefined,
-  master: MasterData | undefined,
-): void {
-  for (const node of nodes) {
-    resolveNodePlaceholderInheritance(node, layout, master);
-  }
+  inheritPlaceholderType(node.placeholder, masterMatch.node);
+  if (!hasLayoutXfrm) tryInheritXfrm(node, masterMatch, options);
+  if (textBody) textBody.layoutBodyProperties ??= getPhBodyPr(masterMatch.node);
 }

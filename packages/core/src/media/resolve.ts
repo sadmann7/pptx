@@ -1,3 +1,5 @@
+import { decodeZipPath, stripUriSuffix } from "../ooxml/rel";
+
 export interface ResolvedMedia {
   mediaPath: string;
   data: Uint8Array;
@@ -37,11 +39,6 @@ export function getMimeType(path: string): string {
   return mimeMap[ext] || "application/octet-stream";
 }
 
-function stripUriSuffix(target: string): string {
-  const suffixIndex = target.search(/[?#]/);
-  return suffixIndex >= 0 ? target.slice(0, suffixIndex) : target;
-}
-
 function normalizePathSegments(path: string): string[] {
   const normalized: string[] = [];
   for (const part of path.replace(/\\/g, "/").split("/")) {
@@ -55,14 +52,6 @@ function normalizePathSegments(path: string): string[] {
   return normalized;
 }
 
-function decodeUriPathSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
-
 function mediaRelativePath(target: string): string {
   const parts = normalizePathSegments(stripUriSuffix(target));
   const mediaIndex = parts.lastIndexOf("media");
@@ -74,11 +63,7 @@ function mediaRelativePath(target: string): string {
 }
 
 export function resolveMediaPath(target: string): string {
-  const decodedPath = mediaRelativePath(target)
-    .split("/")
-    .map(decodeUriPathSegment)
-    .join("/");
-  return `ppt/media/${decodedPath}`;
+  return `ppt/media/${decodeZipPath(mediaRelativePath(target))}`;
 }
 
 // Rels targets are URI references, so `%20` normally means a space, but some

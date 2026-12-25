@@ -178,3 +178,21 @@ export function parseXml(xmlString: string): SafeXmlNode {
 
   return new SafeXmlNode(root);
 }
+
+export const XML_DECLARATION =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n';
+
+let sharedSerializer: XMLSerializer | undefined;
+
+export function serializeWithoutDeclaration(root: Element): string {
+  sharedSerializer ??= new XMLSerializer();
+  return sharedSerializer.serializeToString(root);
+}
+
+export function readXmlDeclaration(text: string): string {
+  return /^<\?xml.*?\?>\r?\n?/.exec(text)?.[0] ?? XML_DECLARATION;
+}
+
+export function serializePartText(root: Element, originalText: string): string {
+  return readXmlDeclaration(originalText) + serializeWithoutDeclaration(root);
+}

@@ -10,7 +10,7 @@ export function isExternalTargetMode(targetMode: string | undefined): boolean {
   return targetMode?.trim().toLowerCase() === "external";
 }
 
-function stripUriSuffix(target: string): string {
+export function stripUriSuffix(target: string): string {
   const suffixIndex = target.search(/[?#]/);
   return suffixIndex >= 0 ? target.slice(0, suffixIndex) : target;
 }
@@ -21,6 +21,21 @@ function decodeUriPathSegment(segment: string): string {
   } catch {
     return segment;
   }
+}
+
+// Model paths like slide ids and rel targets may be percent-decoded while zip
+// entry paths keep the original encoding.
+export function decodeZipPath(path: string): string {
+  return path.split("/").map(decodeUriPathSegment).join("/");
+}
+
+export function containingDir(partPath: string): string {
+  return partPath.slice(0, Math.max(0, partPath.lastIndexOf("/")));
+}
+
+export function relsPathFor(partPath: string): string {
+  const fileName = partPath.slice(partPath.lastIndexOf("/") + 1);
+  return `${containingDir(partPath)}/_rels/${fileName}.rels`;
 }
 
 export function parseRels(xmlString: string): Map<string, RelEntry> {
@@ -51,12 +66,7 @@ export function resolveRelTarget(basePath: string, target: string): string {
 
   // Absolute targets are package-root relative.
   if (targetPath.startsWith("/")) {
-    return targetPath
-      .slice(1)
-      .replace(/\\/g, "/")
-      .split("/")
-      .map(decodeUriPathSegment)
-      .join("/");
+    return decodeZipPath(targetPath.slice(1).replace(/\\/g, "/"));
   }
 
   const baseParts = basePath.replace(/\\/g, "/").split("/").filter(Boolean);

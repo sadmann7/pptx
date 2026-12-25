@@ -25,10 +25,6 @@ export interface LayoutData {
   showMasterSp: boolean;
 }
 
-function parseDefaultTrueBoolAttr(value: string | undefined): boolean {
-  return parseOoxmlBool(value, true);
-}
-
 function isPlaceholder(node: SafeXmlNode): boolean {
   for (const wrapper of [
     "nvSpPr",
@@ -100,7 +96,7 @@ function getGroupXfrmInEmu(grpSp: SafeXmlNode): {
   };
 }
 
-function extractPlaceholdersRecursive(
+export function extractPlaceholders(
   spTree: SafeXmlNode,
   groupTransform: {
     offX: number;
@@ -126,10 +122,10 @@ function extractPlaceholdersRecursive(
               scaleY: groupTransform.scaleY * scaleY,
             }
           : { offX: baseOffX, offY: baseOffY, scaleX, scaleY };
-        const nested = extractPlaceholdersRecursive(child, nextTransform);
+        const nested = extractPlaceholders(child, nextTransform);
         out.push(...nested);
       } else {
-        out.push(...extractPlaceholdersRecursive(child, groupTransform));
+        out.push(...extractPlaceholders(child, groupTransform));
       }
       continue;
     }
@@ -164,7 +160,7 @@ function extractPlaceholdersRecursive(
   return out;
 }
 
-function parseAllAttributes(node: SafeXmlNode): Map<string, string> {
+export function parseAllAttributes(node: SafeXmlNode): Map<string, string> {
   const result = new Map<string, string>();
   const element = node.element;
   if (!element) return result;
@@ -193,9 +189,9 @@ export function parseLayout(root: SafeXmlNode): LayoutData {
     }
   }
 
-  const placeholders = extractPlaceholdersRecursive(spTree, null);
+  const placeholders = extractPlaceholders(spTree, null);
 
-  const showMasterSp = parseDefaultTrueBoolAttr(root.attr("showMasterSp"));
+  const showMasterSp = parseOoxmlBool(root.attr("showMasterSp"), true);
 
   return {
     name: cSld.attr("name") || undefined,

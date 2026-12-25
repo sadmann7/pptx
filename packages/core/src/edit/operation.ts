@@ -18,7 +18,7 @@ import {
 } from "../model/layout-slide";
 import type { MasterData } from "../model/master";
 import type { BaseNodeData, NodePosition, NodeSize } from "../model/nodes/base";
-import { parseBaseProps } from "../model/nodes/base";
+import { parseBaseProps, SHAPE_NAMES } from "../model/nodes/base";
 import type { GroupNodeData } from "../model/nodes/group";
 import { parseGroupNode } from "../model/nodes/group";
 import {
@@ -36,6 +36,7 @@ import type {
 import { parseParagraph } from "../model/nodes/shape";
 import type { TableNodeData } from "../model/nodes/table";
 import {
+  getSlideTemplates,
   materializeSlide,
   normalizePlaceholderType,
   PresentationData,
@@ -47,13 +48,20 @@ import { parseSlide, SlideData, SlideNode } from "../model/slide";
 import { parseOoxmlBool } from "../ooxml/boolean";
 import type { PptxPackage } from "../ooxml/package";
 import {
+  containingDir,
   isExternalTargetMode,
   parseRels,
   RelEntry,
+  relsPathFor,
   resolveRelTarget,
 } from "../ooxml/rel";
 import { degToAngle, emuToPx, pxToEmu } from "../ooxml/unit";
-import { parseXml, SafeXmlNode } from "../ooxml/xml";
+import {
+  parseXml,
+  SafeXmlNode,
+  serializePartText,
+  XML_DECLARATION,
+} from "../ooxml/xml";
 import type { ParagraphStyleScope } from "../renderer/paragraph-style";
 import {
   mergeInheritedParagraphStyle,
@@ -65,13 +73,13 @@ import {
   bakeGroupFill,
   contentsOf,
   createGroup,
+  FILL_NAMES,
   fitGroup,
   framesIn,
   getGroupFill,
   getIsLocked,
   getUnionBounds,
   propertiesOf,
-  SHAPE_NAMES,
   shapesIn,
   undoAll,
   writeFrame,
@@ -98,17 +106,18 @@ import {
   rewriteBodyProperties,
   VERTICAL_ALIGN_TO_OOXML,
 } from "./text-box-style";
+import type { ElementBuilder } from "./xml-mutation";
 import {
   A_NS,
   childNamed,
   CT_NS,
+  elementBuilder,
   firstChildIn,
   insertChild,
   P_NS,
   R_NS,
   RELS_NS,
   removeChild,
-  serializePartText,
   setOrRemoveAttr,
   XMLNS_NS,
 } from "./xml-mutation";
@@ -795,7 +804,7 @@ async function applyBatch(
 const PRESENTATION_PATH = "ppt/presentation.xml";
 const PRESENTATION_RELS_PATH = "ppt/_rels/presentation.xml.rels";
 const CONTENT_TYPES_PATH = "[Content_Types].xml";
-const EMPTY_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<Relationships xmlns="${RELS_NS}"/>`;
+const EMPTY_RELS = `${XML_DECLARATION}<Relationships xmlns="${RELS_NS}"/>`;
 const SLIDE_REL_TYPE =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
 const SLIDE_CONTENT_TYPE =
@@ -1004,6 +1013,20 @@ function applySetTextRun(
   };
 }
 
+function copyRunProperties(
+  source: Element,
+  name: "a:rPr" | "a:endParaRPr",
+): Element {
+  const copy = source.ownerDocument.createElementNS(A_NS, name);
+  for (const attr of source.attributes) {
+    if (!attr.name.startsWith("xmlns"))
+      copy.setAttribute(attr.name, attr.value);
+  }
+  for (const child of source.childNodes)
+    copy.appendChild(child.cloneNode(true));
+  return copy;
+}
+
 // `getElementsByTagNameNS` namespace matching is unreliable in some DOM
 // implementations; happy-dom misses the paragraphs entirely.
 function childParagraphs(txBodyElement: Element): Element[] {
@@ -1090,16 +1113,7 @@ function applySetTextBody(
     function endParaRPrAsRPr(srcParaIdx: number): Element | null {
       if (srcParaIdx < 0 || srcParaIdx >= origParagraphs.length) return null;
       const src = origParagraphs[srcParaIdx].endParaRPr?.element;
-      if (!src) return null;
-      const rPr = doc.createElementNS(A_NS, "a:rPr");
-      for (const attr of Array.from(src.attributes)) {
-        if (attr.name.startsWith("xmlns")) continue;
-        rPr.setAttribute(attr.name, attr.value);
-      }
-      for (const child of Array.from(src.childNodes)) {
-        rPr.appendChild(child.cloneNode(true));
-      }
-      return rPr;
+      return src ? copyRunProperties(src, "a:rPr") : null;
     }
 
     // A line feed inside `a:t` shows as a space, and Office copies soft breaks as
@@ -1131,30 +1145,21 @@ function applySetTextBody(
         childNamed(rPrElement, "hlinkClick")?.remove();
       }
 
-      if (opRun.text === "\n") {
-        const brElement = doc.createElementNS(A_NS, "a:br");
-        if (rPrElement) brElement.appendChild(rPrElement.cloneNode(true));
-        paragraphElement.appendChild(brElement);
-        runs.push({
-          text: "\n",
-          properties: rPrElement
-            ? new SafeXmlNode(brElement.getElementsByTagNameNS(A_NS, "rPr")[0])
-            : undefined,
-        });
-      } else {
-        const rElement = doc.createElementNS(A_NS, "a:r");
-        if (rPrElement) rElement.appendChild(rPrElement.cloneNode(true));
+      const isBreak = opRun.text === "\n";
+      const runElement = doc.createElementNS(A_NS, isBreak ? "a:br" : "a:r");
+      if (rPrElement) runElement.appendChild(rPrElement.cloneNode(true));
+      if (!isBreak) {
         const tElement = doc.createElementNS(A_NS, "a:t");
         tElement.textContent = opRun.text;
-        rElement.appendChild(tElement);
-        paragraphElement.appendChild(rElement);
-        runs.push({
-          text: opRun.text,
-          properties: rPrElement
-            ? new SafeXmlNode(rElement.getElementsByTagNameNS(A_NS, "rPr")[0])
-            : undefined,
-        });
+        runElement.appendChild(tElement);
       }
+      paragraphElement.appendChild(runElement);
+      runs.push({
+        text: opRun.text,
+        properties: rPrElement
+          ? new SafeXmlNode(runElement.getElementsByTagNameNS(A_NS, "rPr")[0])
+          : undefined,
+      });
     }
 
     if (endParaRPrNode?.element) {
@@ -1211,26 +1216,15 @@ function getOrCreateXfrm(shape: Element, label: string): XfrmHandle {
     ? childNamed(shape, "graphic")
     : container.firstElementChild;
 
-  let xfrmElement: Element | null = null;
-  for (const child of container.children) {
-    if (child.localName === "xfrm") {
-      xfrmElement = child;
-      break;
-    }
-  }
-
+  let xfrmElement = childNamed(container, "xfrm");
   const created = xfrmElement === null;
   if (!xfrmElement) {
     xfrmElement = doc.createElementNS(xfrmNs, xfrmQualified);
     insertChild(container, xfrmElement, insertRef);
   }
 
-  let offElement: Element | null = null;
-  let extElement: Element | null = null;
-  for (const child of xfrmElement.children) {
-    if (child.localName === "off") offElement = child;
-    else if (child.localName === "ext") extElement = child;
-  }
+  let offElement = childNamed(xfrmElement, "off");
+  let extElement = childNamed(xfrmElement, "ext");
   if (!offElement) {
     offElement = doc.createElementNS(A_NS, "a:off");
     insertChild(xfrmElement, offElement, xfrmElement.firstElementChild);
@@ -1310,7 +1304,7 @@ function getIsDrawingSharedAtOtherSize(
   { w, h }: NodeSize,
 ): boolean {
   return pres.slides.some((slide) => {
-    const partDir = slide.id.slice(0, slide.id.lastIndexOf("/"));
+    const partDir = containingDir(slide.id);
     const isLinked = [...slide.rels.values()].some(
       ({ target }) => resolveRelTarget(partDir, target) === path,
     );
@@ -1360,15 +1354,11 @@ function getSizedDrawing(
   if (getIsDrawingSharedAtOtherSize(pres, drawing.path, node.childExtent))
     return null;
 
-  const create = (name: string, attrs: Record<string, number>) => {
-    const element = root.ownerDocument.createElementNS(A_NS, name);
-    for (const [key, value] of Object.entries(attrs))
-      element.setAttribute(key, String(value));
-    return element;
-  };
+  const create = elementBuilder(root.ownerDocument);
   const extent = { cx: pxToEmu(w), cy: pxToEmu(h) };
-  const xfrm = create("a:xfrm", {});
-  xfrm.append(
+  const xfrm = create(
+    "a:xfrm",
+    {},
     create("a:off", { x: 0, y: 0 }),
     create("a:ext", extent),
     create("a:chOff", { x: 0, y: 0 }),
@@ -1556,23 +1546,16 @@ function applySetNodeTransform(
   };
 }
 
-const FILL_LOCAL_NAMES = [
-  "solidFill",
-  "gradFill",
-  "blipFill",
-  "pattFill",
-  "grpFill",
-  "noFill",
-];
-// spPr children that come after the fill in the schema sequence.
-const AFTER_FILL_LOCAL_NAMES = new Set([
-  "ln",
+// spPr children that come after `a:ln` in the schema sequence.
+const AFTER_LINE_LOCAL_NAMES = new Set([
   "effectLst",
   "effectDag",
   "scene3d",
   "sp3d",
   "extLst",
 ]);
+// spPr children that come after the fill in the schema sequence.
+const AFTER_FILL_LOCAL_NAMES = new Set(["ln", ...AFTER_LINE_LOCAL_NAMES]);
 
 function applySetSolidFill(
   pres: PresentationData,
@@ -1595,62 +1578,31 @@ function applySetSolidFill(
     node.source.child("spPr"),
     `spPr of node "${node.id}"`,
   );
-  const doc = spPrElement.ownerDocument;
+  const oldFill = firstChildIn(spPrElement, FILL_NAMES);
+  const insertRef = oldFill
+    ? oldFill.nextElementSibling
+    : firstChildIn(spPrElement, AFTER_FILL_LOCAL_NAMES);
+  if (oldFill) removeChild(oldFill);
 
-  let oldFillElement: Element | null = null;
-  for (const child of spPrElement.children) {
-    if (FILL_LOCAL_NAMES.includes(child.localName)) {
-      oldFillElement = child;
-      break;
-    }
-  }
-
-  let insertRef: Element | null = null;
-  if (oldFillElement) {
-    insertRef = oldFillElement.nextElementSibling;
-    removeChild(oldFillElement);
-  } else {
-    for (const child of spPrElement.children) {
-      if (AFTER_FILL_LOCAL_NAMES.has(child.localName)) {
-        insertRef = child;
-        break;
-      }
-    }
-  }
-
-  const solidFillElement = doc.createElementNS(A_NS, "a:solidFill");
-  const srgbElement = doc.createElementNS(A_NS, "a:srgbClr");
-  srgbElement.setAttribute("val", color);
-  solidFillElement.appendChild(srgbElement);
-  insertChild(spPrElement, solidFillElement, insertRef);
+  const newFill = solidFillElement(spPrElement.ownerDocument, color);
+  insertChild(spPrElement, newFill, insertRef);
 
   const prevFill = shape.fill;
-  shape.fill = new SafeXmlNode(solidFillElement);
+  shape.fill = new SafeXmlNode(newFill);
   sourcePackage.markDirty(slide.id);
 
   return {
     affectedSlideIds: [slide.id],
     undo: () => {
-      const ref = solidFillElement.nextElementSibling;
-      removeChild(solidFillElement);
-      if (oldFillElement) {
-        insertChild(spPrElement, oldFillElement, ref);
-      }
+      const ref = newFill.nextElementSibling;
+      removeChild(newFill);
+      if (oldFill) insertChild(spPrElement, oldFill, ref);
       shape.fill = prevFill;
       sourcePackage.markDirty(slide.id);
     },
   };
 }
 
-// EG_FillProperties.
-const RPR_FILL_LOCAL_NAMES = new Set([
-  "noFill",
-  "solidFill",
-  "gradFill",
-  "blipFill",
-  "pattFill",
-  "grpFill",
-]);
 // rPr children that come after `a:hlinkClick` in the schema sequence.
 const RPR_AFTER_LINK_LOCAL_NAMES = new Set(["hlinkMouseOver", "rtl", "extLst"]);
 // rPr children that come after `a:latin` in the schema sequence.
@@ -1689,6 +1641,14 @@ function parseHexColor(value: string): string {
     );
   }
   return match[1].toUpperCase();
+}
+
+function solidFillElement(doc: Document, color: string): Element {
+  const solidFill = doc.createElementNS(A_NS, "a:solidFill");
+  const srgb = doc.createElementNS(A_NS, "a:srgbClr");
+  srgb.setAttribute("val", parseHexColor(color));
+  solidFill.appendChild(srgb);
+  return solidFill;
 }
 
 function runText(run: Element): string {
@@ -1757,15 +1717,11 @@ function applyCharacterStyle(rPr: Element, style: RunStyle): void {
 
   if (style.color !== undefined) {
     for (const child of Array.from(rPr.children)) {
-      if (RPR_FILL_LOCAL_NAMES.has(child.localName)) child.remove();
+      if (FILL_NAMES.has(child.localName)) child.remove();
     }
     if (style.color !== null) {
-      const solidFill = doc.createElementNS(A_NS, "a:solidFill");
-      const srgb = doc.createElementNS(A_NS, "a:srgbClr");
-      srgb.setAttribute("val", parseHexColor(style.color));
-      solidFill.appendChild(srgb);
       rPr.insertBefore(
-        solidFill,
+        solidFillElement(doc, style.color),
         firstChildIn(rPr, RPR_AFTER_FILL_LOCAL_NAMES),
       );
     }
@@ -2049,12 +2005,8 @@ function getParagraphStyleScope(
   pres: PresentationData,
   slide: SlideData,
 ): ParagraphStyleScope {
-  const layoutPath = pres.slideToLayout.get(slide.index) || slide.layoutIndex;
-  return {
-    presentation: pres,
-    layout: pres.layouts.get(layoutPath),
-    master: pres.masters.get(pres.layoutToMaster.get(layoutPath) ?? ""),
-  };
+  const { layout, master } = getSlideTemplates(pres, slide);
+  return { presentation: pres, layout, master };
 }
 
 function applySetParagraphStyle(
@@ -2937,7 +2889,7 @@ async function copyRelationship(
       source,
       ctRoot,
       nested,
-      path.slice(0, path.lastIndexOf("/")),
+      containingDir(path),
       parts,
     );
     if (!copied) return undefined;
@@ -3307,9 +3259,7 @@ async function applyPasteNodes(
   if (partPaths.size > 0)
     await addParts(pres, op.clipboard, partPaths, newIds, partChanges);
 
-  const extLst =
-    Array.from(spTree.children).find((child) => child.localName === "extLst") ??
-    null;
+  const extLst = childNamed(spTree, "extLst");
   let nextId = nextShapeId(spTree);
   const pasted: { element: Element; node: SlideNode }[] = [];
   for (const xml of op.clipboard.nodes) {
@@ -3365,41 +3315,17 @@ async function applyPasteNodes(
 // One line of 18pt text, plus the default insets.
 const TEXT_BOX_HEIGHT = 40;
 
-type ElementBuilder = (
-  qualifiedName: string,
-  attrs?: Record<string, string>,
-  ...children: Node[]
-) => Element;
-
-function elementBuilder(doc: Document): ElementBuilder {
-  return (qualifiedName, attrs = {}, ...children) => {
-    const element = doc.createElementNS(
-      qualifiedName.startsWith("a:") ? A_NS : P_NS,
-      qualifiedName,
-    );
-    for (const [attr, value] of Object.entries(attrs))
-      element.setAttribute(attr, value);
-    for (const child of children) element.appendChild(child);
-    return element;
-  };
-}
-
 function xfrm(
   element: ElementBuilder,
+  name: "a:xfrm" | "p:xfrm",
   position: NodePosition,
   size: NodeSize,
 ): Element {
   return element(
-    "a:xfrm",
+    name,
     {},
-    element("a:off", {
-      x: String(pxToEmu(position.x)),
-      y: String(pxToEmu(position.y)),
-    }),
-    element("a:ext", {
-      cx: String(pxToEmu(size.w)),
-      cy: String(pxToEmu(size.h)),
-    }),
+    element("a:off", { x: pxToEmu(position.x), y: pxToEmu(position.y) }),
+    element("a:ext", { cx: pxToEmu(size.w), cy: pxToEmu(size.h) }),
   );
 }
 
@@ -3414,10 +3340,8 @@ function insertNewShape(
   const spTree = requireSpTree(pres, slide);
 
   const sp = build(elementBuilder(spTree.ownerDocument), nextShapeId(spTree));
-  const extLst = Array.from(spTree.children).find(
-    (child) => child.localName === "extLst",
-  );
-  insertChild(spTree, sp, extLst ?? null);
+  // extLst, when present, has to stay the last child of spTree.
+  insertChild(spTree, sp, childNamed(spTree, "extLst"));
   const node = parseAddedNode(pres, slide, sp);
   slide.nodes.push(node);
   sourcePackage.markDirty(slide.id);
@@ -3465,14 +3389,14 @@ function applyAddTextBox(
       element(
         "p:nvSpPr",
         {},
-        element("p:cNvPr", { id: String(id), name: `TextBox ${id - 1}` }),
+        element("p:cNvPr", { id, name: `TextBox ${id - 1}` }),
         element("p:cNvSpPr", { txBox: "1" }),
         element("p:nvPr"),
       ),
       element(
         "p:spPr",
         {},
-        xfrm(element, position, size),
+        xfrm(element, "a:xfrm", position, size),
         element("a:prstGeom", { prst: "rect" }, element("a:avLst")),
         element("a:noFill"),
       ),
@@ -3513,14 +3437,14 @@ function applyAddShape(
       element(
         "p:nvSpPr",
         {},
-        element("p:cNvPr", { id: String(id), name: `${name} ${id - 1}` }),
+        element("p:cNvPr", { id, name: `${name} ${id - 1}` }),
         element("p:cNvSpPr"),
         element("p:nvPr"),
       ),
       element(
         "p:spPr",
         {},
-        xfrm(element, position, size),
+        xfrm(element, "a:xfrm", position, size),
         element("a:prstGeom", { prst: op.geometry }, element("a:avLst")),
       ),
       element(
@@ -3614,7 +3538,7 @@ function applyAddTable(
       element(
         "p:nvGraphicFramePr",
         {},
-        element("p:cNvPr", { id: String(id), name: `Table ${id - 1}` }),
+        element("p:cNvPr", { id, name: `Table ${id - 1}` }),
         element(
           "p:cNvGraphicFramePr",
           {},
@@ -3622,18 +3546,7 @@ function applyAddTable(
         ),
         element("p:nvPr"),
       ),
-      element(
-        "p:xfrm",
-        {},
-        element("a:off", {
-          x: String(pxToEmu(position.x)),
-          y: String(pxToEmu(position.y)),
-        }),
-        element("a:ext", {
-          cx: String(pxToEmu(size.w)),
-          cy: String(pxToEmu(size.h)),
-        }),
-      ),
+      xfrm(element, "p:xfrm", position, size),
       element(
         "a:graphic",
         {},
@@ -3766,16 +3679,11 @@ function clearCellText(tc: Element): void {
   const firstRun = first ? firstChildIn(first, RUN_LOCAL_NAMES) : null;
   const marks = first ? childNamed(first, "endParaRPr") : null;
   const source = marks ?? (firstRun ? childNamed(firstRun, "rPr") : null);
-  const endParaRPr = doc.createElementNS(A_NS, "a:endParaRPr");
-  if (source) {
-    for (const attr of Array.from(source.attributes)) {
-      if (!attr.name.startsWith("xmlns"))
-        endParaRPr.setAttribute(attr.name, attr.value);
-    }
-    for (const child of Array.from(source.childNodes))
-      endParaRPr.appendChild(child.cloneNode(true));
-  }
-  paragraph.appendChild(endParaRPr);
+  paragraph.appendChild(
+    source
+      ? copyRunProperties(source, "a:endParaRPr")
+      : doc.createElementNS(A_NS, "a:endParaRPr"),
+  );
   for (const old of paragraphs) old.remove();
   txBody.appendChild(paragraph);
 }
@@ -3820,6 +3728,19 @@ function passMergeOn(
   }
   const acrossSpan = tc.getAttribute(across);
   if (acrossSpan !== null) next.setAttribute(across, acrossSpan);
+}
+
+function resizeMerge(
+  cellsBefore: (Element | undefined)[],
+  flag: "hMerge" | "vMerge",
+  change: number,
+): void {
+  const origin = [...cellsBefore]
+    .reverse()
+    .find((cell) => cell && !getIsMergeFlag(cell, flag));
+  const span = flag === "vMerge" ? "rowSpan" : "gridSpan";
+  if (origin?.hasAttribute(span))
+    setSpan(origin, span, spanOf(origin, span) + change);
 }
 
 function checkIndex(index: number, max: number, what: string): void {
@@ -3925,14 +3846,6 @@ function findTable(
 }
 
 const TCPR_LINES = ["lnL", "lnR", "lnT", "lnB"] as const;
-const TCPR_FILLS = new Set([
-  "noFill",
-  "solidFill",
-  "gradFill",
-  "blipFill",
-  "pattFill",
-  "grpFill",
-]);
 const TCPR_AFTER_FILL = new Set(["headers", "extLst"]);
 const OPPOSITE_LINE = {
   lnL: "lnR",
@@ -3947,14 +3860,6 @@ function ensureCellProperties(tc: Element): Element {
   const tcPr = tc.ownerDocument.createElementNS(A_NS, "a:tcPr");
   tc.insertBefore(tcPr, firstChildIn(tc, new Set(["extLst"])));
   return tcPr;
-}
-
-function solidFillElement(doc: Document, color: string): Element {
-  const solidFill = doc.createElementNS(A_NS, "a:solidFill");
-  const srgb = doc.createElementNS(A_NS, "a:srgbClr");
-  srgb.setAttribute("val", parseHexColor(color));
-  solidFill.appendChild(srgb);
-  return solidFill;
 }
 
 function setCellLine(
@@ -4014,7 +3919,7 @@ function applySetTableCellStyle(
         const tcPr = ensureCellProperties(tc);
         if (fill !== undefined) {
           for (const child of Array.from(tcPr.children)) {
-            if (TCPR_FILLS.has(child.localName)) child.remove();
+            if (FILL_NAMES.has(child.localName)) child.remove();
           }
           tcPr.insertBefore(
             fill === null
@@ -4175,13 +4080,10 @@ function applyInsertTableRow(
       const displaced = below ? rowCells(below)[column] : undefined;
       if (displaced !== undefined && getIsMergeFlag(displaced, "vMerge")) {
         joinMerge(blank, displaced);
-        const origin = rows
+        const above = rows
           .slice(0, op.index)
-          .reverse()
-          .map((row) => rowCells(row)[column])
-          .find((cell) => cell && !getIsMergeFlag(cell, "vMerge"));
-        if (origin?.hasAttribute("rowSpan"))
-          setSpan(origin, "rowSpan", spanOf(origin, "rowSpan") + 1);
+          .map((row) => rowCells(row)[column]);
+        resizeMerge(above, "vMerge", 1);
       } else if (getIsMergeFlag(tc, "hMerge")) {
         blank.setAttribute("hMerge", "1");
       } else {
@@ -4216,13 +4118,10 @@ function applyDeleteTableRow(
         const below = rows[op.index + 1];
         passMergeOn(tc, below && rowCells(below)[column], "vMerge");
       } else {
-        const origin = rows
+        const above = rows
           .slice(0, op.index)
-          .reverse()
-          .map((row) => rowCells(row)[column])
-          .find((cell) => cell && !getIsMergeFlag(cell, "vMerge"));
-        if (origin?.hasAttribute("rowSpan"))
-          setSpan(origin, "rowSpan", spanOf(origin, "rowSpan") - 1);
+          .map((row) => rowCells(row)[column]);
+        resizeMerge(above, "vMerge", -1);
       }
     });
     tr.remove();
@@ -4248,12 +4147,7 @@ function applyInsertTableColumn(
       if (displaced !== undefined && getIsMergeFlag(displaced, "hMerge")) {
         joinMerge(blank, displaced);
         blank.removeAttribute("gridSpan");
-        const origin = cells
-          .slice(0, op.index)
-          .reverse()
-          .find((cell) => !getIsMergeFlag(cell, "hMerge"));
-        if (origin?.hasAttribute("gridSpan"))
-          setSpan(origin, "gridSpan", spanOf(origin, "gridSpan") + 1);
+        resizeMerge(cells.slice(0, op.index), "hMerge", 1);
       }
       tr.insertBefore(
         blank,
@@ -4279,27 +4173,13 @@ function applyDeleteTableColumn(
       if (!getIsMergeFlag(tc, "hMerge")) {
         passMergeOn(tc, cells[op.index + 1], "hMerge");
       } else {
-        const origin = cells
-          .slice(0, op.index)
-          .reverse()
-          .find((cell) => !getIsMergeFlag(cell, "hMerge"));
-        if (origin?.hasAttribute("gridSpan"))
-          setSpan(origin, "gridSpan", spanOf(origin, "gridSpan") - 1);
+        resizeMerge(cells.slice(0, op.index), "hMerge", -1);
       }
       tc.remove();
     }
     columns[op.index].remove();
   });
 }
-
-// spPr children that come after `a:ln` in the schema sequence.
-const AFTER_LINE_LOCAL_NAMES = new Set([
-  "effectLst",
-  "effectDag",
-  "scene3d",
-  "sp3d",
-  "extLst",
-]);
 
 function applySetOutline(
   pres: PresentationData,
@@ -4334,17 +4214,13 @@ function applySetOutline(
   if (color !== undefined) {
     // The fill is the first child of a:ln.
     for (const child of Array.from(line.children)) {
-      if (RPR_FILL_LOCAL_NAMES.has(child.localName)) child.remove();
+      if (FILL_NAMES.has(child.localName)) child.remove();
     }
-    const fill = spPr.ownerDocument.createElementNS(
-      A_NS,
-      color === null ? "a:noFill" : "a:solidFill",
-    );
-    if (color !== null) {
-      const srgb = spPr.ownerDocument.createElementNS(A_NS, "a:srgbClr");
-      srgb.setAttribute("val", color);
-      fill.appendChild(srgb);
-    }
+    const doc = spPr.ownerDocument;
+    const fill =
+      color === null
+        ? doc.createElementNS(A_NS, "a:noFill")
+        : solidFillElement(doc, color);
     line.insertBefore(fill, line.firstElementChild);
   }
 
@@ -4371,15 +4247,15 @@ async function applyAddImage(
   pres: PresentationData,
   op: AddImageOperation,
 ): Promise<EditResult> {
-  const sourcePackage = requirePkg(pres);
+  requirePkg(pres);
   const extension = IMAGE_EXTENSIONS[op.contentType];
   if (!extension) {
     throw new Error(`applyEdit: unsupported image type "${op.contentType}".`);
   }
   const slide = findSlide(pres, op.slideId);
   materializeSlide(pres, slide);
-  const spTree = requireSpTree(pres, slide);
-  const doc = spTree.ownerDocument;
+  // Fails before any part is added.
+  requireSpTree(pres, slide);
 
   let size = op.size;
   if (!size) {
@@ -4394,92 +4270,51 @@ async function applyAddImage(
     );
     size = { w: natural.w * scale, h: natural.h * scale };
   }
-  const position = op.position ?? {
-    x: (pres.width - size.w) / 2,
-    y: (pres.height - size.h) / 2,
-  };
+  const position = op.position ?? centered(pres, size);
 
   const media = await addMediaPart(pres, extension, op.contentType, op.data);
   const rels = await addSlideRels(pres, slide, [
     { type: IMAGE_REL_TYPE, target: media.target },
   ]);
-  const [rId] = rels.ids;
-
-  const id = nextShapeId(spTree);
-  const name = op.name ?? `Picture ${id - 1}`;
-  const createElement = (
-    qualifiedName: string,
-    attrs: Record<string, string> = {},
-    ...children: Node[]
-  ) => {
-    const element = doc.createElementNS(
-      qualifiedName.startsWith("a:") ? A_NS : P_NS,
-      qualifiedName,
+  const result = insertNewShape(pres, op.slideId, (element, id) => {
+    const name = op.name ?? `Picture ${id - 1}`;
+    const blip = element("a:blip");
+    blip.setAttributeNS(R_NS, "r:embed", rels.ids[0]);
+    return element(
+      "p:pic",
+      {},
+      element(
+        "p:nvPicPr",
+        {},
+        element("p:cNvPr", { id, name, descr: name }),
+        element(
+          "p:cNvPicPr",
+          {},
+          element("a:picLocks", { noChangeAspect: "1" }),
+        ),
+        element("p:nvPr"),
+      ),
+      element(
+        "p:blipFill",
+        {},
+        blip,
+        element("a:stretch", {}, element("a:fillRect")),
+      ),
+      element(
+        "p:spPr",
+        {},
+        xfrm(element, "a:xfrm", position, size),
+        element("a:prstGeom", { prst: "rect" }, element("a:avLst")),
+      ),
     );
-    for (const [attr, value] of Object.entries(attrs))
-      element.setAttribute(attr, value);
-    for (const child of children) element.appendChild(child);
-    return element;
-  };
-  const blip = createElement("a:blip");
-  blip.setAttributeNS(R_NS, "r:embed", rId);
-  const pic = createElement(
-    "p:pic",
-    {},
-    createElement(
-      "p:nvPicPr",
-      {},
-      createElement("p:cNvPr", { id: String(id), name, descr: name }),
-      createElement(
-        "p:cNvPicPr",
-        {},
-        createElement("a:picLocks", { noChangeAspect: "1" }),
-      ),
-      createElement("p:nvPr"),
-    ),
-    createElement(
-      "p:blipFill",
-      {},
-      blip,
-      createElement("a:stretch", {}, createElement("a:fillRect")),
-    ),
-    createElement(
-      "p:spPr",
-      {},
-      createElement(
-        "a:xfrm",
-        {},
-        createElement("a:off", {
-          x: String(pxToEmu(position.x)),
-          y: String(pxToEmu(position.y)),
-        }),
-        createElement("a:ext", {
-          cx: String(pxToEmu(size.w)),
-          cy: String(pxToEmu(size.h)),
-        }),
-      ),
-      createElement("a:prstGeom", { prst: "rect" }, createElement("a:avLst")),
-    ),
-  );
-  // extLst, when present, has to stay the last child of spTree.
-  const extLst = Array.from(spTree.children).find(
-    (child) => child.localName === "extLst",
-  );
-  insertChild(spTree, pic, extLst ?? null);
-
-  const picNode = parseAddedNode(pres, slide, pic);
-  slide.nodes.push(picNode);
-  sourcePackage.markDirty(slide.id);
+  });
 
   return {
-    affectedSlideIds: [slide.id],
-    createdNodeIds: [picNode.id],
+    ...result,
     undo: () => {
-      removeChild(pic);
-      slide.nodes.splice(slide.nodes.indexOf(picNode), 1);
+      result.undo();
       rels.undo();
       media.undo();
-      sourcePackage.markDirty(slide.id);
     },
   };
 }
@@ -4540,13 +4375,6 @@ function sldIdElements(ctx: SlideListContext): Element[] {
   return ctx.lstNode
     .children("sldId")
     .map((n) => requireElement(n, "sldId element"));
-}
-
-function relsPathFor(partPath: string): string {
-  const idx = partPath.lastIndexOf("/");
-  const dir = idx >= 0 ? partPath.slice(0, idx) : "";
-  const name = partPath.slice(idx + 1);
-  return `${dir}/_rels/${name}.rels`;
 }
 
 async function applyMoveSlide(
@@ -4781,7 +4609,7 @@ async function applyAddSlide(
   // Slides live in ppt/slides/, so the layout target is relative to it.
   const layoutTarget = `../${layoutId.replace(/^ppt\//, "")}`;
   const slideRelsText =
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n' +
+    XML_DECLARATION +
     `<Relationships xmlns="${RELS_NS}">` +
     `<Relationship Id="rId1" Type="${SLIDE_LAYOUT_REL_TYPE}" Target="${layoutTarget}"/>` +
     "</Relationships>";
@@ -5145,11 +4973,7 @@ function applySetSlideBackground(
     const doc = cSldElement.ownerDocument;
     newBg = doc.createElementNS(P_NS, "p:bg");
     const bgPr = doc.createElementNS(P_NS, "p:bgPr");
-    const solidFill = doc.createElementNS(A_NS, "a:solidFill");
-    const srgb = doc.createElementNS(A_NS, "a:srgbClr");
-    srgb.setAttribute("val", color);
-    solidFill.appendChild(srgb);
-    bgPr.appendChild(solidFill);
+    bgPr.appendChild(solidFillElement(doc, color));
     bgPr.appendChild(doc.createElementNS(A_NS, "a:effectLst"));
     newBg.appendChild(bgPr);
   }
@@ -5184,7 +5008,7 @@ async function removeLinksToSlide(
   const slideIds: string[] = [];
   for (const slide of pres.slides) {
     if (slide === target) continue;
-    const dir = slide.id.slice(0, slide.id.lastIndexOf("/"));
+    const dir = containingDir(slide.id);
     const ids = [...slide.rels].flatMap(([id, rel]) =>
       rel.type === SLIDE_REL_TYPE &&
       !isExternalTargetMode(rel.targetMode) &&

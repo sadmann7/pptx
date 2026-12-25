@@ -31,10 +31,6 @@ export interface SlideData {
   placeholderInheritanceResolved?: boolean;
 }
 
-function parseDefaultTrueBoolAttr(value: string | undefined): boolean {
-  return parseOoxmlBool(value, true);
-}
-
 function findLayoutRel(rels: Map<string, RelEntry>): string {
   for (const [, entry] of rels) {
     if (entry.type.includes("slideLayout")) {
@@ -73,8 +69,8 @@ export function parseSlide(
 
   const layoutIndex = findLayoutRel(rels);
 
-  const showMasterSp = parseDefaultTrueBoolAttr(root.attr("showMasterSp"));
-  const hidden = !parseDefaultTrueBoolAttr(root.attr("show"));
+  const showMasterSp = parseOoxmlBool(root.attr("showMasterSp"), true);
+  const hidden = !parseOoxmlBool(root.attr("show"), true);
 
   return {
     id: slidePath,
