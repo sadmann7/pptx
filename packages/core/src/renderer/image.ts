@@ -1,5 +1,5 @@
 ﻿import { renderCustomGeometry } from "../geometry/custom";
-import { getPresetShapePath } from "../geometry/preset";
+import { getMultiPathPreset, getPresetShapePath } from "../geometry/preset";
 import { parseEmfContent } from "../media/emf";
 import { renderPdfToImage } from "../media/pdf";
 import {
@@ -9,6 +9,7 @@ import {
   resolveMediaPath,
 } from "../media/resolve";
 import { PictureNodeData } from "../model/nodes/picture";
+import { parseAdjustments } from "../model/nodes/shape";
 import { isExternalTargetMode, RelEntry } from "../ooxml/rel";
 import { emuToPx } from "../ooxml/unit";
 import { SafeXmlNode } from "../ooxml/xml";
@@ -57,7 +58,7 @@ export function renderImage(
   wrapper.style.width = `${node.size.w}px`;
   wrapper.style.height = `${node.size.h}px`;
   wrapper.style.overflow = "hidden";
-  const geometryClipPath = getPictureGeometryClipPath(node);
+  const geometryClipPath = getPictureGeometryClipPaths(node);
 
   const transforms: string[] = [];
   if (node.rotation !== 0) {
@@ -218,13 +219,13 @@ function renderImageUrl(
     .child("stretch")
     .child("fillRect");
   const fillRectBox = fillRect.exists() ? getFillRectBox(fillRect) : undefined;
-  const geometryClipPath = getPictureGeometryClipPath(node);
-  if (geometryClipPath) {
+  const geometryClipPaths = getPictureGeometryClipPaths(node);
+  if (geometryClipPaths) {
     const { svg, image } = renderClippedSvgImage(
       node,
       wrapper,
       url,
-      geometryClipPath,
+      geometryClipPaths,
       fillRectBox,
     );
     if (blipOpacity < 1) {
@@ -335,7 +336,9 @@ function applyImageFillRect(
   img.style.height = `${fillRect.height}%`;
 }
 
-function getPictureGeometryClipPath(node: PictureNodeData): string | undefined {
+function getPictureGeometryClipPaths(
+  node: PictureNodeData,
+): string[] | undefined {
   const sourceCustomGeometry = node.source.child("spPr").child("custGeom");
   const customGeometry =
     node.customGeometry ??
@@ -352,14 +355,20 @@ function getPictureGeometryClipPath(node: PictureNodeData): string | undefined {
       node.size.h,
       sourceExtentEmu,
     );
-    return d || undefined;
+    return d ? [d] : undefined;
   }
 
-  const sourcePreset = node.source.child("spPr").child("prstGeom").attr("prst");
-  const preset = node.presetGeometry ?? sourcePreset;
+  const prstGeom = node.source.child("spPr").child("prstGeom");
+  const preset = node.presetGeometry ?? prstGeom.attr("prst");
   if (!preset || preset === "rect") return undefined;
-  const d = getPresetShapePath(preset, node.size.w, node.size.h);
-  return d || undefined;
+  const adjustments = parseAdjustments(prstGeom.child("avLst"));
+  const { w, h } = node.size;
+  const filledPaths = getMultiPathPreset(preset, w, h, adjustments)
+    ?.filter((subPath) => subPath.fill !== "none")
+    .map((subPath) => subPath.d);
+  if (filledPaths?.length) return filledPaths;
+  const d = getPresetShapePath(preset, w, h, adjustments);
+  return d ? [d] : undefined;
 }
 
 function getClipTransform(node: PictureNodeData): string | undefined {
@@ -374,7 +383,7 @@ function renderClippedSvgImage(
   node: PictureNodeData,
   wrapper: HTMLElement,
   url: string,
-  clipPathD: string,
+  clipPaths: string[],
   fillRectBox?: FillRectBox,
 ): { svg: SVGSVGElement; image: SVGImageElement } {
   const svgNs = "http://www.w3.org/2000/svg";
@@ -390,13 +399,15 @@ function renderClippedSvgImage(
   const clipPath = document.createElementNS(svgNs, "clipPath");
   clipPath.setAttribute("id", clipId);
   clipPath.setAttribute("clipPathUnits", "userSpaceOnUse");
-  const path = document.createElementNS(svgNs, "path");
-  path.setAttribute("d", clipPathD);
   const clipTransform = getClipTransform(node);
-  if (clipTransform) {
-    path.setAttribute("transform", clipTransform);
+  for (const d of clipPaths) {
+    const path = document.createElementNS(svgNs, "path");
+    path.setAttribute("d", d);
+    if (clipTransform) {
+      path.setAttribute("transform", clipTransform);
+    }
+    clipPath.appendChild(path);
   }
-  clipPath.appendChild(path);
   defs.appendChild(clipPath);
   svg.appendChild(defs);
 
