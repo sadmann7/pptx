@@ -369,6 +369,50 @@ ${seriesXml(1, "Second", ["A"], [2])}
   });
 });
 
+describe("parseChartXml: manual plot area layout", () => {
+  function valueAxisInterval(layout: string): number {
+    const xml = chartSpaceXml(`<c:plotArea>
+${layout}
+<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
+${seriesXml(0, "S", ["A", "B", "C"], [12, 47, 95])}
+<c:axId val="111111111"/><c:axId val="222222222"/>
+</c:barChart>
+${axesXml()}
+</c:plotArea>`);
+    const { option } = parseChartXml(parseXml(xml), ctx, undefined, {
+      w: 640,
+      h: 400,
+    }) as AnyRecord;
+    return option.yAxis.interval;
+  }
+
+  it("fits value axis ticks to a plot area sized by hand", () => {
+    const automatic = valueAxisInterval("<c:layout/>");
+    const short = valueAxisInterval(
+      `<c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.1"/><c:w val="0.8"/><c:h val="0.2"/></c:manualLayout></c:layout>`,
+    );
+    expect(automatic).toBe(10);
+    // An 80px tall plot area has room for three labels, so two intervals.
+    expect(short).toBe(50);
+  });
+
+  it("fits value axis ticks to a narrow horizontal bar chart", () => {
+    const xml = chartSpaceXml(`<c:plotArea>
+<c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.1"/><c:w val="0.15"/><c:h val="0.8"/></c:manualLayout></c:layout>
+<c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/>
+${seriesXml(0, "S", ["A", "B", "C"], [12, 47, 95])}
+<c:axId val="111111111"/><c:axId val="222222222"/>
+</c:barChart>
+${axesXml()}
+</c:plotArea>`);
+    const { option } = parseChartXml(parseXml(xml), ctx, undefined, {
+      w: 640,
+      h: 400,
+    }) as AnyRecord;
+    expect(option.xAxis.interval).toBe(50);
+  });
+});
+
 describe("parseChartXml: titles", () => {
   it("synthesizes the Office auto-title from a single series name", () => {
     const xml = chartSpaceXml(`<c:autoTitleDeleted val="0"/>

@@ -330,6 +330,9 @@ function gridPlotSpanPx(
     | undefined;
   if (!gridObj) return fullSize;
 
+  const size = gridObj[axisDimension === "x" ? "width" : "height"];
+  if (size !== undefined) return Math.max(0, gridEdgePx(size, fullSize, 0));
+
   const startKey = axisDimension === "x" ? "left" : "top";
   const endKey = axisDimension === "x" ? "right" : "bottom";
   const start = gridEdgePx(gridObj[startKey], fullSize, 0);
