@@ -85,6 +85,21 @@ test.describe("pasting while a thumbnail has focus", () => {
       .toEqual([first, [original, x + 1]]);
   });
 
+  test("shifts each further copy so none hides another", async ({ page }) => {
+    await copyToSecondSlide(page, "Tab");
+    await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+    const [first, [original, x]] = await readSlides(page);
+
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect
+      .poll(() => readSlides(page))
+      .toEqual([first, [original, x, x + 10]]);
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect
+      .poll(() => readSlides(page))
+      .toEqual([first, [original, x, x + 10, x + 20]]);
+  });
+
   test("still deletes the slide when nothing was pasted", async ({ page }) => {
     // The last object links to another slide, so it can't be copied.
     await copyToSecondSlide(page, "Shift+Tab");
