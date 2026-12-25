@@ -240,6 +240,11 @@ export const ThumbnailList = React.forwardRef<
   const isClickFocusRef = React.useRef(false);
   const autoFocusedPresentationRef = React.useRef<object | null>(null);
 
+  const pendingFocusRef = React.useRef<{
+    slideId: string;
+    from: Element;
+  } | null>(null);
+
   const currentTabStopIdRef = React.useRef<string | null>(null);
   const tabStopListenersRef = useLazyRef(() => new Set<() => void>());
 
@@ -392,21 +397,20 @@ export const ThumbnailList = React.forwardRef<
 
   React.useEffect(() => {
     return store.on("slideChange", ({ slideId, reason }) => {
+      pendingFocusRef.current = null;
       if (reason !== "edit" || !slideId) return;
       setCurrentTabStopId(slideId);
-      const items = itemsRef.current;
-      const nextItem = items.get(slideId);
-      if (!nextItem) return;
-      const activeElement = document.activeElement;
-      if (activeElement === nextItem) return;
       // Only take focus if the list already had it: an undo triggered from a
       // toolbar button should move the tab stop without stealing the caret.
-      for (const item of items.values()) {
-        if (item === activeElement) {
-          nextItem.focus({ preventScroll: true });
-          return;
-        }
-      }
+      const items = itemsRef.current;
+      const focusedItem = Array.from(items.values()).find(
+        (item) => item === document.activeElement,
+      );
+      if (!focusedItem) return;
+      const nextItem = items.get(slideId);
+      if (nextItem) nextItem.focus({ preventScroll: true });
+      // A slide that undo or redo brings back has no thumbnail until React renders.
+      else pendingFocusRef.current = { slideId, from: focusedItem };
     });
   }, [store, setCurrentTabStopId, itemsRef]);
 
@@ -421,8 +425,14 @@ export const ThumbnailList = React.forwardRef<
       subscribeTabStop,
       getEffectiveTabStopId,
       onItemFocus: setCurrentTabStopId,
-      onItemRegister: (slideId, element) =>
-        itemsRef.current.set(slideId, element),
+      onItemRegister: (slideId, element) => {
+        itemsRef.current.set(slideId, element);
+        const pending = pendingFocusRef.current;
+        if (pending?.slideId !== slideId) return;
+        pendingFocusRef.current = null;
+        if (document.activeElement === pending.from)
+          element.focus({ preventScroll: true });
+      },
       onItemUnregister: (slideId) => itemsRef.current.delete(slideId),
       itemsRef,
       loop,

@@ -153,6 +153,40 @@ describe("consumer-driven reordering", () => {
     expect(document.activeElement).toBe(undoneItem);
   });
 
+  it("focuses a thumbnail an undo brings back when items have inline refs", async () => {
+    const store = await editableStore();
+    const [, second] = store.getState().presentation!.slides;
+
+    render(
+      <Presentation.Provider store={store}>
+        <Presentation.ThumbnailList>
+          {({ slides }) =>
+            slides.map((slide) => (
+              <Presentation.ThumbnailItem
+                key={slide.id}
+                slideId={slide.id}
+                ref={() => {}}
+              />
+            ))
+          }
+        </Presentation.ThumbnailList>
+      </Presentation.Provider>,
+    );
+
+    act(() => screen.getAllByRole("option")[1].focus());
+    await act(async () => {
+      await store.edit({ type: "deleteSlide", slideId: second.id });
+    });
+    await act(async () => {
+      await store.undo();
+    });
+
+    expect(store.getState().activeSlideId).toBe(second.id);
+    expect(document.activeElement?.getAttribute("data-slide-id")).toBe(
+      second.id,
+    );
+  });
+
   it("lets onSelect suppress navigation while a drag is in progress", async () => {
     const store = await editableStore();
     const slides = store.getState().presentation!.slides;
