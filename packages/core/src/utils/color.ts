@@ -550,11 +550,19 @@ const PRESET_COLORS: Record<string, string> = {
   yellowGreen: "#9ACD32",
 };
 
+const SHORT_PRESET_PREFIXES: Record<string, string> = {
+  dk: "dark",
+  lt: "light",
+  med: "medium",
+};
+
 export function presetColorToHex(name: string): string | undefined {
   if (PRESET_COLORS[name] !== undefined) {
     return PRESET_COLORS[name];
   }
-  const lower = name.toLowerCase();
+  const lower = name
+    .replace(/^(dk|lt|med)(?=[A-Z])/, (prefix) => SHORT_PRESET_PREFIXES[prefix])
+    .toLowerCase();
   for (const [key, value] of Object.entries(PRESET_COLORS)) {
     if (key.toLowerCase() === lower) {
       return value;

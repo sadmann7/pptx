@@ -96,6 +96,20 @@ describe("shape fills", () => {
     },
   );
 
+  it.each([
+    ["dkBlue", "#00008b"],
+    ["ltGray", "#d3d3d3"],
+    ["medBlue", "#0000cd"],
+  ])("resolves the short preset color name %s", async (name, expected) => {
+    const element = await renderShape(
+      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+       <a:solidFill><a:prstClr val="${name}"/></a:solidFill>`,
+    );
+    expect(mainPath(element).getAttribute("fill")?.toLowerCase()).toBe(
+      expected,
+    );
+  });
+
   it("renders noFill as fill=none", async () => {
     const element = await renderShape(
       `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>`,

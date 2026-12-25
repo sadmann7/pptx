@@ -170,6 +170,13 @@ describe("presetColorToHex", () => {
     expect(presetColorToHex("CornflowerBlue")).toBe("#6495ED");
   });
 
+  it("resolves the short dk, lt and med names", () => {
+    expect(presetColorToHex("dkBlue")).toBe("#00008B");
+    expect(presetColorToHex("ltGoldenrodYellow")).toBe("#FAFAD2");
+    expect(presetColorToHex("medVioletRed")).toBe("#C71585");
+    expect(presetColorToHex("ltGrey")).toBe("#D3D3D3");
+  });
+
   it("returns undefined for unknown names", () => {
     expect(presetColorToHex("notAColor")).toBeUndefined();
   });
