@@ -671,7 +671,6 @@ function appendShapeBlipTiles(
     for (let column = 0; column < columns; column++) {
       for (let row = 0; row < rows; row++) {
         const cell = document.createElementNS(svgNs, "g");
-        // The second column and row mirror the first.
         cell.setAttribute(
           "transform",
           `translate(${column * 2 * layout.w} ${row * 2 * layout.h}) scale(${column ? -1 : 1} ${row ? -1 : 1})`,
