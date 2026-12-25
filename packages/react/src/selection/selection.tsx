@@ -120,13 +120,6 @@ const TOUCH_SLOP = 10;
 // Under the 500 ms after which browsers and menus act on a long press, so they read the new selection.
 const TOUCH_HOLD_DELAY = 400;
 
-const ENABLE_DEBUG_LOG = false;
-
-function debugLog(...args: unknown[]): void {
-  if (!ENABLE_DEBUG_LOG) return;
-  console.debug("[pptx-selection]", ...args);
-}
-
 // A press by touch that becomes a tap, or a pan the browser takes over.
 interface PendingTap {
   x: number;
@@ -879,13 +872,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const textHost = getTextHost(nodeId, cell);
       const textElement = textHost ? textContainerOf(textHost) : null;
       setIsMultiSelect(false);
-      debugLog("enterTextMode", {
-        nodeId,
-        shapeElementementFound: Boolean(shapeElement),
-        textElementFound: Boolean(textElement),
-        textElementConnected: textElement?.isConnected,
-        textElementHtml: textElement?.outerHTML.slice(0, 200),
-      });
       if (!textElement) {
         // Decorative shapes have no text container; don't leave move mode active.
         setState({ mode: "selected", nodeIds: [nodeId] });
@@ -966,15 +952,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       syncMarkers(textElement);
       const selection = window.getSelection();
-      debugLog("enterTextMode done", {
-        activeElement: document.activeElement?.tagName,
-        activeIsTextElement: document.activeElement === textElement,
-        selectionAnchorInTextElement: selection?.anchorNode
-          ? textElement.contains(selection.anchorNode)
-          : null,
-        selectionAnchor: selection?.anchorNode?.nodeName,
-        isContentEditable: textElement.isContentEditable,
-      });
 
       // Firefox may report no selection change until the caret first moves.
       if (selection?.rangeCount) {
@@ -1220,10 +1197,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       cell?: TableCellAddress,
       restore?: TextRestore | null,
     ): void {
-      debugLog("resumeTextEditing scheduled", { nodeId });
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          debugLog("resumeTextEditing firing", { nodeId });
           enterTextMode(nodeId, undefined, undefined, undefined, restore, cell);
         });
       });
@@ -1400,7 +1375,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           setCaret(textNode, (textNode.textContent ?? "").length);
         }
         removePlaceholderBreak(runSpan, data);
-        debugLog("inserted into run span", { data });
         return true;
       }
 
@@ -1505,9 +1479,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       span.appendChild(anchor);
       removePlaceholderBreak(span, anchor.textContent ?? "");
       setCaret(anchor, Math.min(offset, (anchor.textContent ?? "").length));
-      debugLog("repaired run styling at caret", {
-        spanHtml: span.outerHTML.slice(0, 200),
-      });
     }
 
     function placeCaretAtEnd(textElement: HTMLElement): void {
@@ -1578,13 +1549,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const node = findNode(nodeId);
       if (!node) return;
       const readBack = readBackTextBody(editingElement);
-      debugLog("commitTextEdits", {
-        nodeId,
-        editingElementConnected: editingElement.isConnected,
-        editingElementHtml: editingElement.innerHTML.slice(0, 200),
-        readBack: JSON.stringify(readBack).slice(0, 300),
-        changed: textBodyChanged(node, readBack, cell),
-      });
       if (!textBodyChanged(node, readBack, cell)) return;
 
       commitEdit(
@@ -3641,49 +3605,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         );
       }
 
-      function onDocInput(event: Event): void {
+      function onDocInput(): void {
         const currentState = stateRef.current;
         if (currentState.mode !== "text" || isRunningCommandRef.current) return;
         repairLineBreaks(currentState.editingElement);
         repairRunStyling(currentState.editingElement, currentState.nodeId);
         syncMarkersRef.current(currentState.editingElement);
-        const target = event.target as HTMLElement;
-        const selection = window.getSelection();
-        const anchorNode = selection?.anchorNode;
-        const anchorElement =
-          anchorNode instanceof Element
-            ? (anchorNode as HTMLElement)
-            : (anchorNode?.parentElement ?? null);
-        const rect = anchorElement?.getBoundingClientRect();
-        const computedStyle = anchorElement
-          ? getComputedStyle(anchorElement)
-          : null;
-        const elementAtCaret =
-          rect && rect.width + rect.height > 0
-            ? document.elementFromPoint(
-                rect.x + rect.width / 2,
-                rect.y + rect.height / 2,
-              )
-            : null;
-        debugLog("input event", {
-          typedContent: currentState.editingElement.textContent?.slice(0, 80),
-          anchorTag: anchorElement?.tagName,
-          anchorIsRunSpan:
-            anchorElement?.dataset?.[PPTX_DATASET.run] !== undefined,
-          anchorRect: rect
-            ? `${Math.round(rect.x)},${Math.round(rect.y)} ${Math.round(rect.width)}x${Math.round(rect.height)}`
-            : null,
-          color: computedStyle?.color,
-          fontSize: computedStyle?.fontSize,
-          opacity: computedStyle?.opacity,
-          visibility: computedStyle?.visibility,
-          elementAtCaret: elementAtCaret
-            ? `${elementAtCaret.tagName} ${(elementAtCaret as HTMLElement).dataset?.[PPTX_DATASET.nodeId] ?? ""}`
-            : null,
-          anchorHtml: anchorElement?.outerHTML.slice(0, 200),
-          targetIsEditingElement: target === currentState.editingElement,
-          editingElementConnected: currentState.editingElement.isConnected,
-        });
       }
 
       document.addEventListener("pointerdown", onDocPointerDown, true);
@@ -3817,22 +3744,12 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     // A revision bump makes SlideImpl replace the slide DOM in an effect that runs
     // after this one, so the rAF re-attaches editing once the fresh DOM is in place.
     React.useEffect(() => {
-      debugLog("revision effect", {
-        slideRevision,
-        mode: stateRef.current.mode,
-      });
       if (stateRef.current.mode !== "text") return;
       const frameId = requestAnimationFrame(() => {
         const currentState = stateRef.current;
         if (currentState.mode !== "text") return;
-        debugLog("repair check", {
-          editingElementConnected: currentState.editingElement.isConnected,
-        });
         if (currentState.editingElement.isConnected) return;
         if (saveDetachedTypingRef.current(currentState)) return;
-        debugLog("repairing: re-entering text mode", {
-          nodeId: currentState.nodeId,
-        });
         const pending = pendingRestoreRef.current;
         const restore =
           pending?.nodeId === currentState.nodeId &&
@@ -4081,25 +3998,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         holdTap(event, nodeId, isMultiSelectEvent(event));
         return;
       }
-      const selectedShapeElement = selectedNode
-        ? getShapeElement(selectedNode.id)
-        : null;
-      debugLog("root pointerdown", {
-        hit: nodeId,
-        mode: state.mode,
-        x: event.clientX,
-        y: event.clientY,
-        target: (event.target as HTMLElement)?.tagName,
-        targetHandle: (event.target as HTMLElement)?.dataset
-          ?.presentationResizeHandle,
-        selectedRect: selectedNode ? getNodeRect(selectedNode) : null,
-        selectedDomRect: selectedShapeElement
-          ? (() => {
-              const bounds = selectedShapeElement.getBoundingClientRect();
-              return `${Math.round(bounds.x)},${Math.round(bounds.y)} ${Math.round(bounds.width)}x${Math.round(bounds.height)}`;
-            })()
-          : null,
-      });
       if (
         nodeId &&
         !event.shiftKey &&
@@ -4181,12 +4079,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       handle: HandleDirection,
       nodeId: string,
     ): void {
-      debugLog("handle pointerdown", {
-        handle,
-        nodeId,
-        mode: state.mode,
-        button: event.button,
-      });
       if (event.button !== 0 || !selectedIds.includes(nodeId)) return;
       event.stopPropagation();
       event.preventDefault();
@@ -4704,16 +4596,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         const handleNode =
           resizingNodes.find((node) => node.id === handleNodeId) ?? null;
         setState({ mode: "selected", nodeIds });
-        debugLog("resize pointerup", {
-          nodeIds,
-          handleNodeId,
-          handle,
-          dx,
-          dy,
-          lockAspect,
-          nodeCount: resizingNodes.length,
-          baseRect: handleNode ? getNodeRect(handleNode) : null,
-        });
         if (handleNode && (dx !== 0 || dy !== 0)) {
           const rects = getResizedRects(
             resizingNodes,
@@ -4768,7 +4650,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function onDoubleClick(event: React.MouseEvent<HTMLDivElement>): void {
-      debugLog("double click", { isTextMode });
       if (isTextMode || isMultiSelect) return;
       const nodeId = getHitPath(event.clientX, event.clientY).at(-1);
       if (nodeId && nodeHasText(nodeId)) {
@@ -4778,9 +4659,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     // Native drag-and-drop of slide content cancels the pointer gestures.
     function onDragStart(event: React.DragEvent<HTMLDivElement>): void {
-      debugLog("dragstart blocked", {
-        target: (event.target as HTMLElement)?.tagName,
-      });
       event.preventDefault();
     }
 
@@ -4792,7 +4670,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function cancelDrag(): void {
       latestDragRef.current = null;
-      debugLog("pointercancel", { mode: state.mode });
       if (state.mode === "move") {
         for (const node of selectedNodes) {
           offsetShape(node, getShapeElement(node.id), 0, 0);
