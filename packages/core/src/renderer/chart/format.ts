@@ -232,14 +232,29 @@ function roundToDecimalDigits(value: number, digits: number): number {
   return Number.isNaN(rounded) ? precise : rounded;
 }
 
+interface FormatCondition {
+  operator: string;
+  limit: number;
+}
+
+function stripFormatLiterals(section: string): string {
+  return section.replace(/"[^"]*"|\\./g, "");
+}
+
+function parseFormatCondition(
+  section: string | undefined,
+): FormatCondition | undefined {
+  const match = /\[(<=|>=|<>|<|>|=)\s*(-?\d*\.?\d+)\]/.exec(
+    stripFormatLiterals(section ?? ""),
+  );
+  return match ? { operator: match[1], limit: Number(match[2]) } : undefined;
+}
+
 function meetsFormatCondition(
-  section: string,
+  { operator, limit }: FormatCondition,
   value: number,
-): boolean | undefined {
-  const condition = /\[(<=|>=|<>|<|>|=)\s*(-?\d*\.?\d+)\]/.exec(section);
-  if (!condition) return undefined;
-  const limit = Number(condition[2]);
-  switch (condition[1]) {
+): boolean {
+  switch (operator) {
     case "<":
       return value < limit;
     case "<=":
@@ -255,17 +270,38 @@ function meetsFormatCondition(
   }
 }
 
-function chooseFormatSection(sections: string[], value: number): number {
-  const first = meetsFormatCondition(sections[0], value);
-  const second = meetsFormatCondition(sections[1] ?? "", value);
-  if (first === undefined && second === undefined) {
+// Only the first two sections take a condition. Without one, the first is for
+// positive values, the second for negative ones and the third for zero.
+function chooseFormatSection(
+  sections: string[],
+  value: number,
+): number | undefined {
+  const first = parseFormatCondition(sections[0]);
+  const second = parseFormatCondition(sections[1]);
+  if (!first && !second) {
     if (value < 0 && sections.length > 1) return 1;
     return value === 0 && sections.length > 2 ? 2 : 0;
   }
-  if (first) return 0;
-  if (second) return 1;
-  if (first === undefined) return 0;
-  return second === undefined ? 1 : 2;
+  const isPositive = sections.length > 2 ? value > 0 : value >= 0;
+  if (first ? meetsFormatCondition(first, value) : isPositive) return 0;
+  if (sections.length < 2) return undefined;
+  if (!second || meetsFormatCondition(second, value)) return 1;
+  return sections.length > 2 ? 2 : undefined;
+}
+
+function isNegativeOnlySection(sections: string[], index: number): boolean {
+  const limits = sections
+    .slice(0, 2)
+    .map((section) => parseFormatCondition(section)?.limit ?? 0)
+    .filter((limit) => limit >= 0)
+    .sort((a, b) => a - b);
+  const edges = [0, ...limits, (limits.at(-1) ?? 0) + 2];
+  return !edges.some(
+    (edge, i) =>
+      chooseFormatSection(sections, edge) === index ||
+      chooseFormatSection(sections, (edge + (edges[i + 1] ?? edge)) / 2) ===
+        index,
+  );
 }
 
 function formatOfficeNumber(
@@ -274,13 +310,17 @@ function formatOfficeNumber(
 ): string | undefined {
   const sections = splitFormatSections(formatCode);
   // A last section with @ formats text, so numbers never use it.
-  if (sections.length > 1 && sections.at(-1)?.includes("@")) sections.pop();
+  if (
+    sections.length > 1 &&
+    stripFormatLiterals(sections[sections.length - 1]).includes("@")
+  ) {
+    sections.pop();
+  }
   const index = chooseFormatSection(sections, value);
-  const useNegativeSection =
-    index === 1 && value < 0 && !/\[[<>=]/.test(formatCode);
-  const section = parseNumberFormatSection(
-    sections[Math.min(index, sections.length - 1)],
-  );
+  if (index === undefined) return undefined;
+  // A section only negative values reach shows them without a minus sign.
+  const isNegativeOnly = value < 0 && isNegativeOnlySection(sections, index);
+  const section = parseNumberFormatSection(sections[index]);
   if (!section) return undefined;
   if (!section.hasDigits) return (section.prefix + section.suffix).trim();
 
@@ -297,7 +337,7 @@ function formatOfficeNumber(
   if (section.minIntegerDigits === 0) digits = digits.replace(/^0(?=\.|$)/, "");
   if (section.hasDecimalPoint && !digits.includes(".")) digits += ".";
 
-  const sign = value < 0 && !useNegativeSection ? "-" : "";
+  const sign = value < 0 && !isNegativeOnly ? "-" : "";
   return `${sign}${section.prefix}${digits}${section.suffix}`.trim();
 }
 

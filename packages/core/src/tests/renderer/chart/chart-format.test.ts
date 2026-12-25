@@ -78,6 +78,7 @@ describe("formatValue", () => {
     [42, '[>=1000]#,##0,"K";0', "42"],
     [-5, '[>=1000]0,"K";0', "-5"],
     [5, "[<10]0.0;0", "5.0"],
+    [0, '0.0;[<0]-0.0;"zero"', "zero"],
   ])(
     "picks the section whose condition %s meets in %s",
     (value, code, text) => {
@@ -85,7 +86,32 @@ describe("formatValue", () => {
     },
   );
 
+  it.each([
+    [-5, "[<0](0);0", "(5)"],
+    [-5, "[>=0]0.0;(0.0)", "(5.0)"],
+    [-0.05, "[>0]▲0.0%;[<0]▼0.0%;0.0%", "▼5.0%"],
+    [-1500, '[>=1000]0.0,"K";[<=-1000]-0.0,"K";0', "-1.5K"],
+    [-500, '[>=1000]0.0,"K";[<=-1000]-0.0,"K";0', "-500"],
+    [-5, '#,##0;(#,##0);[=0]"-"', "(5)"],
+  ])(
+    "adds no minus to %s in a section of %s only negatives reach",
+    (value, code, text) => {
+      expect(formatValue(value, code)).toBe(text);
+    },
+  );
+
+  it.each([
+    [5, '[>=1000]0,"K"'],
+    [50, "[<1]0.00;[>100]0"],
+  ])(
+    "formats %s like General when no section of %s takes it",
+    (value, code) => {
+      expect(formatValue(value, code)).toBe(formatValue(value, "General"));
+    },
+  );
+
   it("leaves the text section to text", () => {
+    expect(formatValue(-5, '0" @";(0" @")')).toBe("(5 @)");
     expect(formatValue(-12, "0.00;@")).toBe("-12.00");
     expect(formatValue(12, "@")).toBe(formatValue(12, "General"));
     expect(formatValue(-12, "[$-409]mmm-yy;@")).toBe(
