@@ -145,6 +145,20 @@ describe("picture geometry clipping", () => {
       3,
     );
   });
+
+  it.each([
+    ["ellipse", `<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`],
+    ["can", `<a:prstGeom prst="can"><a:avLst/></a:prstGeom>`],
+  ])("keeps grayscale on a picture cropped to %s", async (_, geometry) => {
+    const element = await renderPicture(
+      pic(
+        `<a:blip r:embed="rId9"><a:grayscl/></a:blip><a:stretch><a:fillRect/></a:stretch>`,
+        geometry,
+      ),
+    );
+    const svg = element.querySelector("svg") as SVGSVGElement;
+    expect(svg.style.filter).toBe("grayscale(1)");
+  });
 });
 
 describe("picture transforms and effects", () => {

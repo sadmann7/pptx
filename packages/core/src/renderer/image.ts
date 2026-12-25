@@ -220,10 +220,24 @@ function renderImageUrl(
   const fillRectBox = fillRect.exists() ? getFillRectBox(fillRect) : undefined;
   const geometryClipPath = getPictureGeometryClipPath(node);
   if (geometryClipPath) {
-    renderClippedSvgImage(node, wrapper, url, geometryClipPath, fillRectBox);
+    const { svg, image } = renderClippedSvgImage(
+      node,
+      wrapper,
+      url,
+      geometryClipPath,
+      fillRectBox,
+    );
     if (blipOpacity < 1) {
       wrapper.style.opacity = `${Number(blipOpacity.toFixed(4))}`;
     }
+    applyBlipEffects(blip, ctx, img, wrapper);
+    svg.style.filter = img.style.filter;
+    // The pixel effects redraw `img` and swap its source once it loads.
+    img.addEventListener("load", () => {
+      if (image.getAttribute("href") !== img.src) {
+        image.setAttribute("href", img.src);
+      }
+    });
     return;
   }
 
@@ -253,6 +267,17 @@ function renderImageUrl(
     wrapper.style.opacity = `${Number(blipOpacity.toFixed(4))}`;
   }
 
+  applyBlipEffects(blip, ctx, img, wrapper);
+
+  wrapper.appendChild(img);
+}
+
+function applyBlipEffects(
+  blip: SafeXmlNode,
+  ctx: RenderContext,
+  img: HTMLImageElement,
+  wrapper: HTMLElement,
+): void {
   const grayscl = blip.child("grayscl");
   if (grayscl.exists()) {
     appendCssFilter(img, "grayscale(1)");
@@ -272,8 +297,6 @@ function renderImageUrl(
   if (biLevel.exists()) {
     applyBiLevelEffect(biLevel, img);
   }
-
-  wrapper.appendChild(img);
 }
 
 function pctAttr(node: SafeXmlNode, name: string): number {
@@ -353,7 +376,7 @@ function renderClippedSvgImage(
   url: string,
   clipPathD: string,
   fillRectBox?: FillRectBox,
-): void {
+): { svg: SVGSVGElement; image: SVGImageElement } {
   const svgNs = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNs, "svg");
   svg.setAttribute("viewBox", `0 0 ${node.size.w} ${node.size.h}`);
@@ -412,6 +435,7 @@ function renderClippedSvgImage(
   wrapper.appendChild(svg);
   svg.appendChild(clippedImageGroup);
   clippedImageGroup.appendChild(image);
+  return { svg, image };
 }
 
 function applyPictureShapeProperties(
