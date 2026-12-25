@@ -10,6 +10,7 @@ import type {
   ShapeNodeData,
 } from "@diceui/pptx-core";
 import { buildPresentation, readPptx } from "@diceui/pptx-core";
+import JSZip from "jszip";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import type { EditEvent, HistoryChangeEvent, SlideChangeEvent } from "../store";
@@ -292,6 +293,46 @@ describe("structural edits and navigation", () => {
     expect(state.presentation!.slides).toHaveLength(FIXTURE_SLIDE_COUNT - 1);
     expect(state.activeSlideId).toBe(state.presentation!.slides[1].id);
     expect(store.getActiveSlide()?.nodesMaterialized).toBe(true);
+  });
+
+  it("stays put when redoing a deletion that also unlinks another slide", async () => {
+    const zip = await JSZip.loadAsync(fixture);
+    const slidePath = "ppt/slides/slide1.xml";
+    const relsPath = "ppt/slides/_rels/slide1.xml.rels";
+    zip.file(
+      slidePath,
+      (await zip.file(slidePath)!.async("string")).replace(
+        '<p:cNvPr id="2" name="Rect 1"/>',
+        '<p:cNvPr id="2" name="Rect 1"><a:hlinkClick r:id="rId9" action="ppaction://hlinksldjump"/></p:cNvPr>',
+      ),
+    );
+    zip.file(
+      relsPath,
+      (await zip.file(relsPath)!.async("string")).replace(
+        "</Relationships>",
+        '<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide3.xml"/></Relationships>',
+      ),
+    );
+    const store = createStore();
+    await store.load(await zip.generateAsync({ type: "arraybuffer" }), {
+      readOnly: false,
+      embedFonts: false,
+    });
+    const [first, second, third] = store
+      .getState()
+      .presentation!.slides.map((slide) => slide.id);
+
+    store.goTo(third);
+    await store.edit({ type: "deleteSlide", slideId: third });
+    await store.undo();
+    expect(store.getState().activeSlideId).toBe(third);
+    const firstRevision = store.getSlideRevision(first);
+
+    store.goTo(second);
+    await store.redo();
+
+    expect(store.getState().activeSlideId).toBe(second);
+    expect(store.getSlideRevision(first)).toBe(firstRevision + 1);
   });
 
   it("duplicateSlide inserts a navigable copy and undo removes it", async () => {
