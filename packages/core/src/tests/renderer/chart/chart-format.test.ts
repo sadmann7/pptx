@@ -34,10 +34,40 @@ describe("formatValue", () => {
     expect(formatValue(-7, "0;-0")).toBe("-7");
   });
 
-  it("drops trailing zeros for plain decimal codes without grouping", () => {
-    // Excel renders 2.5 as "2.50" for the "0.00" format code, but the non-grouped
-    // path re-parses toFixed output and loses trailing zeros.
-    expect(formatValue(2.5, "0.00")).toBe("2.5");
+  it("keeps the zeros a code asks for", () => {
+    expect(formatValue(2.5, "0.00")).toBe("2.50");
+    expect(formatValue(2, "0.0#")).toBe("2.0");
+    expect(formatValue(7, "000")).toBe("007");
+    expect(formatValue(-2.5, "0.00")).toBe("-2.50");
+  });
+
+  it("keeps currency symbols and other literal text", () => {
+    expect(formatValue(1234, '"$"#,##0')).toBe("$1,234");
+    expect(formatValue(-1234, '"$"#,##0')).toBe("-$1,234");
+    expect(formatValue(1234.5, "$#,##0.00")).toBe("$1,234.50");
+    expect(formatValue(1234.5, "[$€-407]#,##0.00")).toBe("€1,234.50");
+    expect(formatValue(1234.5, "\\$0.0")).toBe("$1234.5");
+    expect(formatValue(12, '0" kg"')).toBe("12 kg");
+    expect(formatValue(-1234.5, '"$"#,##0.00;[Red]("$"#,##0.00)')).toBe(
+      "($1,234.50)",
+    );
+  });
+
+  it("formats the accounting code Excel writes", () => {
+    const code = '_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_);_(@_)';
+    expect(formatValue(1234.5, code)).toBe("$1,234.50");
+    expect(formatValue(-1234.5, code)).toBe("$(1,234.50)");
+    expect(formatValue(0, code)).toBe("$-");
+  });
+
+  it("scales by a thousand for each comma after the digits", () => {
+    expect(formatValue(1234567, '#,##0,"K"')).toBe("1,235K");
+    expect(formatValue(1234567, '0.0,,"M"')).toBe("1.2M");
+  });
+
+  it("rounds on the decimal digits shown", () => {
+    expect(formatValue(1.005, "0.00")).toBe("1.01");
+    expect(formatValue(0.285, "0%")).toBe("29%");
   });
 
   it("rounds to integers for integer-only codes", () => {
