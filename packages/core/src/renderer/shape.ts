@@ -509,7 +509,7 @@ async function resolveShapeBlipUrlAsync(
     ctx.presentation.media,
     ctx.presentation.mediaResolver,
   );
-  if (!resolved) return null;
+  if (!resolved || ctx.signal?.aborted) return null;
   const { mediaPath, data } = resolved;
   return getOrCreateBlobUrl(mediaPath, data, ctx.mediaUrlCache);
 }
