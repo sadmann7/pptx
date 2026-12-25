@@ -184,10 +184,16 @@ export const XML_DECLARATION =
 
 let sharedSerializer: XMLSerializer | undefined;
 
-// XMLSerializer drops the `<?xml ...?>` declaration, so the original one is kept.
-export function serializePartText(root: Element, originalText: string): string {
+// Drops the `<?xml ...?>` declaration, which `readXmlDeclaration` keeps.
+export function serializeXml(root: Element): string {
   sharedSerializer ??= new XMLSerializer();
-  const declaration =
-    /^<\?xml.*?\?>\r?\n?/.exec(originalText)?.[0] ?? XML_DECLARATION;
-  return declaration + sharedSerializer.serializeToString(root);
+  return sharedSerializer.serializeToString(root);
+}
+
+export function readXmlDeclaration(text: string): string {
+  return /^<\?xml.*?\?>\r?\n?/.exec(text)?.[0] ?? XML_DECLARATION;
+}
+
+export function serializePartText(root: Element, originalText: string): string {
+  return readXmlDeclaration(originalText) + serializeXml(root);
 }

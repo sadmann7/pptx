@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 
 import { decodeZipPath } from "./rel";
-import { SafeXmlNode, serializePartText } from "./xml";
+import { readXmlDeclaration, SafeXmlNode, serializeXml } from "./xml";
 
 // Stateless helpers shared across parts (a deck has hundreds of entries).
 let sharedEncoder: TextEncoder | undefined;
@@ -210,12 +210,14 @@ export class PptxPackage {
       );
     }
 
+    // Before the read below, so an edit made while saving stays out of the file.
+    const xml = serializeXml(element);
     const original =
       this.overrides.get(key) ??
       (await this.zip.file(key)?.async("uint8array"));
     sharedDecoder ??= new TextDecoder("utf-8");
     const head = sharedDecoder.decode(original?.subarray(0, 256));
-    return encodeText(serializePartText(element, head));
+    return encodeText(readXmlDeclaration(head) + xml);
   }
 
   private canonical(path: string): string {
