@@ -4666,21 +4666,7 @@ multiPathPresets.set("ellipseRibbon", (w, h, adjustments) => {
   ].join(" ");
 
   const outline = [
-    `M0,0`,
-    `Q${cx1},${cy1} ${x3},${y1}`,
-    `L${x2},${y3}`,
-    `Q${hc},${cy3} ${x5},${y3}`,
-    `L${x4},${y1}`,
-    `Q${cx2},${cy1} ${w},0`,
-    `L${x6},${y2}`,
-    `L${w},${rh}`,
-    `Q${cx5},${cy4} ${x5},${y5}`,
-    `L${x5},${y6}`,
-    `Q${hc},${cy6} ${x2},${y6}`,
-    `L${x2},${y5}`,
-    `Q${cx4},${cy4} 0,${rh}`,
-    `L${wd8},${y2}`,
-    `Z`,
+    body,
     `M${x2},${y5} L${x2},${y3}`,
     `M${x5},${y3} L${x5},${y5}`,
     `M${x3},${y1} L${x3},${y7}`,
@@ -5151,69 +5137,18 @@ multiPathPresets.set("ribbon", (w, h, adjustments) => {
   p2.push(`L${x6},${y2}`);
   p2.push("Z");
 
-  const p3: string[] = [];
-  cx = 0;
-  cy = 0;
-  p3.push(`M${0},${0}`);
-  p3.push(`L${x4},${0}`);
-  cx = x4;
-  cy = 0;
-  arc = ooArcTo(cx, cy, wd32, hR, 270, 180);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x3},${y1}`);
-  cx = x3;
-  cy = y1;
-  arc = ooArcTo(cx, cy, wd32, hR, 270, -180);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x8},${y2}`);
-  cx = x8;
-  cy = y2;
-  arc = ooArcTo(cx, cy, wd32, hR, 90, -180);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x7},${y1}`);
-  cx = x7;
-  cy = y1;
-  arc = ooArcTo(cx, cy, wd32, hR, 90, 180);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${w},${0}`);
-  p3.push(`L${x10},${y3}`);
-  p3.push(`L${w},${y4}`);
-  p3.push(`L${x9},${y4}`);
-  p3.push(`L${x9},${y5}`);
-  cx = x9;
-  cy = y5;
-  arc = ooArcTo(cx, cy, wd32, hR, 0, 90);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x3},${h}`);
-  cx = x3;
-  cy = h;
-  arc = ooArcTo(cx, cy, wd32, hR, 90, 90);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x2},${y4}`);
-  p3.push(`L${0},${y4}`);
-  p3.push(`L${wd8},${y3}`);
-  p3.push("Z");
-  p3.push(`M${x5},${hR} L${x5},${y2}`);
-  p3.push(`M${x6},${y2} L${x6},${hR}`);
-  p3.push(`M${x2},${y4} L${x2},${y6}`);
-  p3.push(`M${x9},${y6} L${x9},${y4}`);
+  const outline = [
+    ...p1,
+    `M${x5},${hR} L${x5},${y2}`,
+    `M${x6},${y2} L${x6},${hR}`,
+    `M${x2},${y4} L${x2},${y6}`,
+    `M${x9},${y6} L${x9},${y4}`,
+  ].join(" ");
 
   return [
     { d: p1.join(" "), fill: "norm", stroke: false },
     { d: p2.join(" "), fill: "darkenLess", stroke: false },
-    { d: p3.join(" "), fill: "none", stroke: true },
+    { d: outline, fill: "none", stroke: true },
   ];
 });
 
