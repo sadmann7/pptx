@@ -54,84 +54,43 @@ function starShape(
 }
 
 // Handles only the M, L, A and Z commands that preset arrows use.
-function mirrorAbsolutePathHorizontally(path: string, width: number): string {
+function mirrorAbsolutePath(
+  path: string,
+  axis: "x" | "y",
+  size: number,
+): string {
   const tokens = path.match(/[MLAZ]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi);
   if (!tokens) return path;
 
   const out: string[] = [];
   let i = 0;
+  const pushMirroredPoint = () => {
+    const x = Number(tokens[i++]);
+    const y = Number(tokens[i++]);
+    out.push(
+      String(axis === "x" ? size - x : x),
+      String(axis === "y" ? size - y : y),
+    );
+  };
+
   while (i < tokens.length) {
     const cmd = tokens[i++];
-    if (!cmd) break;
     out.push(cmd);
     if (cmd === "Z") continue;
     if (cmd === "M" || cmd === "L") {
-      const x = Number(tokens[i++]);
-      const y = Number(tokens[i++]);
-      out.push(String(width - x), String(y));
+      pushMirroredPoint();
       continue;
     }
     if (cmd === "A") {
-      const rx = tokens[i++];
-      const ry = tokens[i++];
-      const rot = tokens[i++];
-      const largeArc = tokens[i++];
-      const sweep = Number(tokens[i++]);
-      const x = Number(tokens[i++]);
-      const y = Number(tokens[i++]);
-      out.push(
-        rx,
-        ry,
-        rot,
-        largeArc,
-        String(sweep ? 0 : 1),
-        String(width - x),
-        String(y),
-      );
+      const [rx, ry, rot, largeArc, sweep] = tokens.slice(i, i + 5);
+      i += 5;
+      out.push(rx, ry, rot, largeArc, sweep === "0" ? "1" : "0");
+      pushMirroredPoint();
       continue;
     }
     return path;
   }
 
-  return out.join(" ");
-}
-
-function mirrorAbsolutePathVertically(path: string, height: number): string {
-  const tokens = path.match(/[MLAZ]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi);
-  if (!tokens) return path;
-
-  const out: string[] = [];
-  let i = 0;
-  while (i < tokens.length) {
-    const cmd = tokens[i++];
-    if (!cmd) break;
-    out.push(cmd);
-    if (cmd === "Z") continue;
-    if (cmd === "M" || cmd === "L") {
-      const x = Number(tokens[i++]);
-      const y = Number(tokens[i++]);
-      out.push(String(x), String(height - y));
-      continue;
-    }
-    if (cmd === "A") {
-      const rx = tokens[i++];
-      const ry = tokens[i++];
-      const rot = tokens[i++];
-      const largeArc = tokens[i++];
-      const sweep = Number(tokens[i++]);
-      const x = Number(tokens[i++]);
-      const y = Number(tokens[i++]);
-      out.push(
-        rx,
-        ry,
-        rot,
-        largeArc,
-        String(sweep ? 0 : 1),
-        String(x),
-        String(height - y),
-      );
-    }
-  }
   return out.join(" ");
 }
 
@@ -465,14 +424,7 @@ presetShapes.set("lineInv", (w, h) => {
   return `M${w},0 L0,${h}`;
 });
 
-// When one dimension is 0, draw horizontal or vertical line (same as 'line') so gradient and stroke are correct.
-presetShapes.set("straightConnector1", (w, h) => {
-  const safeH = h || 1;
-  const safeW = w || 1;
-  if (w === 0) return `M0.5,0 L0.5,${safeH}`;
-  if (h === 0) return `M0,0.5 L${safeW},0.5`;
-  return `M0,0 L${w},${h}`;
-});
+presetShapes.set("straightConnector1", presetShapes.get("line")!);
 
 presetShapes.set("bentConnector2", (w, h) => `M0,0 L${w},0 L${w},${h}`);
 
@@ -1216,9 +1168,28 @@ presetShapes.set("bentUpArrow", (w, h, adjustments) => {
   ].join(" ");
 });
 
+// Curved arrows sweep both ways, and shapeArc() only draws clockwise.
+function arcPath(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  startDeg: number,
+  endDeg: number,
+): string {
+  const s = (startDeg * Math.PI) / 180;
+  const e = (endDeg * Math.PI) / 180;
+  const xS = cx + rx * Math.cos(s);
+  const yS = cy + ry * Math.sin(s);
+  const xE = cx + rx * Math.cos(e);
+  const yE = cy + ry * Math.sin(e);
+  const delta = endDeg - startDeg;
+  const largeArc = Math.abs(delta) > 180 ? 1 : 0;
+  const sweep = delta >= 0 ? 1 : 0;
+  return `M${xS},${yS} A${rx},${ry} 0 ${largeArc},${sweep} ${xE},${yE}`;
+}
+
 presetShapes.set("curvedRightArrow", (w, h, adjustments) => {
-  // A local arc helper, because the OOXML formulas mix positive/negative
-  // sweeps that do not map 1:1 to the generic shapeArc() helper.
   const adj1Raw = adjustments?.get("adj1") ?? 25000;
   const adj2Raw = adjustments?.get("adj2") ?? 50000;
   const adj3Raw = adjustments?.get("adj3") ?? 25000;
@@ -1277,46 +1248,27 @@ presetShapes.set("curvedRightArrow", (w, h, adjustments) => {
   const swAngDg = (swAng * 180) / Math.PI;
   const swAng2Dg = (swAng2 * 180) / Math.PI;
 
-  const arc = (
-    cx: number,
-    cy: number,
-    rx: number,
-    ry: number,
-    startDeg: number,
-    endDeg: number,
-  ): string => {
-    const s = (startDeg * Math.PI) / 180;
-    const e = (endDeg * Math.PI) / 180;
-    const xS = cx + rx * Math.cos(s);
-    const yS = cy + ry * Math.sin(s);
-    const xE = cx + rx * Math.cos(e);
-    const yE = cy + ry * Math.sin(e);
-    const delta = endDeg - startDeg;
-    const largeArc = Math.abs(delta) > 180 ? 1 : 0;
-    const sweep = delta >= 0 ? 1 : 0;
-    return `M${xS},${yS} A${rx},${ry} 0 ${largeArc},${sweep} ${xE},${yE}`;
-  };
-
   return [
     `M${l},${hR}`,
-    arc(w, hR, w, hR, cd2, cd2 + mswAngDg).replace("M", "L"),
+    arcPath(w, hR, w, hR, cd2, cd2 + mswAngDg).replace("M", "L"),
     `L${x1},${y5}`,
     `L${x1},${y4}`,
     `L${r},${y6}`,
     `L${x1},${y8}`,
     `L${x1},${y7}`,
-    arc(w, y3, w, hR, stAngDg, stAngDg + swAngDg).replace("M", "L"),
+    arcPath(w, y3, w, hR, stAngDg, stAngDg + swAngDg).replace("M", "L"),
     "Z",
-    arc(w, hR, w, hR, cd2, cd2 + cd4),
+    arcPath(w, hR, w, hR, cd2, cd2 + cd4),
     `L${r},${th}`,
-    arc(w, y3, w, hR, c3d4, c3d4 + swAng2Dg).replace("M", "L"),
+    arcPath(w, y3, w, hR, c3d4, c3d4 + swAng2Dg).replace("M", "L"),
     "Z",
   ].join(" ");
 });
 
 presetShapes.set("curvedLeftArrow", (w, h, adjustments) =>
-  mirrorAbsolutePathHorizontally(
+  mirrorAbsolutePath(
     presetShapes.get("curvedRightArrow")!(w, h, adjustments),
+    "x",
     w,
   ),
 );
@@ -1380,32 +1332,12 @@ function buildCurvedVerticalArrowMultiPath(
 
   const mirrored: PresetSubPath[] = ordered.map((path) => ({
     ...path,
-    d: mirrorAbsolutePathVertically(path.d, h),
+    d: mirrorAbsolutePath(path.d, "y", h),
   }));
   return mirrored.reverse();
 }
 
 presetShapes.set("curvedUpArrow", (w, h, adjustments) => {
-  const arc = (
-    cx: number,
-    cy: number,
-    rx: number,
-    ry: number,
-    startDeg: number,
-    endDeg: number,
-  ): string => {
-    const s = (startDeg * Math.PI) / 180;
-    const e = (endDeg * Math.PI) / 180;
-    const xS = cx + rx * Math.cos(s);
-    const yS = cy + ry * Math.sin(s);
-    const xE = cx + rx * Math.cos(e);
-    const yE = cy + ry * Math.sin(e);
-    const delta = endDeg - startDeg;
-    const largeArc = Math.abs(delta) > 180 ? 1 : 0;
-    const sweep = delta >= 0 ? 1 : 0;
-    return `M${xS},${yS} A${rx},${ry} 0 ${largeArc},${sweep} ${xE},${yE}`;
-  };
-
   const ss = Math.min(w, h);
   const wd2 = w / 2;
   const a1Raw = adjustments?.get("adj1") ?? 25000;
@@ -1444,42 +1376,22 @@ presetShapes.set("curvedUpArrow", (w, h, adjustments) => {
   const swAngDeg = (swAng * 180) / Math.PI;
 
   return [
-    arc(wR, 0, wR, h, stAng2Deg, stAng2Deg + swAng2Deg),
+    arcPath(wR, 0, wR, h, stAng2Deg, stAng2Deg + swAng2Deg),
     `L${x5},${y1}`,
     `L${x4},${y1}`,
     `L${x6},0`,
     `L${x8},${y1}`,
     `L${x7},${y1}`,
-    arc(x3, 0, wR, h, stAng3Deg, stAng3Deg + swAngDeg).replace("M", "L"),
+    arcPath(x3, 0, wR, h, stAng3Deg, stAng3Deg + swAngDeg).replace("M", "L"),
     `L${wR},${h}`,
-    arc(wR, 0, wR, h, 90, 180).replace("M", "L"),
+    arcPath(wR, 0, wR, h, 90, 180).replace("M", "L"),
     `L${th},0`,
-    arc(x3, 0, wR, h, 180, 90).replace("M", "L"),
+    arcPath(x3, 0, wR, h, 180, 90).replace("M", "L"),
     "Z",
   ].join(" ");
 });
 
 presetShapes.set("curvedDownArrow", (w, h, adjustments) => {
-  const arc = (
-    cx: number,
-    cy: number,
-    rx: number,
-    ry: number,
-    startDeg: number,
-    endDeg: number,
-  ): string => {
-    const s = (startDeg * Math.PI) / 180;
-    const e = (endDeg * Math.PI) / 180;
-    const xS = cx + rx * Math.cos(s);
-    const yS = cy + ry * Math.sin(s);
-    const xE = cx + rx * Math.cos(e);
-    const yE = cy + ry * Math.sin(e);
-    const delta = endDeg - startDeg;
-    const largeArc = Math.abs(delta) > 180 ? 1 : 0;
-    const sweep = delta >= 0 ? 1 : 0;
-    return `M${xS},${yS} A${rx},${ry} 0 ${largeArc},${sweep} ${xE},${yE}`;
-  };
-
   const ss = Math.min(w, h);
   const wd2 = w / 2;
   const a1Raw = adjustments?.get("adj1") ?? 25000;
@@ -1520,15 +1432,15 @@ presetShapes.set("curvedDownArrow", (w, h, adjustments) => {
     `M${x6},${h}`,
     `L${x4},${y1}`,
     `L${x5},${y1}`,
-    arc(wR, h, wR, h, stAng, stAng - swAngDeg).replace("M", "L"),
+    arcPath(wR, h, wR, h, stAng, stAng - swAngDeg).replace("M", "L"),
     `L${x3},0`,
-    arc(x3, h, wR, h, 270, 270 + swAngDeg).replace("M", "L"),
+    arcPath(x3, h, wR, h, 270, 270 + swAngDeg).replace("M", "L"),
     `L${x5 + th},${y1}`,
     `L${x8},${y1}`,
     "Z",
     `M${x3},0`,
-    arc(x3, h, wR, h, stAng2, stAng2 + swAng2).replace("M", "L"),
-    arc(wR, h, wR, h, 180, 180 + swAng3).replace("M", "L"),
+    arcPath(x3, h, wR, h, stAng2, stAng2 + swAng2).replace("M", "L"),
+    arcPath(wR, h, wR, h, 180, 180 + swAng3).replace("M", "L"),
     "Z",
   ].join(" ");
 });
