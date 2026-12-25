@@ -184,8 +184,7 @@ export const XML_DECLARATION =
 
 let sharedSerializer: XMLSerializer | undefined;
 
-// Drops the `<?xml ...?>` declaration, which `readXmlDeclaration` keeps.
-export function serializeXml(root: Element): string {
+export function serializeWithoutDeclaration(root: Element): string {
   sharedSerializer ??= new XMLSerializer();
   return sharedSerializer.serializeToString(root);
 }
@@ -195,5 +194,5 @@ export function readXmlDeclaration(text: string): string {
 }
 
 export function serializePartText(root: Element, originalText: string): string {
-  return readXmlDeclaration(originalText) + serializeXml(root);
+  return readXmlDeclaration(originalText) + serializeWithoutDeclaration(root);
 }

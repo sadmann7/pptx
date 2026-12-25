@@ -3730,14 +3730,12 @@ function passMergeOn(
   if (acrossSpan !== null) next.setAttribute(across, acrossSpan);
 }
 
-// Takes the cells above or left of a hidden one. The nearest that isn't hidden starts
-// the merged block.
 function resizeMerge(
-  cells: (Element | undefined)[],
+  cellsBefore: (Element | undefined)[],
   flag: "hMerge" | "vMerge",
   change: number,
 ): void {
-  const origin = [...cells]
+  const origin = [...cellsBefore]
     .reverse()
     .find((cell) => cell && !getIsMergeFlag(cell, flag));
   const span = flag === "vMerge" ? "rowSpan" : "gridSpan";

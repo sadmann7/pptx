@@ -1056,7 +1056,6 @@ export class PptxViewer extends EventTarget {
     this.emitSlideUnmounted(index);
   }
 
-  // Returns every slide's wrapper, or the ones added before the render went stale.
   private async appendListSlides(
     displayWidth: number,
     displayHeight: number,

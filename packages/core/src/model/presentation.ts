@@ -723,8 +723,7 @@ function toGroupChildXfrm(
   };
 }
 
-// Returns whether the entry has a position and size to inherit.
-function inheritXfrm(
+function tryInheritXfrm(
   node: SlideNode | BaseNodeData,
   entry: PlaceholderEntry,
   { parentGroup }: PlaceholderInheritanceOptions,
@@ -757,7 +756,7 @@ export function resolveNodePlaceholderInheritance(
 
   if (layoutMatch) {
     inheritPlaceholderType(node.placeholder, layoutMatch.node);
-    hasLayoutXfrm = inheritXfrm(node, layoutMatch, options);
+    hasLayoutXfrm = tryInheritXfrm(node, layoutMatch, options);
 
     // A placeholder's bodyPr (anchor, insets) comes from its layout placeholder.
     if (textBody) {
@@ -785,6 +784,6 @@ export function resolveNodePlaceholderInheritance(
   if (!masterMatch) return;
 
   inheritPlaceholderType(node.placeholder, masterMatch.node);
-  if (!hasLayoutXfrm) inheritXfrm(node, masterMatch, options);
+  if (!hasLayoutXfrm) tryInheritXfrm(node, masterMatch, options);
   if (textBody) textBody.layoutBodyProperties ??= getPhBodyPr(masterMatch.node);
 }
