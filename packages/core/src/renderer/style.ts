@@ -10,17 +10,25 @@ import {
 import type { ColorModifier } from "../utils/color";
 import { RenderContext } from "./context";
 
+function buildAttributeKey(node: SafeXmlNode): string {
+  const attributes = node.element?.attributes;
+  if (!attributes) return "";
+  let key = "";
+  for (let i = 0; i < attributes.length; i++) {
+    key += `${attributes[i].name}=${attributes[i].value};`;
+  }
+  return key;
+}
+
 function buildColorCacheKey(colorNode: SafeXmlNode): string {
-  const parts: string[] = [colorNode.localName, colorNode.attr("val") ?? ""];
+  const parts: string[] = [colorNode.localName, buildAttributeKey(colorNode)];
   for (const child of colorNode.allChildren()) {
     const tag = child.localName;
-    const val = child.attr("val") ?? child.attr("amt");
-    if (tag) parts.push(`${tag}:${val ?? ""}`);
+    if (tag) parts.push(`${tag}:${buildAttributeKey(child)}`);
     // Wrapper nodes hold their color in a nested child.
     for (const grandchild of child.allChildren()) {
       const gtag = grandchild.localName;
-      const gval = grandchild.attr("val") ?? grandchild.attr("amt");
-      if (gtag) parts.push(`${gtag}:${gval ?? ""}`);
+      if (gtag) parts.push(`${gtag}:${buildAttributeKey(grandchild)}`);
     }
   }
   return parts.join("|");
