@@ -3939,46 +3939,6 @@ presetShapes.set("funnel", (w, h) => {
   return `${body} ${inset}`;
 });
 
-export interface PresetOverlay {
-  path: string;
-  fillModifier: "lighten";
-}
-
-export type PresetOverlayGenerator = (
-  w: number,
-  h: number,
-  adjustments?: Map<string, number>,
-) => PresetOverlay[];
-
-const presetOverlays: Map<string, PresetOverlayGenerator> = new Map();
-
-presetOverlays.set("can", (w, h) => {
-  const ry = h * 0.1;
-  const rx = w / 2;
-  return [
-    {
-      path: [
-        `M0,${ry}`,
-        `A${rx},${ry} 0 0,1 ${w},${ry}`,
-        `A${rx},${ry} 0 0,1 0,${ry}`,
-        "Z",
-      ].join(" "),
-      fillModifier: "lighten",
-    },
-  ];
-});
-
-export function getPresetOverlays(
-  shapeType: string,
-  w: number,
-  h: number,
-  adjustments?: Map<string, number>,
-): PresetOverlay[] {
-  const key = shapeType.toLowerCase();
-  const gen = presetOverlays.get(key) ?? presetOverlays.get(shapeType);
-  return gen ? gen(w, h, adjustments) : [];
-}
-
 export interface PresetSubPath {
   d: string;
   // OOXML path fill modes: darken and darkenLess multiply the fill by about 60% and 80% gray.
