@@ -136,7 +136,7 @@ interface NumberFormatSection {
   scale: number;
 }
 
-// Returns undefined for date, scientific, fraction and General sections.
+// Returns undefined for date, scientific, fraction, text and General sections.
 function parseNumberFormatSection(
   section: string,
 ): NumberFormatSection | undefined {
@@ -174,6 +174,7 @@ function parseNumberFormatSection(
         addLiteral(directive.slice(1).split("-")[0]);
       i = end;
     } else if (ch === "0" || ch === "#" || ch === "?") {
+      if (suffix) return undefined;
       pattern += ch;
     } else if (ch === "." && !pattern.includes(".")) {
       pattern += ch;
@@ -182,9 +183,11 @@ function parseNumberFormatSection(
     } else if (ch === "%") {
       addLiteral(ch);
       scale *= 100;
-    } else if (ch === "@") {
-      continue;
-    } else if (/[dmyhs]/i.test(ch) || section.startsWith("General", i)) {
+    } else if (
+      ch === "@" ||
+      /[dmyhs]/i.test(ch) ||
+      /^general/i.test(section.slice(i))
+    ) {
       return undefined;
     } else if ((ch === "E" || ch === "e") && (next === "+" || next === "-")) {
       return undefined;
@@ -229,15 +232,54 @@ function roundToDecimalDigits(value: number, digits: number): number {
   return Number.isNaN(rounded) ? precise : rounded;
 }
 
+function meetsFormatCondition(
+  section: string,
+  value: number,
+): boolean | undefined {
+  const condition = /\[(<=|>=|<>|<|>|=)\s*(-?\d*\.?\d+)\]/.exec(section);
+  if (!condition) return undefined;
+  const limit = Number(condition[2]);
+  switch (condition[1]) {
+    case "<":
+      return value < limit;
+    case "<=":
+      return value <= limit;
+    case ">":
+      return value > limit;
+    case ">=":
+      return value >= limit;
+    case "=":
+      return value === limit;
+    default:
+      return value !== limit;
+  }
+}
+
+function chooseFormatSection(sections: string[], value: number): number {
+  const first = meetsFormatCondition(sections[0], value);
+  const second = meetsFormatCondition(sections[1] ?? "", value);
+  if (first === undefined && second === undefined) {
+    if (value < 0 && sections.length > 1) return 1;
+    return value === 0 && sections.length > 2 ? 2 : 0;
+  }
+  if (first) return 0;
+  if (second) return 1;
+  if (first === undefined) return 0;
+  return second === undefined ? 1 : 2;
+}
+
 function formatOfficeNumber(
   value: number,
   formatCode: string,
 ): string | undefined {
   const sections = splitFormatSections(formatCode);
-  const useNegativeSection = value < 0 && sections.length > 1;
-  const useZeroSection = value === 0 && sections.length > 2;
+  // A last section with @ formats text, so numbers never use it.
+  if (sections.length > 1 && sections.at(-1)?.includes("@")) sections.pop();
+  const index = chooseFormatSection(sections, value);
+  const useNegativeSection =
+    index === 1 && value < 0 && !/\[[<>=]/.test(formatCode);
   const section = parseNumberFormatSection(
-    sections[useNegativeSection ? 1 : useZeroSection ? 2 : 0],
+    sections[Math.min(index, sections.length - 1)],
   );
   if (!section) return undefined;
   if (!section.hasDigits) return (section.prefix + section.suffix).trim();

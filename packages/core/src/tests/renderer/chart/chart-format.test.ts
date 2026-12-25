@@ -70,6 +70,37 @@ describe("formatValue", () => {
     expect(formatValue(0.285, "0%")).toBe("29%");
   });
 
+  it.each([
+    [2500000, '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0', "2.5M"],
+    [1500, '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0', "1.5K"],
+    [950, '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0', "950"],
+    [42, '[>999999]#,,"M";[>999]#,"K";#', "42"],
+    [42, '[>=1000]#,##0,"K";0', "42"],
+    [-5, '[>=1000]0,"K";0', "-5"],
+    [5, "[<10]0.0;0", "5.0"],
+  ])(
+    "picks the section whose condition %s meets in %s",
+    (value, code, text) => {
+      expect(formatValue(value, code)).toBe(text);
+    },
+  );
+
+  it("leaves the text section to text", () => {
+    expect(formatValue(-12, "0.00;@")).toBe("-12.00");
+    expect(formatValue(12, "@")).toBe(formatValue(12, "General"));
+    expect(formatValue(-12, "[$-409]mmm-yy;@")).toBe(
+      formatValue(-12, "General"),
+    );
+  });
+
+  it.each([
+    [1234567, "000-0000"],
+    [930, '0":"00'],
+    [12, "GENERAL"],
+  ])("formats %s like General for the code %s", (value, code) => {
+    expect(formatValue(value, code)).toBe(formatValue(value, "General"));
+  });
+
   it("rounds to integers for integer-only codes", () => {
     expect(formatValue(7.6, "0")).toBe("8");
   });
