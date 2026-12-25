@@ -338,7 +338,6 @@ function makeLoca(offsets: Uint32Array, shortFormat: boolean): Uint8Array {
 export function parseCtf(
   streams: readonly [Uint8Array, Uint8Array, Uint8Array],
   limits: DecoderLimits,
-  onWarn?: (message: string) => void,
 ): SfntContainer {
   const restData = streams[0];
   const directory = new Reader(restData);
@@ -424,7 +423,6 @@ export function parseCtf(
     loca = makeLoca(reconstructed.offsets, isShortLoca);
   }
 
-  const droppedTables: string[] = [];
   const tables: SfntTable[] = [];
   for (const entry of entries) {
     let data: Uint8Array;
@@ -432,18 +430,9 @@ export function parseCtf(
     else if (loca && entry.tag === "loca") data = loca;
     else if (entry.tag === "head") data = head;
     else if (entry.tag === "cvt ") data = decodeCvt(tableView(restData, entry));
-    else if (entry.tag === "hdmx" || entry.tag === "VDMX") {
-      droppedTables.push(entry.tag);
-      onWarn?.(
-        `Dropped optional ${entry.tag} table; outlines and metrics remain usable.`,
-      );
-      continue;
-    } else data = tableView(restData, entry);
+    else if (entry.tag === "hdmx" || entry.tag === "VDMX") continue;
+    else data = tableView(restData, entry);
     tables.push({ tag: entry.tag, data });
   }
-  return {
-    sfntVersion,
-    tables,
-    ...(droppedTables.length ? { droppedTables } : {}),
-  };
+  return { sfntVersion, tables };
 }

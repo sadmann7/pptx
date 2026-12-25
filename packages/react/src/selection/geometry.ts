@@ -225,21 +225,6 @@ export interface ResizeScale {
   y: number;
 }
 
-// A zero-extent axis reports 1 rather than dividing by zero.
-export function handleScale(
-  origin: Rect,
-  handle: HandleDirection,
-  dx: number,
-  dy: number,
-  lockAspect = false,
-): ResizeScale {
-  const next = resizeRect(origin, handle, dx, dy, lockAspect);
-  return {
-    x: origin.w === 0 ? 1 : next.w / origin.w,
-    y: origin.h === 0 ? 1 : next.h / origin.h,
-  };
-}
-
 // PowerPoint scales each shape in a multi-selection in place, so the gaps between them don't scale.
 export function scaleRectFromHandle(
   rect: Rect,

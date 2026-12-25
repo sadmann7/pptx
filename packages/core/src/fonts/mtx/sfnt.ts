@@ -11,7 +11,6 @@ export interface SfntTable {
 export interface SfntContainer {
   sfntVersion: number;
   tables: SfntTable[];
-  droppedTables?: string[];
 }
 
 export function tagAt(data: Uint8Array, offset: number): string {

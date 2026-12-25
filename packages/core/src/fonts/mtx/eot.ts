@@ -171,9 +171,3 @@ export function parseEotMetadata(data: Uint8Array): EotMetadata {
     badVersion: parsedVersion !== declaredVersion,
   };
 }
-
-export function canLegallyEdit(
-  metadata: Pick<EotMetadata, "permissions">,
-): boolean {
-  return metadata.permissions === 0 || (metadata.permissions & 0x0008) !== 0;
-}

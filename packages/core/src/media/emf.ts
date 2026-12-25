@@ -51,7 +51,7 @@ export function parseEmfContent(data: Uint8Array): EmfContent {
     }
 
     if (recordType === EMR_STRETCHDIBITS && recordSize > 80) {
-      const result = parseStretchDibits(data, view, offset, recordSize);
+      const result = parseStretchDibits(data, view, offset);
       if (result) return result;
     }
 
@@ -87,7 +87,7 @@ function parseGdiComment(
     }
 
     if (publicType === GDIC_MULTIFORMATS && offset + 24 <= data.length) {
-      const result = parseMultiformats(data, view, offset, recordSize);
+      const result = parseMultiformats(data, view, offset);
       if (result) return result;
     }
   }
@@ -105,7 +105,6 @@ function parseMultiformats(
   data: Uint8Array,
   view: DataView,
   offset: number,
-  _recordSize: number,
 ): EmfContent | null {
   // Offsets from the record start: commentIdentifier +12, publicCommentIdentifier
   // +16, outputRect +20 (a 16-byte RECTL), countFormats +36, then the format
@@ -158,7 +157,6 @@ function parseStretchDibits(
   data: Uint8Array,
   view: DataView,
   offset: number,
-  _recordSize: number,
 ): EmfContent | null {
   // STRETCHDIBITS offsets from the record start: type 0, size 4, rclBounds 8 (16
   // bytes), then 4-byte xDest 24, yDest 28, xSrc 32, ySrc 36, cxSrc 40, cySrc 44,

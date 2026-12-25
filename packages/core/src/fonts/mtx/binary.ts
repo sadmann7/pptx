@@ -31,12 +31,6 @@ export class Reader {
     }
   }
 
-  seek(pos: number): void {
-    if (!Number.isSafeInteger(pos) || pos < 0 || pos > this.end)
-      fail("BOUNDS", "Invalid seek", pos);
-    this.pos = pos;
-  }
-
   skip(count: number): void {
     this.ensure(count);
     this.pos += count;
@@ -45,10 +39,6 @@ export class Reader {
   u8(): number {
     this.ensure(1);
     return this.data[this.pos++]!;
-  }
-  i8(): number {
-    const n = this.u8();
-    return n & 0x80 ? n - 0x100 : n;
   }
 
   u16be(): number {
@@ -138,9 +128,6 @@ export class Writer {
     this.grow(1);
     this.data[this.length++] = value;
   }
-  i8(value: number): void {
-    this.u8(value);
-  }
   u16be(value: number): void {
     this.grow(2);
     this.view.setUint16(this.length, value, false);
@@ -150,11 +137,6 @@ export class Writer {
     this.grow(2);
     this.view.setInt16(this.length, value, false);
     this.length += 2;
-  }
-  u24be(value: number): void {
-    this.u8(value >>> 16);
-    this.u8(value >>> 8);
-    this.u8(value);
   }
   u32be(value: number): void {
     this.grow(4);
@@ -168,11 +150,6 @@ export class Writer {
     this.length += value.length;
   }
 
-  zeros(count: number): void {
-    this.grow(count);
-    this.data.fill(0, this.length, this.length + count);
-    this.length += count;
-  }
   align(multiple: number): void {
     while (this.length % multiple) this.u8(0);
   }
@@ -180,11 +157,6 @@ export class Writer {
     if (offset + 2 > this.length)
       fail("BOUNDS", "Patch outside output", offset);
     this.view.setUint16(offset, value, false);
-  }
-  patchU32be(offset: number, value: number): void {
-    if (offset + 4 > this.length)
-      fail("BOUNDS", "Patch outside output", offset);
-    this.view.setUint32(offset, value >>> 0, false);
   }
   // Ownership transfers to the caller: an exactly sized buffer is returned without a
   // copy, so the writer must not be used afterwards.

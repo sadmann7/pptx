@@ -13,9 +13,6 @@ out
 .next/
 next-env.d.ts
 
-# Generated files
-apps/web/src/routeTree.gen.ts
-
 # Environment variables
 .env
 .env*.local
@@ -43,10 +40,6 @@ lerna-debug.log*
 
 # Turbo
 .turbo
-.nx
-
-# Better-T-Stack
-.alchemy
 
 # Testing
 .nyc_output

@@ -2,7 +2,7 @@ import type * as React from "react";
 
 import { linearTiming, TransitionSeries } from "@remotion/transitions";
 import { fade } from "@remotion/transitions/fade";
-import { AbsoluteFill, CalculateMetadataFunction, staticFile } from "remotion";
+import { AbsoluteFill } from "remotion";
 
 import { CompositionScene } from "@/components/scenes/composition-scene";
 import { CtaScene } from "@/components/scenes/cta-scene";
@@ -14,10 +14,8 @@ import {
   COMPOSITION_DURATION,
   CTA_DURATION,
   DEMO_DURATION,
-  EDITOR_DEMO_FILE,
   FEATURES_DURATION,
   HANDOFF_FRAMES,
-  launchDuration,
   SPOTLIGHTS_TOTAL,
   TITLE_DURATION,
 } from "@/lib/constants";
@@ -26,25 +24,6 @@ import { FADE_DURATION } from "@/lib/timing";
 
 const fadeTiming = linearTiming({ durationInFrames: FADE_DURATION });
 const handoffTiming = linearTiming({ durationInFrames: HANDOFF_FRAMES });
-
-export const calculateLaunchMetadata: CalculateMetadataFunction<
-  LaunchProps
-> = async () => {
-  let hasEditorDemo = false;
-  try {
-    const response = await fetch(staticFile(EDITOR_DEMO_FILE), {
-      method: "HEAD",
-    });
-    hasEditorDemo = response.ok;
-  } catch {
-    hasEditorDemo = false;
-  }
-
-  return {
-    props: { hasEditorDemo },
-    durationInFrames: launchDuration(hasEditorDemo),
-  };
-};
 
 function getIsHandoff(
   from: React.Key | null | undefined,
@@ -56,15 +35,7 @@ function getIsHandoff(
   );
 }
 
-interface LaunchProps extends Record<string, unknown> {
-  hasEditorDemo: boolean;
-}
-
-export const DEFAULT_LAUNCH_PROPS: LaunchProps = {
-  hasEditorDemo: false,
-};
-
-export function Launch({ hasEditorDemo = false }: LaunchProps) {
+export function Launch() {
   const scenes = [
     <TransitionSeries.Sequence key="title" durationInFrames={TITLE_DURATION}>
       <TitleScene />
@@ -79,18 +50,11 @@ export function Launch({ hasEditorDemo = false }: LaunchProps) {
       key="composition"
       durationInFrames={COMPOSITION_DURATION}
     >
-      <CompositionScene isHandoff={hasEditorDemo} />
+      <CompositionScene />
     </TransitionSeries.Sequence>,
-    ...(hasEditorDemo
-      ? [
-          <TransitionSeries.Sequence
-            key="demo"
-            durationInFrames={DEMO_DURATION}
-          >
-            <DemoScene />
-          </TransitionSeries.Sequence>,
-        ]
-      : []),
+    <TransitionSeries.Sequence key="demo" durationInFrames={DEMO_DURATION}>
+      <DemoScene />
+    </TransitionSeries.Sequence>,
     <TransitionSeries.Sequence
       key="features"
       durationInFrames={FEATURES_DURATION}

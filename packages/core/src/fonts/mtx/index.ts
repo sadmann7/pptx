@@ -1,35 +1,25 @@
 import { Reader } from "./binary";
 import { parseCtf } from "./ctf";
 import {
-  canLegallyEdit,
   parseEotMetadata,
   TTEMBED_SUBSET,
   TTEMBED_TTCOMPRESSED,
   TTEMBED_XORENCRYPTDATA,
-  type EotMetadata,
-  type EotVersion,
 } from "./eot";
 import { fail, MtxError, type MtxErrorCode } from "./error";
 import { resolveLimits, type DecoderLimits } from "./limits";
 import { decompressLzcomp } from "./lzcomp";
-import {
-  buildSfnt,
-  validateSfnt,
-  type SfntContainer,
-  type SfntTable,
-} from "./sfnt";
+import { buildSfnt, validateSfnt } from "./sfnt";
 
 export interface DecodeOptions {
   // EOT XOR obfuscation, undone before unpacking.
   encrypted?: boolean;
   compressed?: boolean;
   limits?: Partial<DecoderLimits>;
-  onWarn?: (message: string) => void;
 }
 
 export interface UnpackedMtx {
   streams: [Uint8Array, Uint8Array, Uint8Array];
-  sizes: [number, number, number];
 }
 
 export function unpackMtx(
@@ -57,10 +47,7 @@ export function unpackMtx(
     unpack(offset2, offset3),
     unpack(offset3, size),
   ];
-  return {
-    streams,
-    sizes: [streams[0].length, streams[1].length, streams[2].length],
-  };
+  return { streams };
 }
 
 // An uncompressed block is already an sfnt, so it is only deobfuscated.
@@ -79,7 +66,7 @@ export function decodeMtx(
   if (!compressed) return decrypted;
   const limits = resolveLimits(options.limits);
   const unpacked = unpackMtx(decrypted, limits);
-  const container = parseCtf(unpacked.streams, limits, options.onWarn);
+  const container = parseCtf(unpacked.streams, limits);
   const font = buildSfnt(container, limits.maxFontBytes);
   validateSfnt(font);
   return font;
@@ -99,7 +86,6 @@ export function eotToTtf(
 }
 
 export {
-  canLegallyEdit,
   MtxError,
   parseCtf,
   parseEotMetadata,
@@ -108,11 +94,4 @@ export {
   TTEMBED_XORENCRYPTDATA,
   validateSfnt,
 };
-export type {
-  DecoderLimits,
-  EotMetadata,
-  EotVersion,
-  MtxErrorCode,
-  SfntContainer,
-  SfntTable,
-};
+export type { MtxErrorCode };
