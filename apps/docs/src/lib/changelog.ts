@@ -6,11 +6,7 @@ const CHANGELOG_ROUTE = `${DOCS_ROUTE}/changelog`;
 export function getChangelogPages() {
   return source
     .getPages()
-    .filter(
-      (page) =>
-        page.url.startsWith(`${CHANGELOG_ROUTE}/`) &&
-        page.url !== CHANGELOG_ROUTE,
-    )
+    .filter((page) => page.url.startsWith(`${CHANGELOG_ROUTE}/`))
     .map((page) => ({
       ...page,
       date: page.data.date ? new Date(page.data.date) : null,

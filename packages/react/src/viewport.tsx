@@ -31,6 +31,20 @@ function getIsScrollable(overflow: string): boolean {
   return overflow === "auto" || overflow === "scroll";
 }
 
+function findScroller(
+  from: EventTarget | null,
+  root: Element,
+  isScroller: (element: Element) => boolean,
+): Element | null {
+  let element = from instanceof Element ? from : null;
+  while (element) {
+    if (isScroller(element)) return element;
+    if (element === root) break;
+    element = element.parentElement;
+  }
+  return null;
+}
+
 // Firefox reports lines, or pages when scrolling by page.
 function getWheelDeltaPx(event: WheelEvent): number {
   if (event.deltaMode === 1) return event.deltaY * 16;
@@ -156,17 +170,11 @@ export const Viewport = React.forwardRef<HTMLDivElement, ViewportProps>(
       let cooldownUntil = 0;
 
       // Resolved per event rather than assumed to be the slide wrapper, for custom `render` layouts.
-      function findScroller(from: EventTarget | null): Element | null {
-        let element = from instanceof Element ? from : null;
-        while (element) {
-          if (element.scrollHeight > element.clientHeight + 1) {
-            const { overflowY } = getComputedStyle(element);
-            if (overflowY === "auto" || overflowY === "scroll") return element;
-          }
-          if (element === viewportElement) break;
-          element = element.parentElement;
-        }
-        return null;
+      function getScrollsDown(element: Element): boolean {
+        return (
+          element.scrollHeight > element.clientHeight + 1 &&
+          getIsScrollable(getComputedStyle(element).overflowY)
+        );
       }
 
       function onWheel(event: WheelEvent): void {
@@ -179,7 +187,11 @@ export const Viewport = React.forwardRef<HTMLDivElement, ViewportProps>(
           return;
 
         const goingDown = event.deltaY > 0;
-        const scroller = findScroller(event.target);
+        const scroller = findScroller(
+          event.target,
+          viewportElement,
+          getScrollsDown,
+        );
         if (scroller) {
           const atBottom =
             scroller.scrollTop + scroller.clientHeight >=
@@ -220,21 +232,18 @@ export const Viewport = React.forwardRef<HTMLDivElement, ViewportProps>(
       const viewportElement = viewportRef.current;
 
       // Matched on `overflow`, not current scrollability: at a fitted zoom there is nothing to scroll yet.
-      function findScroller(from: EventTarget | null): Element | null {
-        let element = from instanceof Element ? from : null;
-        while (element) {
-          const { overflowX, overflowY } = getComputedStyle(element);
-          if (getIsScrollable(overflowX) || getIsScrollable(overflowY))
-            return element;
-          if (element === viewportElement) break;
-          element = element.parentElement;
-        }
-        return null;
+      function getCanScroll(element: Element): boolean {
+        const { overflowX, overflowY } = getComputedStyle(element);
+        return getIsScrollable(overflowX) || getIsScrollable(overflowY);
       }
 
       // Fractions, not scroll offsets: `margin: auto` centers the slide until it outgrows the viewport.
       function getAnchor(event: WheelEvent): ZoomAnchor | null {
-        const scroller = findScroller(event.target);
+        const scroller = findScroller(
+          event.target,
+          viewportElement,
+          getCanScroll,
+        );
         const content = scroller?.firstElementChild;
         if (!scroller || !(content instanceof HTMLElement)) return null;
 

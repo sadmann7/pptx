@@ -35,6 +35,7 @@ import {
   PPTX_DATASET,
 } from "@diceui/pptx-core";
 
+import { VISUALLY_HIDDEN_STYLE } from "../constant";
 import {
   RootContext,
   useActiveSlide,
@@ -217,17 +218,13 @@ function getNodePath(element: Element): string[] {
   return [];
 }
 
-const VISUALLY_HIDDEN: React.CSSProperties = {
-  position: "absolute",
-  width: 1,
-  height: 1,
-  margin: -1,
-  padding: 0,
-  overflow: "hidden",
-  clip: "rect(0 0 0 0)",
-  whiteSpace: "nowrap",
-  border: 0,
-};
+function selectedOrIdle(nodeIds: string[]): InternalState {
+  return nodeIds.length > 0 ? { mode: "selected", nodeIds } : { mode: "idle" };
+}
+
+function runEdit(action: () => Promise<void>): void {
+  action().catch((error) => console.warn("[pptx] edit failed:", error));
+}
 
 const PASTABLE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif"]);
 
@@ -859,6 +856,29 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       });
     }
 
+    function editAll(operations: EditOperation[]): Promise<EditResult> {
+      return store.edit(
+        operations.length === 1 ? operations[0] : { type: "batch", operations },
+      );
+    }
+
+    function commitTransforms(
+      operations: EditOperation[],
+      nodeIds: string[],
+      onRollback?: () => void,
+    ): void {
+      commitEdit(
+        () => editAll(operations),
+        onRollback,
+        () => {
+          for (const id of nodeIds) onNodeTransform?.(id);
+        },
+        (error) => {
+          for (const id of nodeIds) onNodeTransform?.(id, error);
+        },
+      );
+    }
+
     function enterTextMode(
       nodeId: string,
       clientX?: number,
@@ -1151,7 +1171,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (key === "Enter" && getParagraphText(paragraph)) return false;
       const isNested =
         paragraph.dataset[PPTX_DATASET.level] !== undefined && key === "Enter";
-      runShortcut(() =>
+      runEdit(() =>
         isNested
           ? changeIndent(-1)
           : applyFormat("paragraph", { list: "none" }),
@@ -1203,8 +1223,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const runs = scope.querySelectorAll<HTMLElement>(`[${PPTX_ATTRS.run}]`);
       const last = runs[runs.length - 1];
       if (!last) return false;
-      const selection = window.getSelection();
-      if (!selection) return false;
+      if (!window.getSelection()) return false;
 
       let target = last.lastChild;
       if (!target || target.nodeType !== Node.TEXT_NODE) {
@@ -1213,11 +1232,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       }
       // Chrome can't keep the caret in an empty text node, so the first keystroke
       // escapes the span; `interceptTextInsertion` handles that case.
-      const range = document.createRange();
-      range.setStart(target, (target.textContent ?? "").length);
-      range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
+      setCaret(target, (target.textContent ?? "").length);
       return true;
     }
 
@@ -1500,11 +1515,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         if (!selection) return;
         const position = document.caretPositionFromPoint(clientX, clientY);
         if (position) {
-          const range = document.createRange();
-          range.setStart(position.offsetNode, position.offset);
-          range.collapse(true);
-          selection.removeAllRanges();
-          selection.addRange(range);
+          setCaret(position.offsetNode, position.offset);
           fixupCaretAnchor(selection);
         }
       } catch {
@@ -1762,9 +1773,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       }));
       pendingRestoreRef.current = null;
       settleTyping(current);
-      await store.edit(
-        operations.length === 1 ? operations[0] : { type: "batch", operations },
-      );
+      await editAll(operations);
     }
 
     async function pasteIntoCells(
@@ -1825,9 +1834,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           getIsSameCell(start, current.cell) ? undefined : start,
         ),
       );
-      await store.edit(
-        operations.length === 1 ? operations[0] : { type: "batch", operations },
-      );
+      await editAll(operations);
     }
 
     function selectWholeTable(current: TextState): boolean {
@@ -1917,9 +1924,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         ];
       if (next) moveToCell(current, next, undefined, undefined, "all");
       else if (step === 1) {
-        changeTable({ type: "insertRow", side: "below" }, true).catch((error) =>
-          console.warn("[pptx] edit failed:", error),
-        );
+        runEdit(() => changeTable({ type: "insertRow", side: "below" }, true));
       }
       return true;
     }
@@ -1939,13 +1944,9 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function getRangeCells(current: TextState): TableCellAddress[] | null {
       const table = findNode(current.nodeId);
-      if (!current.cell || !current.rangeEnd || table?.nodeType !== "table")
-        return null;
-      const { start, end } = getTableCellRange(
-        table as TableNodeData,
-        current.rangeStart ?? current.cell,
-        current.rangeEnd,
-      );
+      const range = getCellRange();
+      if (!table || !range) return null;
+      const { start, end } = range;
       return getTableCells(table).filter(
         (cell) =>
           cell.row >= start.row &&
@@ -2021,11 +2022,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         settleTyping(current);
         current.editingElement.contentEditable = "false";
         setState({ mode: "selected", nodeIds: [nodeId] });
-        await store.edit(
-          operations.length === 1
-            ? operations[0]
-            : { type: "batch", operations },
-        );
+        await editAll(operations);
         resumeTextEditing(nodeId, next);
         return;
       }
@@ -2067,9 +2064,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       settleTyping(current);
       current.editingElement.contentEditable = "false";
       setState({ mode: "selected", nodeIds: [nodeId] });
-      await store.edit(
-        operations.length === 1 ? operations[0] : { type: "batch", operations },
-      );
+      await editAll(operations);
 
       let next: TableCellAddress;
       if (enterNewRow) {
@@ -2338,9 +2333,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const ids = dropNested(nodeIds.filter((id) => findNode(id)));
       const current = stateRef.current;
       if (current.mode === "text") commitTextEdits(current);
-      setState(
-        ids.length > 0 ? { mode: "selected", nodeIds: ids } : { mode: "idle" },
-      );
+      setState(selectedOrIdle(ids));
       if (focus) rootRef.current?.focus({ preventScroll: true });
     }
 
@@ -2393,11 +2386,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             style,
           }));
         if (operations.length === 0) return;
-        await store.edit(
-          operations.length === 1
-            ? operations[0]
-            : { type: "batch", operations },
-        );
+        await editAll(operations);
         return;
       }
 
@@ -2438,11 +2427,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         : null;
       settleTyping(current);
       try {
-        await store.edit(
-          operations.length === 1
-            ? operations[0]
-            : { type: "batch", operations },
-        );
+        await editAll(operations);
       } catch (error) {
         pendingRestoreRef.current = null;
         throw error;
@@ -2491,9 +2476,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function toggleList(list: ParagraphList): void {
       const isOn = readTextStyle()?.list === list;
-      runShortcut(() =>
-        applyFormat("paragraph", { list: isOn ? "none" : list }),
-      );
+      runEdit(() => applyFormat("paragraph", { list: isOn ? "none" : list }));
     }
 
     async function changeIndent(step: 1 | -1): Promise<void> {
@@ -2551,11 +2534,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
               : toOperations(node.id),
           );
         if (operations.length === 0) return;
-        await store.edit(
-          operations.length === 1
-            ? operations[0]
-            : { type: "batch", operations },
-        );
+        await editAll(operations);
         return;
       }
 
@@ -2637,11 +2616,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         : null;
       settleTyping(current);
       try {
-        await store.edit(
-          operations.length === 1
-            ? operations[0]
-            : { type: "batch", operations },
-        );
+        await editAll(operations);
       } catch (error) {
         pendingRestoreRef.current = null;
         throw error;
@@ -2815,22 +2790,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           position,
         });
       }
-      commitEdit(
-        () =>
-          store.edit(
-            operations.length === 1
-              ? operations[0]
-              : { type: "batch", operations },
-          ),
-        () =>
-          previewTableGrid(
-            getShapeElement(drag.nodeId),
-            drag.columns,
-            drag.rows,
-            drag.position,
-          ),
-        () => onNodeTransform?.(drag.nodeId),
-        (error) => onNodeTransform?.(drag.nodeId, error),
+      commitTransforms(operations, [drag.nodeId], () =>
+        previewTableGrid(
+          getShapeElement(drag.nodeId),
+          drag.columns,
+          drag.rows,
+          drag.position,
+        ),
       );
     }
 
@@ -3374,9 +3340,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           const step = event.shiftKey ? -1 : 1;
           if (isDetached && currentState.cell) return;
           if (!stepCellRef.current(currentState, step)) {
-            changeIndentRef
-              .current(step)
-              .catch((error) => console.warn("[pptx] edit failed:", error));
+            runEdit(() => changeIndentRef.current(step));
           }
           return;
         }
@@ -3418,9 +3382,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           currentState.rangeEnd
         ) {
           event.preventDefault();
-          clearCellRangeRef
-            .current(currentState)
-            .catch((error) => console.warn("[pptx] edit failed:", error));
+          runEdit(() => clearCellRangeRef.current(currentState));
         } else if (event.key === "Enter" && !currentState.rangeEnd) {
           event.preventDefault();
           if (isDetached) heldKeysRef.current += event.shiftKey ? "\v" : "\n";
@@ -3460,9 +3422,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         event.clipboardData.setData("text/plain", text);
         event.clipboardData.setData("text/html", html);
         if (event.type === "cut") {
-          clearCellRangeRef
-            .current(currentState)
-            .catch((error) => console.warn("[pptx] edit failed:", error));
+          runEdit(() => clearCellRangeRef.current(currentState));
         }
       }
 
@@ -3485,9 +3445,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           return;
         }
         event.preventDefault();
-        pasteIntoCellsRef
-          .current(currentState, rows)
-          .catch((error) => console.warn("[pptx] edit failed:", error));
+        runEdit(() => pasteIntoCellsRef.current(currentState, rows));
       }
 
       function onDocPointerMove(event: PointerEvent): void {
@@ -3800,11 +3758,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const tappedIds = nodeId ? [nodeId] : [];
       const nextIds =
         additive && nodeId ? toggleSelection(selectedIds, nodeId) : tappedIds;
-      setState(
-        nextIds.length > 0
-          ? { mode: "selected", nodeIds: nextIds }
-          : { mode: "idle" },
-      );
+      setState(selectedOrIdle(nextIds));
     }
 
     const hasOverlay = Boolean(presentation?.sourcePackage && slide);
@@ -4012,11 +3966,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         !isFreePlaceEvent(event)
       ) {
         const nextIds = toggleSelection(selectedIds, nodeId);
-        setState(
-          nextIds.length > 0
-            ? { mode: "selected", nodeIds: nextIds }
-            : { mode: "idle" },
-        );
+        setState(selectedOrIdle(nextIds));
         return;
       }
 
@@ -4384,7 +4334,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
               h: Math.abs(a.y - b.y),
             }
           : null;
-        runShortcut(() => insertDrawn(tool, rect, a));
+        runEdit(() => insertDrawn(tool, rect, a));
         return;
       }
       if (drag.mode === "marquee") {
@@ -4392,11 +4342,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         if (!isBandDrag(startX, startY, curX, curY)) {
           // With modifiers held, a stray click keeps the selection being added to.
           const ids = clickIds ?? baseIds;
-          setState(
-            ids.length > 0
-              ? { mode: "selected", nodeIds: ids }
-              : { mode: "idle" },
-          );
+          setState(selectedOrIdle(ids));
           return;
         }
         // PowerPoint selects shapes fully enclosed by the rubber band.
@@ -4420,11 +4366,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           })
           .map((node) => node.id);
         const nextIds = dropNested(mergeSelection(baseIds, contained));
-        setState(
-          nextIds.length > 0
-            ? { mode: "selected", nodeIds: nextIds }
-            : { mode: "idle" },
-        );
+        setState(selectedOrIdle(nextIds));
       } else if (drag.mode === "move") {
         const {
           nodeIds,
@@ -4448,12 +4390,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           const copies = [...dragCopiesRef.current.values()];
           dragCopiesRef.current.clear();
           commitEdit(
-            () =>
-              store.edit(
-                operations.length === 1
-                  ? operations[0]
-                  : { type: "batch", operations },
-              ),
+            () => editAll(operations),
             () => {
               for (const copy of copies) copy.remove();
             },
@@ -4464,42 +4401,21 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         } else if (moved && selectedNodes.length > 0) {
           const movingNodes = selectedNodes;
           setState({ mode: "selected", nodeIds });
-          commitEdit(
-            () =>
-              store.edit(
-                movingNodes.length === 1
-                  ? {
-                      type: "setNodeTransform",
-                      slideId: slideId!,
-                      nodeId: movingNodes[0].id,
-                      position: {
-                        x: movingNodes[0].position.x + dx,
-                        y: movingNodes[0].position.y + dy,
-                      },
-                    }
-                  : {
-                      type: "batch",
-                      operations: movingNodes.map((node) => ({
-                        type: "setNodeTransform",
-                        slideId: slideId!,
-                        nodeId: node.id,
-                        position: {
-                          x: node.position.x + dx,
-                          y: node.position.y + dy,
-                        },
-                      })),
-                    },
-              ),
+          commitTransforms(
+            movingNodes.map((node) => ({
+              type: "setNodeTransform",
+              slideId: slideId!,
+              nodeId: node.id,
+              position: {
+                x: node.position.x + dx,
+                y: node.position.y + dy,
+              },
+            })),
+            nodeIds,
             () => {
               for (const node of movingNodes) {
                 offsetShape(node, getShapeElement(node.id), 0, 0);
               }
-            },
-            () => {
-              for (const id of nodeIds) onNodeTransform?.(id);
-            },
-            (error) => {
-              for (const id of nodeIds) onNodeTransform?.(id, error);
             },
           );
         } else {
@@ -4512,11 +4428,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           if (isMultiSelect && isHeld && event.pointerType !== "mouse") {
             setState({ mode: "selected", nodeIds });
           } else if (clickIds) {
-            setState(
-              clickIds.length > 0
-                ? { mode: "selected", nodeIds: clickIds }
-                : { mode: "idle" },
-            );
+            setState(selectedOrIdle(clickIds));
           } else if (wasSelected && !isHeldTouch && nodeHasText(primaryId)) {
             enterTextMode(primaryId, drag.startX, drag.startY);
           } else {
@@ -4537,26 +4449,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           restoreRotation();
           return;
         }
-        const operations = rotatingNodes.map((node) => ({
-          type: "setNodeTransform" as const,
-          slideId: slideId!,
-          nodeId: node.id,
-          rotation: normalizeAngle(node.rotation + delta),
-        }));
-        commitEdit(
-          () =>
-            store.edit(
-              operations.length === 1
-                ? operations[0]
-                : { type: "batch", operations },
-            ),
+        commitTransforms(
+          rotatingNodes.map((node) => ({
+            type: "setNodeTransform",
+            slideId: slideId!,
+            nodeId: node.id,
+            rotation: normalizeAngle(node.rotation + delta),
+          })),
+          nodeIds,
           restoreRotation,
-          () => {
-            for (const id of nodeIds) onNodeTransform?.(id);
-          },
-          (error) => {
-            for (const id of nodeIds) onNodeTransform?.(id, error);
-          },
         );
       } else if (drag.mode === "resize") {
         const { nodeIds, handleNodeId, handle, dx, dy, lockAspect } = drag;
@@ -4573,45 +4474,15 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
             dy,
             lockAspect,
           );
-          const transforms = [...rects].map(([nodeId, rect]) => ({
-            nodeId,
-            rect,
-          }));
-          commitEdit(
-            () =>
-              store.edit(
-                transforms.length === 1
-                  ? {
-                      type: "setNodeTransform",
-                      slideId: slideId!,
-                      nodeId: transforms[0].nodeId,
-                      position: {
-                        x: transforms[0].rect.x,
-                        y: transforms[0].rect.y,
-                      },
-                      size: {
-                        w: transforms[0].rect.w,
-                        h: transforms[0].rect.h,
-                      },
-                    }
-                  : {
-                      type: "batch",
-                      operations: transforms.map(({ nodeId: id, rect }) => ({
-                        type: "setNodeTransform",
-                        slideId: slideId!,
-                        nodeId: id,
-                        position: { x: rect.x, y: rect.y },
-                        size: { w: rect.w, h: rect.h },
-                      })),
-                    },
-              ),
-            undefined,
-            () => {
-              for (const id of nodeIds) onNodeTransform?.(id);
-            },
-            (error) => {
-              for (const id of nodeIds) onNodeTransform?.(id, error);
-            },
+          commitTransforms(
+            [...rects].map(([nodeId, rect]) => ({
+              type: "setNodeTransform",
+              slideId: slideId!,
+              nodeId,
+              position: { x: rect.x, y: rect.y },
+              size: { w: rect.w, h: rect.h },
+            })),
+            nodeIds,
           );
         }
       }
@@ -4652,42 +4523,24 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         setState({ mode: "idle" });
       } else if (state.mode === "marquee") {
         const { baseIds } = state;
-        setState(
-          baseIds.length > 0
-            ? { mode: "selected", nodeIds: baseIds }
-            : { mode: "idle" },
-        );
+        setState(selectedOrIdle(baseIds));
       }
     }
 
     function nudge(nodes: SlideNode[], delta: NodePosition): void {
       if (nodes.length === 0) return;
-      const ops = nodes.map((node) => ({
-        type: "setNodeTransform" as const,
-        slideId: slideId!,
-        nodeId: node.id,
-        position: {
-          x: node.position.x + delta.x,
-          y: node.position.y + delta.y,
-        },
-      }));
-      commitEdit(
-        () =>
-          store.edit(
-            ops.length === 1 ? ops[0] : { type: "batch", operations: ops },
-          ),
-        undefined,
-        () => {
-          for (const node of nodes) onNodeTransform?.(node.id);
-        },
-        (error) => {
-          for (const node of nodes) onNodeTransform?.(node.id, error);
-        },
+      commitTransforms(
+        nodes.map((node) => ({
+          type: "setNodeTransform",
+          slideId: slideId!,
+          nodeId: node.id,
+          position: {
+            x: node.position.x + delta.x,
+            y: node.position.y + delta.y,
+          },
+        })),
+        nodes.map((node) => node.id),
       );
-    }
-
-    function runShortcut(action: () => Promise<void>): void {
-      action().catch((err) => console.warn("[pptx] edit failed:", err));
     }
 
     async function deleteSelection(): Promise<void> {
@@ -4713,17 +4566,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     async function deleteNodes(nodeIds: string[]): Promise<void> {
       if (nodeIds.length === 0 || !slideId) return;
       try {
-        await store.edit(
-          nodeIds.length === 1
-            ? { type: "deleteNode", slideId, nodeId: nodeIds[0] }
-            : {
-                type: "batch",
-                operations: nodeIds.map((nodeId) => ({
-                  type: "deleteNode" as const,
-                  slideId,
-                  nodeId,
-                })),
-              },
+        await editAll(
+          nodeIds.map((nodeId) => ({ type: "deleteNode", slideId, nodeId })),
         );
       } catch (error) {
         for (const nodeId of nodeIds) onNodeDelete?.(nodeId, error);
@@ -4766,7 +4610,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         )
         .join("\n");
       writeClipboardToken(event.clipboardData, token, text);
-      if (cut) runShortcut(() => cutNodes(nodeIds, copied));
+      if (cut) runEdit(() => cutNodes(nodeIds, copied));
     }
 
     function pasteClipboard(event: ClipboardEvent): void {
@@ -4826,9 +4670,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         nodeId: node.id,
       }));
       if (operations.length === 0) return;
-      const result = await store.edit(
-        operations.length === 1 ? operations[0] : { type: "batch", operations },
-      );
+      const result = await editAll(operations);
       selectCopies(result.createdNodeIds, isMultiSelect);
     }
 
@@ -4858,9 +4700,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         order,
       }));
       if (operations.length === 0) return;
-      await store.edit(
-        operations.length === 1 ? operations[0] : { type: "batch", operations },
-      );
+      await editAll(operations);
     }
 
     async function groupSelection(): Promise<void> {
@@ -4961,13 +4801,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       if (mod && key === "d") {
         event.preventDefault();
-        runShortcut(duplicateSelection);
+        runEdit(duplicateSelection);
         return;
       }
 
       if (mod && key === "g" && !event.altKey) {
         event.preventDefault();
-        runShortcut(event.shiftKey ? ungroupSelection : groupSelection);
+        runEdit(event.shiftKey ? ungroupSelection : groupSelection);
         return;
       }
 
@@ -4992,7 +4832,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           : up
             ? "forward"
             : "backward";
-        runShortcut(() => reorderSelection(order));
+        runEdit(() => reorderSelection(order));
         return;
       }
 
@@ -5042,7 +4882,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       }
       if (event.key === "Delete" || event.key === "Backspace") {
         event.preventDefault();
-        runShortcut(deleteSelection);
+        runEdit(deleteSelection);
         return;
       }
 
@@ -5140,7 +4980,11 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
                     {children ?? DEFAULT_PARTS}
                   </SelectionPartsContext.Provider>
                 </div>
-                <div role="status" aria-live="polite" style={VISUALLY_HIDDEN}>
+                <div
+                  role="status"
+                  aria-live="polite"
+                  style={VISUALLY_HIDDEN_STYLE}
+                >
                   {announcement}
                 </div>
               </>

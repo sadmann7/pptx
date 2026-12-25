@@ -85,7 +85,6 @@ function CopyPageButton({
 
 interface PageMenuProps extends React.ComponentProps<typeof Button> {
   markdownUrl: string;
-  className?: string;
 }
 
 function PageMenu({ markdownUrl, className, ...props }: PageMenuProps) {

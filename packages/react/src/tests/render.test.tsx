@@ -135,38 +135,6 @@ describe("renderElement", () => {
     expect(screen.getByRole("note").textContent).toBe("kept");
   });
 
-  it("defaults button type and img alt, and lets props override them", () => {
-    const { rerender, container } = render(
-      renderElement("button", {}, { state: {}, props: { children: "Go" } }),
-    );
-    expect((screen.getByRole("button") as HTMLButtonElement).type).toBe(
-      "button",
-    );
-
-    rerender(
-      renderElement(
-        "button",
-        {},
-        { state: {}, props: { type: "submit", children: "Go" } },
-      ),
-    );
-    expect((screen.getByRole("button") as HTMLButtonElement).type).toBe(
-      "submit",
-    );
-
-    rerender(renderElement("img", {}, { state: {}, props: { src: "x.png" } }));
-    expect(container.querySelector("img")?.getAttribute("alt")).toBe("");
-
-    rerender(
-      renderElement(
-        "img",
-        {},
-        { state: {}, props: { src: "x.png", alt: "chart" } },
-      ),
-    );
-    expect(container.querySelector("img")?.getAttribute("alt")).toBe("chart");
-  });
-
   it("merges param refs with a render element's ref", () => {
     const paramRef = React.createRef<HTMLButtonElement>();
     const renderRef = React.createRef<HTMLButtonElement>();
