@@ -94,6 +94,7 @@ test("reports no text style for SmartArt, whose text it can't format", async ({
 
   await page.keyboard.press("Escape");
   await page.getByTestId("text-box").click();
+  await expect(overlay(page)).toHaveAttribute("data-mode", "text");
   await page.keyboard.type("Text");
   await page.keyboard.press("Escape");
   await expect(overlay(page)).toHaveAttribute("data-mode", "selected");

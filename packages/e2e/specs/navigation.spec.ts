@@ -31,7 +31,11 @@ test.describe("wheel over a shape in a zoomed viewer", () => {
 
   async function openZoomed(page: Page) {
     await page.goto("/viewer.html?file=graphic-frames.pptx");
-    await page.waitForFunction(() => window.__viewerLoaded === true);
+    await page.waitForFunction(
+      () =>
+        window.__viewerLoaded === true || window.__renderError !== undefined,
+    );
+    expect(await page.evaluate(() => window.__renderError)).toBeUndefined();
     await page.evaluate((zoom) => window.__viewerStore!.setZoom(zoom), ZOOM);
 
     const box = (await page.locator(SHAPE).boundingBox())!;
