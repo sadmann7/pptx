@@ -13,6 +13,7 @@ import {
   buildDataTableElement,
   parseDataTable,
 } from "../../../renderer/chart/data-table";
+import { applyNiceAxisRange } from "../../../renderer/chart/post-process";
 import type { SeriesData } from "../../../renderer/chart/type";
 import type { RenderContext } from "../../../renderer/context";
 import { renderSlide } from "../../../renderer/slide";
@@ -394,6 +395,17 @@ ${axesXml()}
     expect(automatic).toMatchObject({ interval: 10, max: 100 });
     // An 80px tall plot area has room for three labels, so two intervals.
     expect(short).toMatchObject({ interval: 50, max: 100 });
+  });
+
+  it("keeps the value axis of a small chart laid out automatically", () => {
+    const option = {
+      grid: { top: 60, bottom: 60 },
+      xAxis: { type: "category", data: ["A", "B", "C"] },
+      yAxis: { type: "value" },
+      series: [{ type: "bar", data: [12, 47, 95] }],
+    };
+    applyNiceAxisRange(option as AnyRecord, { w: 320, h: 200 });
+    expect(option.yAxis).toMatchObject({ interval: 50, max: 150 });
   });
 
   it("fits value axis ticks to a narrow horizontal bar chart", () => {
