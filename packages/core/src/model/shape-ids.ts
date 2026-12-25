@@ -1,12 +1,5 @@
 import type { SafeXmlNode } from "../ooxml/xml";
-
-const SHAPE_NAMES: ReadonlySet<string> = new Set([
-  "sp",
-  "pic",
-  "grpSp",
-  "graphicFrame",
-  "cxnSp",
-]);
+import { SHAPE_NAMES } from "./nodes/base";
 
 function idElementOf(shape: Element): Element | undefined {
   const nonVisual = Array.from(shape.children).find((child) =>

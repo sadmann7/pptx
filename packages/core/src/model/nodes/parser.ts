@@ -1,6 +1,6 @@
-import { RelEntry, resolveRelTarget } from "../../ooxml/rel";
+import { containingDir, RelEntry, resolveRelTarget } from "../../ooxml/rel";
 import { parseXml, SafeXmlNode } from "../../ooxml/xml";
-import { parseBaseProps } from "./base";
+import { parseBaseProps, SHAPE_NAMES } from "./base";
 import { ChartNodeData, parseChartNode } from "./chart";
 import { GroupNodeData, parseGroupNode } from "./group";
 import { parsePicNode, PictureNodeData } from "./picture";
@@ -21,7 +21,6 @@ interface RenderableChildParseContext {
   skipPlaceholders?: boolean;
 }
 
-const CHILD_TAGS = new Set(["sp", "pic", "grpSp", "graphicFrame", "cxnSp"]);
 const PLACEHOLDER_WRAPPERS = [
   "nvSpPr",
   "nvPicPr",
@@ -50,12 +49,6 @@ function isChartFrame(node: SafeXmlNode): boolean {
 export function isDiagramFrame(node: SafeXmlNode): boolean {
   const uri = node.child("graphic").child("graphicData").attr("uri") || "";
   return uri.includes("diagram");
-}
-
-function containingDir(partPath: string | undefined): string {
-  if (!partPath) return "";
-  const idx = partPath.lastIndexOf("/");
-  return idx >= 0 ? partPath.substring(0, idx) : "";
 }
 
 function findOleFallbackPic(graphicFrame: SafeXmlNode): SafeXmlNode | null {
@@ -121,7 +114,7 @@ function buildDiagramGroup(
 
   if (spTree.exists()) {
     for (const child of spTree.allChildren()) {
-      if (CHILD_TAGS.has(child.localName)) children.push(child);
+      if (SHAPE_NAMES.has(child.localName)) children.push(child);
     }
   }
 
@@ -144,7 +137,7 @@ export function findDiagramDrawing(
 ): { path: string; xml: string } | undefined {
   if (!ctx.diagramDrawings) return undefined;
 
-  const partDir = containingDir(ctx.partPath);
+  const partDir = containingDir(ctx.partPath ?? "");
   const drawingCandidates = Array.from(ctx.rels.values())
     .filter(
       (entry) =>

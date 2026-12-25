@@ -4,28 +4,22 @@ import {
   rotationSwapsAxes,
   toParentSpace,
 } from "../model/group-children";
-import { parseBaseProps } from "../model/nodes/base";
+import { parseBaseProps, SHAPE_NAMES } from "../model/nodes/base";
 import { parseGroupNode } from "../model/nodes/group";
 import { degToAngle, emuToPx, pxToEmu } from "../ooxml/unit";
 import { SafeXmlNode } from "../ooxml/xml";
 import {
   A_NS,
   childNamed,
+  elementBuilder,
+  firstChildIn,
   insertChild,
   P_NS,
   removeChild,
   setOrRemoveAttr,
 } from "./xml-mutation";
 
-export const SHAPE_NAMES: ReadonlySet<string> = new Set([
-  "sp",
-  "pic",
-  "grpSp",
-  "graphicFrame",
-  "cxnSp",
-]);
-
-const FILL_NAMES: ReadonlySet<string> = new Set([
+export const FILL_NAMES = new Set([
   "solidFill",
   "gradFill",
   "blipFill",
@@ -275,21 +269,7 @@ export function createGroup(
   bounds: EmuRect,
   shapes: Element[],
 ): Element {
-  const doc = parent.ownerDocument;
-  const create = (
-    name: string,
-    attrs: Record<string, string | number> = {},
-    ...children: Element[]
-  ): Element => {
-    const element = doc.createElementNS(
-      name.startsWith("p:") ? P_NS : A_NS,
-      name,
-    );
-    for (const [key, value] of Object.entries(attrs))
-      element.setAttribute(key, String(value));
-    element.append(...children);
-    return element;
-  };
+  const create = elementBuilder(parent.ownerDocument);
   const { x, y, cx, cy } = bounds;
   return create(
     "p:grpSp",
@@ -326,11 +306,7 @@ export function getGroupFill(group: Element): Element | null {
     current = current.parentElement
   ) {
     const properties = childNamed(current, "grpSpPr");
-    const fill =
-      properties &&
-      Array.from(properties.children).find((child) =>
-        FILL_NAMES.has(child.localName),
-      );
+    const fill = properties && firstChildIn(properties, FILL_NAMES);
     if (fill && fill.localName !== "grpFill") return fill;
   }
   return null;
@@ -342,9 +318,7 @@ function getUsesGroupFill(shape: Element): boolean {
   if (childNamed(properties, "grpFill")) return true;
   return (
     shape.localName === "grpSp" &&
-    !Array.from(properties.children).some((child) =>
-      FILL_NAMES.has(child.localName),
-    ) &&
+    !firstChildIn(properties, FILL_NAMES) &&
     shapesIn(shape).some(getUsesGroupFill)
   );
 }

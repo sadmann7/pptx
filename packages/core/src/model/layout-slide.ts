@@ -1,5 +1,5 @@
-import { A_NS, P_NS, R_NS, serializePartText } from "../edit/xml-mutation";
-import { parseXml, SafeXmlNode } from "../ooxml/xml";
+import { A_NS, elementBuilder, P_NS, R_NS } from "../edit/xml-mutation";
+import { parseXml, SafeXmlNode, serializePartText } from "../ooxml/xml";
 import type { PresentationData } from "./presentation";
 import { parseSlide, SlideData } from "./slide";
 
@@ -31,21 +31,7 @@ export function createPlaceholderFromLayout(
   const phElement = nvSpPr.child("nvPr").child("ph").element;
   if (!phElement) return null;
 
-  const createElement = (
-    qualifiedName: string,
-    attrs: Record<string, string> = {},
-    ...children: Node[]
-  ) => {
-    const element = doc.createElementNS(
-      qualifiedName.startsWith("a:") ? A_NS : P_NS,
-      qualifiedName,
-    );
-    for (const [name, value] of Object.entries(attrs))
-      element.setAttribute(name, value);
-    for (const child of children) element.appendChild(child);
-    return element;
-  };
-
+  const createElement = elementBuilder(doc);
   const phCopy = doc.importNode(phElement, true) as Element;
   phCopy.removeAttribute("hasCustomPrompt");
   const name = nvSpPr.child("cNvPr").attr("name") ?? `Placeholder ${id - 1}`;

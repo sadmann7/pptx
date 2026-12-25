@@ -1449,7 +1449,6 @@ function buildCircularArrowPath(
   w: number,
   h: number,
   adjustments?: Map<string, number>,
-  _mirrorX: boolean = false,
   variant: "circularArrow" | "leftCircularArrow" = "circularArrow",
 ): string {
   // OOXML circularArrow / leftCircularArrow: same guide formulas, different default adjustments.
@@ -1765,11 +1764,11 @@ function buildCircularArrowPath(
 }
 
 presetShapes.set("circularArrow", (w, h, adjustments) => {
-  return buildCircularArrowPath(w, h, adjustments, false, "circularArrow");
+  return buildCircularArrowPath(w, h, adjustments, "circularArrow");
 });
 
 presetShapes.set("leftCircularArrow", (w, h, adjustments) => {
-  return buildCircularArrowPath(w, h, adjustments, false, "leftCircularArrow");
+  return buildCircularArrowPath(w, h, adjustments, "leftCircularArrow");
 });
 
 presetShapes.set("leftRightCircularArrow", (w, h, _adjustments) => {
@@ -2339,19 +2338,11 @@ presetShapes.set("flowChartMagneticTape", (w, h) => {
   const vc = hd2;
   const ang1 = Math.atan2(h, w); // OOXML at2 w h = atan2(h, w).
   const ib = vc + hd2 * Math.sin(Math.PI / 4);
-  let curX = hc;
-  let curY = h;
-  const a1 = ooArcTo(curX, curY, wd2, hd2, 90, 90);
-  curX = a1.x;
-  curY = a1.y;
-  const a2 = ooArcTo(curX, curY, wd2, hd2, 180, 90);
-  curX = a2.x;
-  curY = a2.y;
-  const a3 = ooArcTo(curX, curY, wd2, hd2, 270, 90);
-  curX = a3.x;
-  curY = a3.y;
+  const a1 = ooArcTo(hc, h, wd2, hd2, 90, 90);
+  const a2 = ooArcTo(a1.x, a1.y, wd2, hd2, 180, 90);
+  const a3 = ooArcTo(a2.x, a2.y, wd2, hd2, 270, 90);
   const ang1Deg = (ang1 * 180) / Math.PI;
-  const a4 = ooArcTo(curX, curY, wd2, hd2, 0, ang1Deg);
+  const a4 = ooArcTo(a3.x, a3.y, wd2, hd2, 0, ang1Deg);
   return [
     `M${hc},${h}`,
     a1.svg,

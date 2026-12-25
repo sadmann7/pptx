@@ -277,7 +277,7 @@ export class PptxViewer extends EventTarget {
     this.activeRenderMode = "list";
     this.listOptions = {
       windowed: options?.windowed ?? false,
-      batchSize: this.normalizeBatchSize(options?.batchSize ?? 12),
+      batchSize: this.normalizePositiveInt(options?.batchSize ?? 12, 12),
       initialSlides: this.normalizePositiveInt(options?.initialSlides ?? 4, 4),
       overscanViewport: this.normalizePositiveFloat(
         options?.overscanViewport ?? 1.5,
@@ -646,25 +646,33 @@ export class PptxViewer extends EventTarget {
     this.presentation = null;
   }
 
-  private unloadRenderedState(): void {
+  private disposeSlides(): void {
+    this.mountedSlides.clear();
+    for (const handle of this.slideHandles.values()) {
+      handle.dispose();
+    }
+    this.slideHandles.clear();
+    this.disposeAllCharts();
+    this.container.innerHTML = "";
+  }
+
+  private clearRender(): void {
     this.clearSearchHighlights();
     this.cleanupScrollObserver?.();
     this.cleanupScrollObserver = undefined;
     this.cleanupListMount?.();
     this.cleanupListMount = undefined;
     this.ensureListSlideMountedFn = undefined;
-    this.mountedSlides.clear();
-    for (const handle of this.slideHandles.values()) {
-      handle.dispose();
-    }
-    this.slideHandles.clear();
+    this.disposeSlides();
+  }
+
+  private unloadRenderedState(): void {
+    this.clearRender();
     this.textIndexCache = null;
-    this.disposeAllCharts();
     for (const url of this.mediaUrlCache.values()) {
       URL.revokeObjectURL(url);
     }
     this.mediaUrlCache.clear();
-    this.container.innerHTML = "";
     this.activeRenderMode = null;
   }
 
@@ -675,10 +683,6 @@ export class PptxViewer extends EventTarget {
   private normalizeZoomPercent(percent: number): number {
     if (!Number.isFinite(percent)) return 100;
     return Math.max(10, Math.min(400, percent));
-  }
-
-  private normalizeBatchSize(val: number): number {
-    return Number.isInteger(val) && val > 0 ? val : 12;
   }
 
   private normalizePositiveInt(val: number, fallback: number): number {
@@ -856,19 +860,7 @@ export class PptxViewer extends EventTarget {
           const { scale, displayWidth, displayHeight } =
             this.getDisplayMetrics();
 
-          this.cleanupScrollObserver?.();
-          this.cleanupScrollObserver = undefined;
-          this.cleanupListMount?.();
-          this.cleanupListMount = undefined;
-          this.ensureListSlideMountedFn = undefined;
-          this.clearSearchHighlights();
-          this.mountedSlides.clear();
-          for (const handle of this.slideHandles.values()) {
-            handle.dispose();
-          }
-          this.slideHandles.clear();
-          this.disposeAllCharts();
-          this.container.innerHTML = "";
+          this.clearRender();
           this.container.style.position = "relative";
 
           if (this.activeRenderMode === "slide") {
@@ -1003,6 +995,15 @@ export class PptxViewer extends EventTarget {
     wrapper.innerHTML = "";
     this.mountedSlides.add(index);
 
+    this.renderSlideInto(wrapper, index, scale);
+  }
+
+  private renderSlideInto(
+    wrapper: HTMLDivElement,
+    index: number,
+    scale: number,
+  ): void {
+    if (!this.presentation) return;
     const slide = this.presentation.slides[index];
     try {
       const handle = renderSlideInternal(this.presentation, slide, {
@@ -1055,24 +1056,26 @@ export class PptxViewer extends EventTarget {
     this.emitSlideUnmounted(index);
   }
 
-  private async renderAllSlidesFull(
-    scale: number,
+  // Returns every slide's wrapper, or the ones added before the render went stale.
+  private async appendListSlides(
     displayWidth: number,
     displayHeight: number,
     renderGeneration: number,
-  ): Promise<void> {
-    if (!this.presentation) return;
+    onAdd?: (index: number, wrapper: HTMLDivElement) => void,
+  ): Promise<HTMLDivElement[]> {
+    const wrappers: HTMLDivElement[] = [];
+    if (!this.presentation) return wrappers;
     const batchSize = this.listOptions.batchSize;
     let batchFragment = document.createDocumentFragment();
 
     for (let i = 0; i < this.presentation.slides.length; i++) {
-      if (this.isRenderStale(renderGeneration)) return;
       const { item, wrapper } = this.createListSlideItem(
         i,
         displayWidth,
         displayHeight,
       );
-      this.mountListSlide(i, wrapper, scale);
+      wrappers.push(wrapper);
+      onAdd?.(i, wrapper);
       batchFragment.appendChild(item);
 
       if ((i + 1) % batchSize === 0) {
@@ -1081,15 +1084,29 @@ export class PptxViewer extends EventTarget {
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => resolve()),
         );
-        if (this.isRenderStale(renderGeneration)) return;
       }
+      if (this.isRenderStale(renderGeneration)) return wrappers;
     }
 
-    if (this.isRenderStale(renderGeneration)) return;
     if (batchFragment.childNodes.length > 0) {
       this.container.appendChild(batchFragment);
     }
+    return wrappers;
+  }
 
+  private async renderAllSlidesFull(
+    scale: number,
+    displayWidth: number,
+    displayHeight: number,
+    renderGeneration: number,
+  ): Promise<void> {
+    await this.appendListSlides(
+      displayWidth,
+      displayHeight,
+      renderGeneration,
+      (index, wrapper) => this.mountListSlide(index, wrapper, scale),
+    );
+    if (this.isRenderStale(renderGeneration)) return;
     this.setupScrollSlideTracking();
   }
 
@@ -1099,35 +1116,12 @@ export class PptxViewer extends EventTarget {
     displayHeight: number,
     renderGeneration: number,
   ): Promise<void> {
-    if (!this.presentation) return;
-    const batchSize = this.listOptions.batchSize;
-    let batchFragment = document.createDocumentFragment();
-    const wrappers: HTMLDivElement[] = [];
-
-    for (let i = 0; i < this.presentation.slides.length; i++) {
-      if (this.isRenderStale(renderGeneration)) return;
-      const { item, wrapper } = this.createListSlideItem(
-        i,
-        displayWidth,
-        displayHeight,
-      );
-      wrappers.push(wrapper);
-      batchFragment.appendChild(item);
-
-      if ((i + 1) % batchSize === 0) {
-        this.container.appendChild(batchFragment);
-        batchFragment = document.createDocumentFragment();
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => resolve()),
-        );
-        if (this.isRenderStale(renderGeneration)) return;
-      }
-    }
-
+    const wrappers = await this.appendListSlides(
+      displayWidth,
+      displayHeight,
+      renderGeneration,
+    );
     if (this.isRenderStale(renderGeneration)) return;
-    if (batchFragment.childNodes.length > 0) {
-      this.container.appendChild(batchFragment);
-    }
 
     const mount = (idx: number): void => {
       if (idx < 0 || idx >= wrappers.length) return;
@@ -1241,13 +1235,7 @@ export class PptxViewer extends EventTarget {
     const slide = this.presentation.slides[this.currentSlide];
     if (!slide) return;
 
-    for (const handle of this.slideHandles.values()) {
-      handle.dispose();
-    }
-    this.slideHandles.clear();
-    this.disposeAllCharts();
-    this.container.innerHTML = "";
-    this.mountedSlides.clear();
+    this.disposeSlides();
     this.mountedSlides.add(this.currentSlide);
 
     const wrapper = document.createElement("div");
@@ -1257,30 +1245,7 @@ export class PptxViewer extends EventTarget {
       box-shadow: 0 2px 8px rgba(0,0,0,0.15);
     `;
 
-    try {
-      const handle = renderSlideInternal(this.presentation, slide, {
-        onNodeError: (nodeId, error) => this.emitNodeError(nodeId, error),
-        onNavigate: (target) => this.handleNavigate(target),
-        mediaUrlCache: this.mediaUrlCache,
-        pdfjs: this.viewerOptions.pdfjs,
-        chartInstances: this.chartInstances,
-      });
-      this.slideHandles.set(this.currentSlide, handle);
-      applySlideScale(handle.element, scale);
-      wrapper.appendChild(handle.element);
-      this.emitSlideRendered(this.currentSlide, handle.element);
-    } catch (error) {
-      this.emitSlideError(this.currentSlide, error);
-      wrapper.style.background = "#fff3f3";
-      wrapper.style.display = "flex";
-      wrapper.style.alignItems = "center";
-      wrapper.style.justifyContent = "center";
-      wrapper.style.border = "2px dashed #ff6b6b";
-      wrapper.style.color = "#cc0000";
-      wrapper.style.fontSize = "14px";
-      wrapper.textContent = `Slide ${this.currentSlide + 1}: Render Error - ${error instanceof Error ? error.message : String(error)}`;
-    }
-
+    this.renderSlideInto(wrapper, this.currentSlide, scale);
     this.container.appendChild(wrapper);
     this.afterSingleSlideRender();
   }

@@ -1,27 +1,9 @@
 import JSZip from "jszip";
 
-import { SafeXmlNode } from "./xml";
-
-const DEFAULT_XML_DECLARATION =
-  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n';
-
-// Model paths like slide ids and rel targets may be percent-decoded while zip
-// entry paths keep the original encoding.
-export function decodeZipPath(path: string): string {
-  return path
-    .split("/")
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment);
-      } catch {
-        return segment;
-      }
-    })
-    .join("/");
-}
+import { decodeZipPath } from "./rel";
+import { SafeXmlNode, serializePartText } from "./xml";
 
 // Stateless helpers shared across parts (a deck has hundreds of entries).
-let sharedSerializer: XMLSerializer | undefined;
 let sharedEncoder: TextEncoder | undefined;
 let sharedDecoder: TextDecoder | undefined;
 
@@ -31,15 +13,6 @@ function encodeText(text: string): Uint8Array {
   // TextEncoder may come from another realm (e.g. jsdom), whose Uint8Array
   // fails JSZip's instanceof checks; rewrap in this realm's constructor.
   return encoded instanceof Uint8Array ? encoded : new Uint8Array(encoded);
-}
-
-// XMLSerializer never emits the `<?xml ...?>` declaration, so a re-serialized
-// part keeps the source's, trailing newline included.
-function extractXmlDeclaration(bytes: Uint8Array): string | undefined {
-  sharedDecoder ??= new TextDecoder("utf-8");
-  const head = sharedDecoder.decode(bytes.subarray(0, 256));
-  const match = /^<\?xml.*?\?>\r?\n?/.exec(head);
-  return match?.[0];
 }
 
 export interface PptxSaveOptions {
@@ -237,14 +210,12 @@ export class PptxPackage {
       );
     }
 
-    sharedSerializer ??= new XMLSerializer();
-    const xml = sharedSerializer.serializeToString(element);
     const original =
       this.overrides.get(key) ??
       (await this.zip.file(key)?.async("uint8array"));
-    const declaration =
-      (original && extractXmlDeclaration(original)) ?? DEFAULT_XML_DECLARATION;
-    return encodeText(declaration + xml);
+    sharedDecoder ??= new TextDecoder("utf-8");
+    const head = sharedDecoder.decode(original?.subarray(0, 256));
+    return encodeText(serializePartText(element, head));
   }
 
   private canonical(path: string): string {

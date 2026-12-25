@@ -178,3 +178,16 @@ export function parseXml(xmlString: string): SafeXmlNode {
 
   return new SafeXmlNode(root);
 }
+
+export const XML_DECLARATION =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n';
+
+let sharedSerializer: XMLSerializer | undefined;
+
+// XMLSerializer drops the `<?xml ...?>` declaration, so the original one is kept.
+export function serializePartText(root: Element, originalText: string): string {
+  sharedSerializer ??= new XMLSerializer();
+  const declaration =
+    /^<\?xml.*?\?>\r?\n?/.exec(originalText)?.[0] ?? XML_DECLARATION;
+  return declaration + sharedSerializer.serializeToString(root);
+}

@@ -11,11 +11,6 @@ export const CT_NS =
   "http://schemas.openxmlformats.org/package/2006/content-types";
 export const XMLNS_NS = "http://www.w3.org/2000/xmlns/";
 
-const DEFAULT_XML_DECLARATION =
-  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n';
-
-let sharedSerializer: XMLSerializer | undefined;
-
 export function insertChild(
   parent: Element,
   element: Element,
@@ -61,10 +56,21 @@ export function setOrRemoveAttr(
   }
 }
 
-// XMLSerializer drops the `<?xml ...?>` declaration, so the original one is kept.
-export function serializePartText(root: Element, originalText: string): string {
-  sharedSerializer ??= new XMLSerializer();
-  const declaration =
-    /^<\?xml.*?\?>\r?\n?/.exec(originalText)?.[0] ?? DEFAULT_XML_DECLARATION;
-  return declaration + sharedSerializer.serializeToString(root);
+export type ElementBuilder = (
+  qualifiedName: string,
+  attrs?: Record<string, string | number>,
+  ...children: Node[]
+) => Element;
+
+export function elementBuilder(doc: Document): ElementBuilder {
+  return (qualifiedName, attrs = {}, ...children) => {
+    const element = doc.createElementNS(
+      qualifiedName.startsWith("a:") ? A_NS : P_NS,
+      qualifiedName,
+    );
+    for (const [name, value] of Object.entries(attrs))
+      element.setAttribute(name, String(value));
+    element.append(...children);
+    return element;
+  };
 }

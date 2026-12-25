@@ -1,5 +1,6 @@
 import type { RelEntry } from "../ooxml/rel";
 import type { SafeXmlNode } from "../ooxml/xml";
+import { rotationSwapsAxes } from "./group-children";
 import type { LayoutData } from "./layout";
 import type { MasterData } from "./master";
 import type {
@@ -13,6 +14,7 @@ import { isPlaceholderNode, parseRenderableChild } from "./nodes/parser";
 import type { ShapeNodeData, TextBody } from "./nodes/shape";
 import type { TableCell, TableNodeData } from "./nodes/table";
 import {
+  getSlideTemplates,
   materializeSlide,
   type PresentationData,
   resolveNodePlaceholderInheritance,
@@ -112,13 +114,6 @@ const isAsciiWordChar = (char: string | undefined): boolean =>
 
 const isWholeWordMatch = (text: string, start: number, end: number): boolean =>
   !isAsciiWordChar(text[start - 1]) && !isAsciiWordChar(text[end]);
-
-const rotationSwapsAxes = (rotation: number): boolean => {
-  const normalized = ((rotation % 360) + 360) % 360;
-  return (
-    Math.abs(normalized - 90) < 0.0001 || Math.abs(normalized - 270) < 0.0001
-  );
-};
 
 const createSnippet = (
   text: string,
@@ -377,15 +372,10 @@ export const buildTextIndex = (
   presentation.slides.forEach((slide, slideIndex) => {
     materializeSlide(presentation, slide);
 
-    const layoutPath =
-      presentation.slideToLayout.get(slide.index) || slide.layoutIndex;
-    const layout = presentation.layouts.get(layoutPath);
-    const masterPath = layoutPath
-      ? presentation.layoutToMaster.get(layoutPath)
-      : "";
-    const master = masterPath
-      ? presentation.masters.get(masterPath)
-      : undefined;
+    const { layoutPath, layout, masterPath, master } = getSlideTemplates(
+      presentation,
+      slide,
+    );
 
     if (slide.showMasterSp) {
       if (layout?.showMasterSp && master) {

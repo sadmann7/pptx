@@ -1,4 +1,4 @@
-import { RelEntry, resolveRelTarget } from "../../ooxml/rel";
+import { containingDir, RelEntry, resolveRelTarget } from "../../ooxml/rel";
 import { SafeXmlNode } from "../../ooxml/xml";
 import { BaseNodeData, parseBaseProps } from "./base";
 
@@ -30,7 +30,7 @@ export function parseChartNode(
   const rel = slideRels.get(chartRId);
   if (!rel) return undefined;
 
-  const slideDir = slidePath.substring(0, slidePath.lastIndexOf("/"));
+  const slideDir = containingDir(slidePath);
   const chartPath = resolveRelTarget(slideDir, rel.target);
 
   return {

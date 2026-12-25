@@ -1,6 +1,12 @@
 ﻿import { emuToPx } from "../../ooxml/unit";
 import { SafeXmlNode } from "../../ooxml/xml";
-import { BaseNodeData, parseBaseProps, NodePosition, NodeSize } from "./base";
+import {
+  BaseNodeData,
+  NodePosition,
+  NodeSize,
+  parseBaseProps,
+  SHAPE_NAMES,
+} from "./base";
 
 export interface GroupNodeData extends BaseNodeData {
   nodeType: "group";
@@ -9,14 +15,6 @@ export interface GroupNodeData extends BaseNodeData {
   /** @internal Raw XML nodes, opaque to consumers. Use serializePresentation() for JSON-safe data. */
   children: SafeXmlNode[];
 }
-
-const GROUP_CHILD_TAGS = new Set([
-  "sp",
-  "pic",
-  "grpSp",
-  "graphicFrame",
-  "cxnSp",
-]);
 
 export function parseGroupNode(grpNode: SafeXmlNode): GroupNodeData {
   const base = parseBaseProps(grpNode);
@@ -46,7 +44,7 @@ export function parseGroupNode(grpNode: SafeXmlNode): GroupNodeData {
 
   const children: SafeXmlNode[] = [];
   for (const child of grpNode.allChildren()) {
-    if (GROUP_CHILD_TAGS.has(child.localName)) {
+    if (SHAPE_NAMES.has(child.localName)) {
       children.push(child);
     }
   }

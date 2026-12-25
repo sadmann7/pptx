@@ -1,20 +1,11 @@
-import type { RelEntry } from "../ooxml/rel";
-import { SafeXmlNode } from "../ooxml/xml";
-import type { LayoutData } from "./layout";
-import type { MasterData } from "./master";
-import { BaseNodeData } from "./nodes/base";
+import { parseGroupChildAt } from "./group-children";
 import { ChartNodeData } from "./nodes/chart";
 import { GroupNodeData } from "./nodes/group";
-import { parseRenderableChild } from "./nodes/parser";
 import { PictureNodeData } from "./nodes/picture";
 import { ShapeNodeData, TextBody } from "./nodes/shape";
 import { TableCell, TableNodeData, TableRow } from "./nodes/table";
-import {
-  materializeSlide,
-  PresentationData,
-  resolveNodePlaceholderInheritance,
-} from "./presentation";
-import { SlideNode } from "./slide";
+import { materializeSlide, PresentationData } from "./presentation";
+import { SlideData, SlideNode } from "./slide";
 
 interface SerializedParagraph {
   level: number;
@@ -98,33 +89,10 @@ function serializeRow(row: TableRow): SerializedRow {
   };
 }
 
-function parseGroupChild(
-  childXml: SafeXmlNode,
-  rels: Map<string, RelEntry>,
-  partPath: string,
-  diagramDrawings?: Map<string, string>,
-  layout?: LayoutData,
-  master?: MasterData,
-  parentGroup?: GroupNodeData,
-): BaseNodeData | undefined {
-  const child = parseRenderableChild(childXml, {
-    rels,
-    partPath,
-    diagramDrawings,
-  });
-  if (child) {
-    resolveNodePlaceholderInheritance(child, layout, master, { parentGroup });
-  }
-  return child;
-}
-
 function serializeNode(
-  node: SlideNode | BaseNodeData,
-  rels: Map<string, RelEntry>,
-  partPath: string,
-  diagramDrawings?: Map<string, string>,
-  layout?: LayoutData,
-  master?: MasterData,
+  pres: PresentationData,
+  slide: SlideData,
+  node: SlideNode,
 ): SerializedNode {
   const base: SerializedNode = {
     id: node.id,
@@ -166,27 +134,8 @@ function serializeNode(
       const children: SerializedNode[] = [];
       for (const childXml of g.children) {
         try {
-          const parsed = parseGroupChild(
-            childXml,
-            rels,
-            partPath,
-            diagramDrawings,
-            layout,
-            master,
-            g,
-          );
-          if (parsed) {
-            children.push(
-              serializeNode(
-                parsed,
-                rels,
-                partPath,
-                diagramDrawings,
-                layout,
-                master,
-              ),
-            );
-          }
+          const child = parseGroupChildAt(pres, slide, g, childXml);
+          if (child) children.push(serializeNode(pres, slide, child));
         } catch {
           // Unparseable group children are skipped.
         }
@@ -210,25 +159,10 @@ export function serializePresentation(
     slides: pres.slides.map((slide, i) => {
       materializeSlide(pres, slide);
 
-      const layoutPath =
-        pres.slideToLayout.get(slide.index) || slide.layoutIndex;
-      const layout = pres.layouts.get(layoutPath);
-      const masterPath = layoutPath ? pres.layoutToMaster.get(layoutPath) : "";
-      const master = masterPath ? pres.masters.get(masterPath) : undefined;
-
       return {
         index: i,
         hidden: slide.hidden,
-        nodes: slide.nodes.map((node) =>
-          serializeNode(
-            node,
-            slide.rels,
-            slide.id,
-            pres.diagramDrawings,
-            layout,
-            master,
-          ),
-        ),
+        nodes: slide.nodes.map((node) => serializeNode(pres, slide, node)),
       };
     }),
   };

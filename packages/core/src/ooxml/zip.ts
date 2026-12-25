@@ -2,7 +2,8 @@
 
 import type { MediaResolver, ResolvedMedia } from "../media/resolve";
 import { resolveMediaPathCandidates } from "../media/resolve";
-import { decodeZipPath, PptxPackage } from "./package";
+import { PptxPackage } from "./package";
+import { decodeZipPath } from "./rel";
 import {
   decodeUtf8,
   getHasNativeInflate,
@@ -84,6 +85,33 @@ export const RECOMMENDED_PPTX_READ_LIMITS = Object.freeze({
   maxMediaBytes: 192 * 1024 * 1024,
   maxConcurrency: 8,
 }) satisfies Required<PptxReadLimits>;
+
+const TEXT_PARTS = [
+  [/^ppt\/slides\/_rels\/[^/]+\.xml\.rels$/, "slideRels"],
+  [/^ppt\/slides\/[^/]+\.xml$/, "slides"],
+  [/^ppt\/slideLayouts\/_rels\/[^/]+\.xml\.rels$/, "slideLayoutRels"],
+  [/^ppt\/slideLayouts\/[^/]+\.xml$/, "slideLayouts"],
+  [/^ppt\/slideMasters\/_rels\/[^/]+\.xml\.rels$/, "slideMasterRels"],
+  [/^ppt\/slideMasters\/[^/]+\.xml$/, "slideMasters"],
+  // A master finds its theme by relationship, so some generators nest it
+  // (ppt/slideMasters/theme/theme2.xml); match a theme/ folder at any depth.
+  [
+    /^ppt\/(?:[^/]+\/)*theme\/(?!themeOverride[^/]*\.xml$)[^/]+\.xml$/,
+    "themes",
+  ],
+  [/^ppt\/(?:[^/]+\/)*theme\/themeOverride[^/]*\.xml$/, "themeOverrides"],
+  // Chart parts canonically live in ppt/charts/, but the location is
+  // relationship-defined, and some generators (e.g. Open XML SDK) nest them
+  // per-slide (ppt/slides/charts/chart1.xml), so match any depth under ppt/.
+  [/^ppt\/(?:[^/]+\/)*charts\/_rels\/[^/]+\.xml\.rels$/, "chartRels"],
+  [
+    /^ppt\/(?:[^/]+\/)*charts\/(?!style[^/]*\.xml$)(?!colors[^/]*\.xml$)[^/]+\.xml$/,
+    "charts",
+  ],
+  [/^ppt\/(?:[^/]+\/)*charts\/style[^/]*\.xml$/, "chartStyles"],
+  [/^ppt\/(?:[^/]+\/)*charts\/colors[^/]*\.xml$/, "chartColors"],
+  [/^ppt\/diagrams\/[^/]+\.xml$/, "diagramDrawings"],
+] as const;
 
 function throwZipLimitExceeded(reason: string): never {
   throw new Error(`PPTX read limit exceeded: ${reason}.`);
@@ -473,39 +501,25 @@ export async function readPptx(
   ): Promise<void> {
     const normalizedPath = path.replace(/\\/g, "/");
 
+    const readText = () => readZipTextEntry(normalizedPath, file, limitState);
+
     if (normalizedPath === "[Content_Types].xml") {
-      result.contentTypes = await readZipTextEntry(
-        normalizedPath,
-        file,
-        limitState,
-      );
+      result.contentTypes = await readText();
       return;
     }
 
     if (normalizedPath === "ppt/presentation.xml") {
-      result.presentation = await readZipTextEntry(
-        normalizedPath,
-        file,
-        limitState,
-      );
+      result.presentation = await readText();
       return;
     }
 
     if (normalizedPath === "ppt/_rels/presentation.xml.rels") {
-      result.presentationRels = await readZipTextEntry(
-        normalizedPath,
-        file,
-        limitState,
-      );
+      result.presentationRels = await readText();
       return;
     }
 
     if (normalizedPath === "ppt/tableStyles.xml") {
-      result.tableStyles = await readZipTextEntry(
-        normalizedPath,
-        file,
-        limitState,
-      );
+      result.tableStyles = await readText();
       return;
     }
 
@@ -529,141 +543,9 @@ export async function readPptx(
       return;
     }
 
-    if (/^ppt\/slides\/_rels\/[^/]+\.xml\.rels$/.test(normalizedPath)) {
-      setPathMapEntry(
-        result.slideRels,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    if (/^ppt\/slides\/[^/]+\.xml$/.test(normalizedPath)) {
-      setPathMapEntry(
-        result.slides,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    if (/^ppt\/slideLayouts\/_rels\/[^/]+\.xml\.rels$/.test(normalizedPath)) {
-      setPathMapEntry(
-        result.slideLayoutRels,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    if (/^ppt\/slideLayouts\/[^/]+\.xml$/.test(normalizedPath)) {
-      setPathMapEntry(
-        result.slideLayouts,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    if (/^ppt\/slideMasters\/_rels\/[^/]+\.xml\.rels$/.test(normalizedPath)) {
-      setPathMapEntry(
-        result.slideMasterRels,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    if (/^ppt\/slideMasters\/[^/]+\.xml$/.test(normalizedPath)) {
-      setPathMapEntry(
-        result.slideMasters,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    // A master finds its theme by relationship, so some generators nest it
-    // (ppt/slideMasters/theme/theme2.xml); match a theme/ folder at any depth.
-    if (
-      /^ppt\/(?:[^/]+\/)*theme\/(?!themeOverride[^/]*\.xml$)[^/]+\.xml$/.test(
-        normalizedPath,
-      )
-    ) {
-      setPathMapEntry(
-        result.themes,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    if (
-      /^ppt\/(?:[^/]+\/)*theme\/themeOverride[^/]*\.xml$/.test(normalizedPath)
-    ) {
-      if (result.themeOverrides) {
-        setPathMapEntry(
-          result.themeOverrides,
-          normalizedPath,
-          await readZipTextEntry(normalizedPath, file, limitState),
-        );
-      }
-      return;
-    }
-
-    // Chart parts canonically live in ppt/charts/, but the location is
-    // relationship-defined, and some generators (e.g. Open XML SDK) nest them
-    // per-slide (ppt/slides/charts/chart1.xml), so match any depth under ppt/.
-    if (
-      /^ppt\/(?:[^/]+\/)*charts\/_rels\/[^/]+\.xml\.rels$/.test(normalizedPath)
-    ) {
-      if (result.chartRels) {
-        setPathMapEntry(
-          result.chartRels,
-          normalizedPath,
-          await readZipTextEntry(normalizedPath, file, limitState),
-        );
-      }
-      return;
-    }
-
-    if (
-      /^ppt\/(?:[^/]+\/)*charts\/(?!style[^/]*\.xml$)(?!colors[^/]*\.xml$)[^/]+\.xml$/.test(
-        normalizedPath,
-      )
-    ) {
-      setPathMapEntry(
-        result.charts,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    if (/^ppt\/(?:[^/]+\/)*charts\/style[^/]*\.xml$/.test(normalizedPath)) {
-      setPathMapEntry(
-        result.chartStyles,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    if (/^ppt\/(?:[^/]+\/)*charts\/colors[^/]*\.xml$/.test(normalizedPath)) {
-      setPathMapEntry(
-        result.chartColors,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
-      return;
-    }
-
-    if (/^ppt\/diagrams\/[^/]+\.xml$/.test(normalizedPath)) {
-      setPathMapEntry(
-        result.diagramDrawings,
-        normalizedPath,
-        await readZipTextEntry(normalizedPath, file, limitState),
-      );
+    for (const [pattern, name] of TEXT_PARTS) {
+      if (!pattern.test(normalizedPath)) continue;
+      setPathMapEntry(result[name]!, normalizedPath, await readText());
       return;
     }
 
