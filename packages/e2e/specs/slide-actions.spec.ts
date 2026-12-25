@@ -93,6 +93,99 @@ test.describe("pasting while a thumbnail has focus", () => {
   });
 });
 
+test.describe("keys after undo and redo", () => {
+  const thumbnail = (page: Page, slideId: string) =>
+    page.locator(`[role=option][data-slide-id="${slideId}"]`);
+
+  const readSlideIds = (page: Page) =>
+    page.evaluate(() =>
+      window.__editStore!.getState().presentation!.slides.map(({ id }) => id),
+    );
+
+  const readActiveSlideId = (page: Page) =>
+    page.evaluate(() => window.__editStore!.getState().activeSlideId);
+
+  for (const [name, index] of [
+    ["first", 0],
+    ["second", 1],
+    ["last", -1],
+  ] as const) {
+    test(`deletes the ${name} slide again after undo`, async ({ page }) => {
+      await open(page);
+      const before = await readSlideIds(page);
+      const slideId = before.at(index)!;
+      const after = before.filter((id) => id !== slideId);
+      await thumbnail(page, slideId).click();
+
+      await page.keyboard.press("Delete");
+      await expect.poll(() => readSlideIds(page)).toEqual(after);
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect(thumbnail(page, slideId)).toBeFocused();
+      expect(await readActiveSlideId(page)).toBe(slideId);
+
+      await page.keyboard.press("ControlOrMeta+Shift+z");
+      await expect.poll(() => readSlideIds(page)).toEqual(after);
+      await expect(
+        thumbnail(page, (await readActiveSlideId(page))!),
+      ).toBeFocused();
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect(thumbnail(page, slideId)).toBeFocused();
+      await page.keyboard.press("Delete");
+      await expect.poll(() => readSlideIds(page)).toEqual(after);
+    });
+  }
+
+  test("deletes the copy after redoing a duplicate", async ({ page }) => {
+    await open(page);
+    const before = await readSlideIds(page);
+    await thumbnail(page, before[1]).click();
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect.poll(() => readSlideIds(page)).toHaveLength(before.length + 1);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(thumbnail(page, before[1])).toBeFocused();
+
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await expect.poll(() => readSlideIds(page)).toHaveLength(before.length + 1);
+    const copyId = (await readActiveSlideId(page))!;
+    expect(before).not.toContain(copyId);
+    await expect(thumbnail(page, copyId)).toBeFocused();
+    await page.keyboard.press("Delete");
+    await expect.poll(() => readSlideIds(page)).toEqual(before);
+  });
+
+  test("keeps focus on the slide when undo and redo switch slides", async ({
+    page,
+  }) => {
+    await open(page);
+    const [, second, third] = await readSlideIds(page);
+    const overlay = page.locator("[data-presentation-selection]");
+    await thumbnail(page, second).click();
+    await page.keyboard.press("Delete");
+    await expect(thumbnail(page, third)).toBeFocused();
+    await overlay.focus();
+
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(() => readActiveSlideId(page)).toBe(second);
+    await expect(overlay).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await expect.poll(() => readActiveSlideId(page)).toBe(third);
+    await expect(overlay).toBeFocused();
+  });
+
+  test("leaves focus on the toolbar's undo button", async ({ page }) => {
+    await open(page);
+    const [, second] = await readSlideIds(page);
+    await thumbnail(page, second).click();
+    await page.keyboard.press("Delete");
+    await expect(thumbnail(page, second)).toHaveCount(0);
+
+    const undo = page.getByRole("button", { name: "Undo" });
+    await undo.click();
+    await expect(thumbnail(page, second)).toBeVisible();
+    await expect(undo).toBeFocused();
+  });
+});
+
 test.describe("slide move shortcuts", () => {
   test("moves the slide one place per press while a move is running", async ({
     page,

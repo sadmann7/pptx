@@ -5343,6 +5343,7 @@ export const Selection = React.forwardRef<HTMLDivElement, SelectionProps>(
     const rootRef = React.useContext(RootContext);
 
     const overlayRef = React.useRef<HTMLDivElement | null>(null);
+    const shouldRefocusRef = React.useRef(false);
 
     const onUndoRef = useLatestRef(onUndo);
     const onRedoRef = useLatestRef(onRedo);
@@ -5396,6 +5397,23 @@ export const Selection = React.forwardRef<HTMLDivElement, SelectionProps>(
       document.addEventListener("keydown", onDocKeyDown);
       return () => document.removeEventListener("keydown", onDocKeyDown);
     }, [editable, undoRedoShortcuts, store, rootRef, onUndoRef, onRedoRef]);
+
+    React.useEffect(
+      () =>
+        store.on("slideChange", ({ reason }) => {
+          shouldRefocusRef.current =
+            reason === "edit" &&
+            overlayRef.current !== null &&
+            overlayRef.current === document.activeElement;
+        }),
+      [store],
+    );
+
+    React.useLayoutEffect(() => {
+      if (!shouldRefocusRef.current) return;
+      shouldRefocusRef.current = false;
+      overlayRef.current?.focus({ preventScroll: true });
+    }, [slideId]);
 
     if (!slideId) return null;
 
