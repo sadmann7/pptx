@@ -24,113 +24,73 @@ function adjRaw(
   return adjustments?.get(name) ?? defaultVal;
 }
 
+// xScale and yScale are OOXML's hf and vf, which stretch some stars to fill their box.
 function starShape(
-  w: number,
-  h: number,
   points: number,
-  innerRatio: number = 0.4,
-): string {
-  const cx = w / 2;
-  const cy = h / 2;
-  const outerRx = w / 2;
-  const outerRy = h / 2;
-  const innerRx = outerRx * innerRatio;
-  const innerRy = outerRy * innerRatio;
-  const totalPoints = points * 2;
-  const parts: string[] = [];
-
-  for (let i = 0; i < totalPoints; i++) {
-    const angle = (2 * Math.PI * i) / totalPoints - Math.PI / 2;
-    const isOuter = i % 2 === 0;
-    const rx = isOuter ? outerRx : innerRx;
-    const ry = isOuter ? outerRy : innerRy;
-    const x = cx + rx * Math.cos(angle);
-    const y = cy + ry * Math.sin(angle);
-    parts.push(i === 0 ? `M${x},${y}` : `L${x},${y}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
+  defaultAdj: number,
+  xScale: number = 100000,
+  yScale: number = 100000,
+): PresetShapeGenerator {
+  return (w, h, adjustments) => {
+    const a = Math.min(
+      Math.max(adjRaw(adjustments, "adj", defaultAdj), 0),
+      50000,
+    );
+    const cx = w / 2;
+    const rx = (cx * xScale) / 100000;
+    const ry = ((h / 2) * yScale) / 100000;
+    const innerRx = (rx * a) / 50000;
+    const innerRy = (ry * a) / 50000;
+    const corners: string[] = [];
+    for (let i = 0; i < points * 2; i++) {
+      const angle = (Math.PI * i) / points - Math.PI / 2;
+      const isOuter = i % 2 === 0;
+      const x = cx + (isOuter ? rx : innerRx) * Math.cos(angle);
+      const y = ry + (isOuter ? ry : innerRy) * Math.sin(angle);
+      corners.push(`${x},${y}`);
+    }
+    return `M${corners.join(" L")} Z`;
+  };
 }
 
 // Handles only the M, L, A and Z commands that preset arrows use.
-function mirrorAbsolutePathHorizontally(path: string, width: number): string {
+function mirrorAbsolutePath(
+  path: string,
+  axis: "x" | "y",
+  size: number,
+): string {
   const tokens = path.match(/[MLAZ]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi);
   if (!tokens) return path;
 
   const out: string[] = [];
   let i = 0;
+  const pushMirroredPoint = () => {
+    const x = Number(tokens[i++]);
+    const y = Number(tokens[i++]);
+    out.push(
+      String(axis === "x" ? size - x : x),
+      String(axis === "y" ? size - y : y),
+    );
+  };
+
   while (i < tokens.length) {
     const cmd = tokens[i++];
-    if (!cmd) break;
     out.push(cmd);
     if (cmd === "Z") continue;
     if (cmd === "M" || cmd === "L") {
-      const x = Number(tokens[i++]);
-      const y = Number(tokens[i++]);
-      out.push(String(width - x), String(y));
+      pushMirroredPoint();
       continue;
     }
     if (cmd === "A") {
-      const rx = tokens[i++];
-      const ry = tokens[i++];
-      const rot = tokens[i++];
-      const largeArc = tokens[i++];
-      const sweep = Number(tokens[i++]);
-      const x = Number(tokens[i++]);
-      const y = Number(tokens[i++]);
-      out.push(
-        rx,
-        ry,
-        rot,
-        largeArc,
-        String(sweep ? 0 : 1),
-        String(width - x),
-        String(y),
-      );
+      const [rx, ry, rot, largeArc, sweep] = tokens.slice(i, i + 5);
+      i += 5;
+      out.push(rx, ry, rot, largeArc, sweep === "0" ? "1" : "0");
+      pushMirroredPoint();
       continue;
     }
     return path;
   }
 
-  return out.join(" ");
-}
-
-function mirrorAbsolutePathVertically(path: string, height: number): string {
-  const tokens = path.match(/[MLAZ]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi);
-  if (!tokens) return path;
-
-  const out: string[] = [];
-  let i = 0;
-  while (i < tokens.length) {
-    const cmd = tokens[i++];
-    if (!cmd) break;
-    out.push(cmd);
-    if (cmd === "Z") continue;
-    if (cmd === "M" || cmd === "L") {
-      const x = Number(tokens[i++]);
-      const y = Number(tokens[i++]);
-      out.push(String(x), String(height - y));
-      continue;
-    }
-    if (cmd === "A") {
-      const rx = tokens[i++];
-      const ry = tokens[i++];
-      const rot = tokens[i++];
-      const largeArc = tokens[i++];
-      const sweep = Number(tokens[i++]);
-      const x = Number(tokens[i++]);
-      const y = Number(tokens[i++]);
-      out.push(
-        rx,
-        ry,
-        rot,
-        largeArc,
-        String(sweep ? 0 : 1),
-        String(x),
-        String(height - y),
-      );
-    }
-  }
   return out.join(" ");
 }
 
@@ -436,148 +396,16 @@ presetShapes.set("diagStripe", (w, h, adjustments) => {
   return [`M0,${y2}`, `L${x2},0`, `L${w},0`, `L0,${h}`, "Z"].join(" ");
 });
 
-presetShapes.set("star4", (w, h, adjustments) => {
-  // OOXML default adj=12500 → innerRatio = 12500/50000 = 0.25.
-  const a = adj(adjustments, "adj", 12500) * 2;
-  return starShape(w, h, 4, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star5", (w, h, adjustments) => {
-  // OOXML: adj=19098, hf=105146, vf=110557; scaling factors for non-square bounding box.
-  const aRaw = adjustments?.get("adj") ?? 19098;
-  const a = Math.min(Math.max(aRaw, 0), 50000);
-  const hf = 105146;
-  const vf = 110557;
-  const swd2 = ((w / 2) * hf) / 100000;
-  const shd2 = ((h / 2) * vf) / 100000;
-  const svc = ((h / 2) * vf) / 100000;
-  const iwd2 = (swd2 * a) / 50000;
-  const ihd2 = (shd2 * a) / 50000;
-  const cx = w / 2;
-  const step = (2 * Math.PI) / 5;
-  const halfStep = step / 2;
-  const startAngle = -Math.PI / 2;
-  const parts: string[] = [];
-  for (let i = 0; i < 5; i++) {
-    const outerAngle = startAngle + step * i;
-    const innerAngle = outerAngle + halfStep;
-    const ox = cx + swd2 * Math.cos(outerAngle);
-    const oy = svc + shd2 * Math.sin(outerAngle);
-    const ix = cx + iwd2 * Math.cos(innerAngle);
-    const iy = svc + ihd2 * Math.sin(innerAngle);
-    parts.push(i === 0 ? `M${ox},${oy}` : `L${ox},${oy}`);
-    parts.push(`L${ix},${iy}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
-});
-presetShapes.set("star6", (w, h, adjustments) => {
-  // OOXML: adj=28868, hf=115470; horizontal scaling factor.
-  const aRaw = adjustments?.get("adj") ?? 28868;
-  const a = Math.min(Math.max(aRaw, 0), 50000);
-  const hf = 115470;
-  const swd2 = ((w / 2) * hf) / 100000;
-  const shd2 = h / 2; // no vf for star6.
-  const iwd2 = (swd2 * a) / 50000;
-  const ihd2 = (shd2 * a) / 50000;
-  const cx = w / 2;
-  const cy = h / 2;
-  const step = (2 * Math.PI) / 6;
-  const halfStep = step / 2;
-  const startAngle = -Math.PI / 2;
-  const parts: string[] = [];
-  for (let i = 0; i < 6; i++) {
-    const outerAngle = startAngle + step * i;
-    const innerAngle = outerAngle + halfStep;
-    const ox = cx + swd2 * Math.cos(outerAngle);
-    const oy = cy + shd2 * Math.sin(outerAngle);
-    const ix = cx + iwd2 * Math.cos(innerAngle);
-    const iy = cy + ihd2 * Math.sin(innerAngle);
-    parts.push(i === 0 ? `M${ox},${oy}` : `L${ox},${oy}`);
-    parts.push(`L${ix},${iy}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
-});
-presetShapes.set("star7", (w, h, adjustments) => {
-  // OOXML star7: adj=34601, hf=102572, vf=105210; center shifted to svc.
-  const aRaw = adjustments?.get("adj") ?? 34601;
-  const a = Math.min(Math.max(aRaw, 0), 50000);
-  const swd2 = ((w / 2) * 102572) / 100000;
-  const shd2 = ((h / 2) * 105210) / 100000;
-  const svc = shd2; // = vc * vf/100000 so top vertex at svc - shd2 = 0.
-  const iwd2 = (swd2 * a) / 50000;
-  const ihd2 = (shd2 * a) / 50000;
-  const cx = w / 2;
-  const step = (2 * Math.PI) / 7;
-  const halfStep = step / 2;
-  const startAngle = -Math.PI / 2;
-  const parts: string[] = [];
-  for (let i = 0; i < 7; i++) {
-    const outerAngle = startAngle + step * i;
-    const innerAngle = outerAngle + halfStep;
-    const ox = cx + swd2 * Math.cos(outerAngle);
-    const oy = svc + shd2 * Math.sin(outerAngle);
-    const ix = cx + iwd2 * Math.cos(innerAngle);
-    const iy = svc + ihd2 * Math.sin(innerAngle);
-    parts.push(i === 0 ? `M${ox},${oy}` : `L${ox},${oy}`);
-    parts.push(`L${ix},${iy}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
-});
-presetShapes.set("star8", (w, h, adjustments) => {
-  // OOXML scales the inner radius by adj/50000, and adj() divides by 100000.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 8, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star10", (w, h, adjustments) => {
-  // OOXML: adj=42533, hf=105146; horizontal scaling factor.
-  const aRaw = adjustments?.get("adj") ?? 42533;
-  const a = Math.min(Math.max(aRaw, 0), 50000);
-  const hf = 105146;
-  const swd2 = ((w / 2) * hf) / 100000;
-  const shd2 = h / 2; // no vf for star10.
-  const iwd2 = (swd2 * a) / 50000;
-  const ihd2 = (shd2 * a) / 50000;
-  const cx = w / 2;
-  const cy = h / 2;
-  const step = (2 * Math.PI) / 10;
-  const halfStep = step / 2;
-  const startAngle = -Math.PI / 2;
-  const parts: string[] = [];
-  for (let i = 0; i < 10; i++) {
-    const outerAngle = startAngle + step * i;
-    const innerAngle = outerAngle + halfStep;
-    const ox = cx + swd2 * Math.cos(outerAngle);
-    const oy = cy + shd2 * Math.sin(outerAngle);
-    const ix = cx + iwd2 * Math.cos(innerAngle);
-    const iy = cy + ihd2 * Math.sin(innerAngle);
-    parts.push(i === 0 ? `M${ox},${oy}` : `L${ox},${oy}`);
-    parts.push(`L${ix},${iy}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
-});
-presetShapes.set("star12", (w, h, adjustments) => {
-  // OOXML default adj=37500 → innerRatio = 0.75.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 12, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star16", (w, h, adjustments) => {
-  // OOXML default adj=37500 → innerRatio = 0.75.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 16, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star24", (w, h, adjustments) => {
-  // OOXML default adj=37500 → innerRatio = 0.75.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 24, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star32", (w, h, adjustments) => {
-  // OOXML default adj=37500 → innerRatio = 0.75.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 32, Math.min(Math.max(a, 0), 1));
-});
+presetShapes.set("star4", starShape(4, 12500));
+presetShapes.set("star5", starShape(5, 19098, 105146, 110557));
+presetShapes.set("star6", starShape(6, 28868, 115470));
+presetShapes.set("star7", starShape(7, 34601, 102572, 105210));
+presetShapes.set("star8", starShape(8, 37500));
+presetShapes.set("star10", starShape(10, 42533, 105146));
+presetShapes.set("star12", starShape(12, 37500));
+presetShapes.set("star16", starShape(16, 37500));
+presetShapes.set("star24", starShape(24, 37500));
+presetShapes.set("star32", starShape(32, 37500));
 
 // Zero extents draw a 1px horizontal or vertical line so the SVG stays visible.
 presetShapes.set("line", (w, h) => {
@@ -596,14 +424,7 @@ presetShapes.set("lineInv", (w, h) => {
   return `M${w},0 L0,${h}`;
 });
 
-// When one dimension is 0, draw horizontal or vertical line (same as 'line') so gradient and stroke are correct.
-presetShapes.set("straightConnector1", (w, h) => {
-  const safeH = h || 1;
-  const safeW = w || 1;
-  if (w === 0) return `M0.5,0 L0.5,${safeH}`;
-  if (h === 0) return `M0,0.5 L${safeW},0.5`;
-  return `M0,0 L${w},${h}`;
-});
+presetShapes.set("straightConnector1", presetShapes.get("line")!);
 
 presetShapes.set("bentConnector2", (w, h) => `M0,0 L${w},0 L${w},${h}`);
 
@@ -1347,9 +1168,28 @@ presetShapes.set("bentUpArrow", (w, h, adjustments) => {
   ].join(" ");
 });
 
+// Curved arrows sweep both ways, and shapeArc() only draws clockwise.
+function arcPath(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  startDeg: number,
+  endDeg: number,
+): string {
+  const s = (startDeg * Math.PI) / 180;
+  const e = (endDeg * Math.PI) / 180;
+  const xS = cx + rx * Math.cos(s);
+  const yS = cy + ry * Math.sin(s);
+  const xE = cx + rx * Math.cos(e);
+  const yE = cy + ry * Math.sin(e);
+  const delta = endDeg - startDeg;
+  const largeArc = Math.abs(delta) > 180 ? 1 : 0;
+  const sweep = delta >= 0 ? 1 : 0;
+  return `M${xS},${yS} A${rx},${ry} 0 ${largeArc},${sweep} ${xE},${yE}`;
+}
+
 presetShapes.set("curvedRightArrow", (w, h, adjustments) => {
-  // A local arc helper, because the OOXML formulas mix positive/negative
-  // sweeps that do not map 1:1 to the generic shapeArc() helper.
   const adj1Raw = adjustments?.get("adj1") ?? 25000;
   const adj2Raw = adjustments?.get("adj2") ?? 50000;
   const adj3Raw = adjustments?.get("adj3") ?? 25000;
@@ -1408,46 +1248,27 @@ presetShapes.set("curvedRightArrow", (w, h, adjustments) => {
   const swAngDg = (swAng * 180) / Math.PI;
   const swAng2Dg = (swAng2 * 180) / Math.PI;
 
-  const arc = (
-    cx: number,
-    cy: number,
-    rx: number,
-    ry: number,
-    startDeg: number,
-    endDeg: number,
-  ): string => {
-    const s = (startDeg * Math.PI) / 180;
-    const e = (endDeg * Math.PI) / 180;
-    const xS = cx + rx * Math.cos(s);
-    const yS = cy + ry * Math.sin(s);
-    const xE = cx + rx * Math.cos(e);
-    const yE = cy + ry * Math.sin(e);
-    const delta = endDeg - startDeg;
-    const largeArc = Math.abs(delta) > 180 ? 1 : 0;
-    const sweep = delta >= 0 ? 1 : 0;
-    return `M${xS},${yS} A${rx},${ry} 0 ${largeArc},${sweep} ${xE},${yE}`;
-  };
-
   return [
     `M${l},${hR}`,
-    arc(w, hR, w, hR, cd2, cd2 + mswAngDg).replace("M", "L"),
+    arcPath(w, hR, w, hR, cd2, cd2 + mswAngDg).replace("M", "L"),
     `L${x1},${y5}`,
     `L${x1},${y4}`,
     `L${r},${y6}`,
     `L${x1},${y8}`,
     `L${x1},${y7}`,
-    arc(w, y3, w, hR, stAngDg, stAngDg + swAngDg).replace("M", "L"),
+    arcPath(w, y3, w, hR, stAngDg, stAngDg + swAngDg).replace("M", "L"),
     "Z",
-    arc(w, hR, w, hR, cd2, cd2 + cd4),
+    arcPath(w, hR, w, hR, cd2, cd2 + cd4),
     `L${r},${th}`,
-    arc(w, y3, w, hR, c3d4, c3d4 + swAng2Dg).replace("M", "L"),
+    arcPath(w, y3, w, hR, c3d4, c3d4 + swAng2Dg).replace("M", "L"),
     "Z",
   ].join(" ");
 });
 
 presetShapes.set("curvedLeftArrow", (w, h, adjustments) =>
-  mirrorAbsolutePathHorizontally(
+  mirrorAbsolutePath(
     presetShapes.get("curvedRightArrow")!(w, h, adjustments),
+    "x",
     w,
   ),
 );
@@ -1511,32 +1332,12 @@ function buildCurvedVerticalArrowMultiPath(
 
   const mirrored: PresetSubPath[] = ordered.map((path) => ({
     ...path,
-    d: mirrorAbsolutePathVertically(path.d, h),
+    d: mirrorAbsolutePath(path.d, "y", h),
   }));
   return mirrored.reverse();
 }
 
 presetShapes.set("curvedUpArrow", (w, h, adjustments) => {
-  const arc = (
-    cx: number,
-    cy: number,
-    rx: number,
-    ry: number,
-    startDeg: number,
-    endDeg: number,
-  ): string => {
-    const s = (startDeg * Math.PI) / 180;
-    const e = (endDeg * Math.PI) / 180;
-    const xS = cx + rx * Math.cos(s);
-    const yS = cy + ry * Math.sin(s);
-    const xE = cx + rx * Math.cos(e);
-    const yE = cy + ry * Math.sin(e);
-    const delta = endDeg - startDeg;
-    const largeArc = Math.abs(delta) > 180 ? 1 : 0;
-    const sweep = delta >= 0 ? 1 : 0;
-    return `M${xS},${yS} A${rx},${ry} 0 ${largeArc},${sweep} ${xE},${yE}`;
-  };
-
   const ss = Math.min(w, h);
   const wd2 = w / 2;
   const a1Raw = adjustments?.get("adj1") ?? 25000;
@@ -1575,42 +1376,22 @@ presetShapes.set("curvedUpArrow", (w, h, adjustments) => {
   const swAngDeg = (swAng * 180) / Math.PI;
 
   return [
-    arc(wR, 0, wR, h, stAng2Deg, stAng2Deg + swAng2Deg),
+    arcPath(wR, 0, wR, h, stAng2Deg, stAng2Deg + swAng2Deg),
     `L${x5},${y1}`,
     `L${x4},${y1}`,
     `L${x6},0`,
     `L${x8},${y1}`,
     `L${x7},${y1}`,
-    arc(x3, 0, wR, h, stAng3Deg, stAng3Deg + swAngDeg).replace("M", "L"),
+    arcPath(x3, 0, wR, h, stAng3Deg, stAng3Deg + swAngDeg).replace("M", "L"),
     `L${wR},${h}`,
-    arc(wR, 0, wR, h, 90, 180).replace("M", "L"),
+    arcPath(wR, 0, wR, h, 90, 180).replace("M", "L"),
     `L${th},0`,
-    arc(x3, 0, wR, h, 180, 90).replace("M", "L"),
+    arcPath(x3, 0, wR, h, 180, 90).replace("M", "L"),
     "Z",
   ].join(" ");
 });
 
 presetShapes.set("curvedDownArrow", (w, h, adjustments) => {
-  const arc = (
-    cx: number,
-    cy: number,
-    rx: number,
-    ry: number,
-    startDeg: number,
-    endDeg: number,
-  ): string => {
-    const s = (startDeg * Math.PI) / 180;
-    const e = (endDeg * Math.PI) / 180;
-    const xS = cx + rx * Math.cos(s);
-    const yS = cy + ry * Math.sin(s);
-    const xE = cx + rx * Math.cos(e);
-    const yE = cy + ry * Math.sin(e);
-    const delta = endDeg - startDeg;
-    const largeArc = Math.abs(delta) > 180 ? 1 : 0;
-    const sweep = delta >= 0 ? 1 : 0;
-    return `M${xS},${yS} A${rx},${ry} 0 ${largeArc},${sweep} ${xE},${yE}`;
-  };
-
   const ss = Math.min(w, h);
   const wd2 = w / 2;
   const a1Raw = adjustments?.get("adj1") ?? 25000;
@@ -1651,15 +1432,15 @@ presetShapes.set("curvedDownArrow", (w, h, adjustments) => {
     `M${x6},${h}`,
     `L${x4},${y1}`,
     `L${x5},${y1}`,
-    arc(wR, h, wR, h, stAng, stAng - swAngDeg).replace("M", "L"),
+    arcPath(wR, h, wR, h, stAng, stAng - swAngDeg).replace("M", "L"),
     `L${x3},0`,
-    arc(x3, h, wR, h, 270, 270 + swAngDeg).replace("M", "L"),
+    arcPath(x3, h, wR, h, 270, 270 + swAngDeg).replace("M", "L"),
     `L${x5 + th},${y1}`,
     `L${x8},${y1}`,
     "Z",
     `M${x3},0`,
-    arc(x3, h, wR, h, stAng2, stAng2 + swAng2).replace("M", "L"),
-    arc(wR, h, wR, h, 180, 180 + swAng3).replace("M", "L"),
+    arcPath(x3, h, wR, h, stAng2, stAng2 + swAng2).replace("M", "L"),
+    arcPath(wR, h, wR, h, 180, 180 + swAng3).replace("M", "L"),
     "Z",
   ].join(" ");
 });
@@ -2455,53 +2236,29 @@ presetShapes.set("flowChartPunchedTape", (w, h) => {
   // OOXML draws this on a 20×20 path with arcTo operations.
   const sx = w / 20;
   const sy = h / 20;
-  const arcTo = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hR: number,
-    stAng60k: number,
-    swAng60k: number,
-  ) => {
-    const stDeg = stAng60k / 60000;
-    const swDeg = swAng60k / 60000;
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hR * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hR * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hR} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
   const wR = 5 * sx;
   const hR = 2 * sy;
   let x = 0,
     y = 2 * sy;
   const parts = [`M${x},${y}`];
-  let a = arcTo(x, y, wR, hR, 10800000, -10800000);
+  let a = ooArcTo(x, y, wR, hR, 180, -180);
   parts.push(a.svg);
-  x = a.endX;
-  y = a.endY;
-  a = arcTo(x, y, wR, hR, 10800000, 10800000);
+  x = a.x;
+  y = a.y;
+  a = ooArcTo(x, y, wR, hR, 180, 180);
   parts.push(a.svg);
-  x = a.endX;
-  y = a.endY;
+  x = a.x;
+  y = a.y;
   const bx = 20 * sx,
     by = 18 * sy;
   parts.push(`L${bx},${by}`);
   x = bx;
   y = by;
-  a = arcTo(x, y, wR, hR, 0, -10800000);
+  a = ooArcTo(x, y, wR, hR, 0, -180);
   parts.push(a.svg);
-  x = a.endX;
-  y = a.endY;
-  a = arcTo(x, y, wR, hR, 0, 10800000);
+  x = a.x;
+  y = a.y;
+  a = ooArcTo(x, y, wR, hR, 0, 180);
   parts.push(a.svg);
   parts.push("Z");
   return parts.join(" ");
@@ -2582,41 +2339,19 @@ presetShapes.set("flowChartMagneticTape", (w, h) => {
   const vc = hd2;
   const ang1 = Math.atan2(h, w); // OOXML at2 w h = atan2(h, w).
   const ib = vc + hd2 * Math.sin(Math.PI / 4);
-  const arcTo = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hR: number,
-    stDeg: number,
-    swDeg: number,
-  ) => {
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hR * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hR * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hR} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
   let curX = hc;
   let curY = h;
-  const a1 = arcTo(curX, curY, wd2, hd2, 90, 90);
-  curX = a1.endX;
-  curY = a1.endY;
-  const a2 = arcTo(curX, curY, wd2, hd2, 180, 90);
-  curX = a2.endX;
-  curY = a2.endY;
-  const a3 = arcTo(curX, curY, wd2, hd2, 270, 90);
-  curX = a3.endX;
-  curY = a3.endY;
+  const a1 = ooArcTo(curX, curY, wd2, hd2, 90, 90);
+  curX = a1.x;
+  curY = a1.y;
+  const a2 = ooArcTo(curX, curY, wd2, hd2, 180, 90);
+  curX = a2.x;
+  curY = a2.y;
+  const a3 = ooArcTo(curX, curY, wd2, hd2, 270, 90);
+  curX = a3.x;
+  curY = a3.y;
   const ang1Deg = (ang1 * 180) / Math.PI;
-  const a4 = arcTo(curX, curY, wd2, hd2, 0, ang1Deg);
+  const a4 = ooArcTo(curX, curY, wd2, hd2, 0, ang1Deg);
   return [
     `M${hc},${h}`,
     a1.svg,
@@ -3676,33 +3411,10 @@ presetShapes.set("leftBracket", (w, h, adjustments) => {
   const maxAdj = ss > 0 ? (50000 * h) / ss : 0;
   const a = Math.max(0, Math.min(adjustments?.get("adj") ?? 8333, maxAdj));
   const y1 = (ss * a) / 100000;
-  const toDeg = (ooxmlAng: number) => ooxmlAng / 60000;
-  const arcFrom = (
-    x0: number,
-    y0: number,
-    rx: number,
-    ry: number,
-    stAng: number,
-    swAng: number,
-  ) => {
-    const st = (toDeg(stAng) * Math.PI) / 180;
-    const sw = (toDeg(swAng) * Math.PI) / 180;
-    const cx = x0 - rx * Math.cos(st);
-    const cy = y0 - ry * Math.sin(st);
-    const x1 = cx + rx * Math.cos(st + sw);
-    const y1p = cy + ry * Math.sin(st + sw);
-    const large = Math.abs(toDeg(swAng)) > 180 ? 1 : 0;
-    const sweep = swAng >= 0 ? 1 : 0;
-    return {
-      cmd: `A${rx},${ry} 0 ${large},${sweep} ${x1},${y1p}`,
-      x: x1,
-      y: y1p,
-    };
-  };
 
-  const a1 = arcFrom(w, h, w, y1, 5400000, 5400000);
-  const a2 = arcFrom(0, y1, w, y1, 10800000, 5400000);
-  return [`M${w},${h}`, a1.cmd, `L0,${y1}`, a2.cmd].join(" ");
+  const a1 = ooArcTo(w, h, w, y1, 90, 90);
+  const a2 = ooArcTo(0, y1, w, y1, 180, 90);
+  return [`M${w},${h}`, a1.svg, `L0,${y1}`, a2.svg].join(" ");
 });
 
 presetShapes.set("rightBracket", (w, h, adjustments) => {
@@ -3711,33 +3423,10 @@ presetShapes.set("rightBracket", (w, h, adjustments) => {
   const a = Math.max(0, Math.min(adjustments?.get("adj") ?? 8333, maxAdj));
   const y1 = (ss * a) / 100000;
   const y2 = h - y1;
-  const toDeg = (ooxmlAng: number) => ooxmlAng / 60000;
-  const arcFrom = (
-    x0: number,
-    y0: number,
-    rx: number,
-    ry: number,
-    stAng: number,
-    swAng: number,
-  ) => {
-    const st = (toDeg(stAng) * Math.PI) / 180;
-    const sw = (toDeg(swAng) * Math.PI) / 180;
-    const cx = x0 - rx * Math.cos(st);
-    const cy = y0 - ry * Math.sin(st);
-    const x1 = cx + rx * Math.cos(st + sw);
-    const y1p = cy + ry * Math.sin(st + sw);
-    const large = Math.abs(toDeg(swAng)) > 180 ? 1 : 0;
-    const sweep = swAng >= 0 ? 1 : 0;
-    return {
-      cmd: `A${rx},${ry} 0 ${large},${sweep} ${x1},${y1p}`,
-      x: x1,
-      y: y1p,
-    };
-  };
 
-  const a1 = arcFrom(0, 0, w, y1, 16200000, 5400000);
-  const a2 = arcFrom(w, y2, w, y1, 0, 5400000);
-  return [`M0,0`, a1.cmd, `L${w},${y2}`, a2.cmd].join(" ");
+  const a1 = ooArcTo(0, 0, w, y1, 270, 90);
+  const a2 = ooArcTo(w, y2, w, y1, 0, 90);
+  return [`M0,0`, a1.svg, `L${w},${y2}`, a2.svg].join(" ");
 });
 
 presetShapes.set("leftBrace", (w, h, adjustments) => {
@@ -3753,46 +3442,23 @@ presetShapes.set("leftBrace", (w, h, adjustments) => {
   const y4 = y3 + y1;
   const wd2 = w / 2;
   const hc = w / 2;
-  const toDeg = (ooxmlAng: number) => ooxmlAng / 60000;
-  const arcFrom = (
-    x0: number,
-    y0: number,
-    rx: number,
-    ry: number,
-    stAng: number,
-    swAng: number,
-  ) => {
-    const st = (toDeg(stAng) * Math.PI) / 180;
-    const sw = (toDeg(swAng) * Math.PI) / 180;
-    const cx = x0 - rx * Math.cos(st);
-    const cy = y0 - ry * Math.sin(st);
-    const x1 = cx + rx * Math.cos(st + sw);
-    const y1p = cy + ry * Math.sin(st + sw);
-    const large = Math.abs(toDeg(swAng)) > 180 ? 1 : 0;
-    const sweep = swAng >= 0 ? 1 : 0;
-    return {
-      cmd: `A${rx},${ry} 0 ${large},${sweep} ${x1},${y1p}`,
-      x: x1,
-      y: y1p,
-    };
-  };
 
   let x = w;
   let y = h;
-  const aTop = arcFrom(x, y, wd2, y1, 5400000, 5400000);
+  const aTop = ooArcTo(x, y, wd2, y1, 90, 90);
   x = aTop.x;
   y = aTop.y;
-  const aMid1 = arcFrom(hc, y4, wd2, y1, 0, -5400000);
-  const aMid2 = arcFrom(aMid1.x, aMid1.y, wd2, y1, 5400000, -5400000);
-  const aBot = arcFrom(hc, y1, wd2, y1, 10800000, 5400000);
+  const aMid1 = ooArcTo(hc, y4, wd2, y1, 0, -90);
+  const aMid2 = ooArcTo(aMid1.x, aMid1.y, wd2, y1, 90, -90);
+  const aBot = ooArcTo(hc, y1, wd2, y1, 180, 90);
   return [
     `M${w},${h}`,
-    aTop.cmd,
+    aTop.svg,
     `L${hc},${y4}`,
-    aMid1.cmd,
-    aMid2.cmd,
+    aMid1.svg,
+    aMid2.svg,
     `L${hc},${y1}`,
-    aBot.cmd,
+    aBot.svg,
   ].join(" ");
 });
 
@@ -3810,42 +3476,19 @@ presetShapes.set("rightBrace", (w, h, adjustments) => {
   const y4 = h - y1;
   const wd2 = w / 2;
   const hc = w / 2;
-  const toDeg = (ooxmlAng: number) => ooxmlAng / 60000;
-  const arcFrom = (
-    x0: number,
-    y0: number,
-    rx: number,
-    ry: number,
-    stAng: number,
-    swAng: number,
-  ) => {
-    const st = (toDeg(stAng) * Math.PI) / 180;
-    const sw = (toDeg(swAng) * Math.PI) / 180;
-    const cx = x0 - rx * Math.cos(st);
-    const cy = y0 - ry * Math.sin(st);
-    const x1 = cx + rx * Math.cos(st + sw);
-    const y1p = cy + ry * Math.sin(st + sw);
-    const large = Math.abs(toDeg(swAng)) > 180 ? 1 : 0;
-    const sweep = swAng >= 0 ? 1 : 0;
-    return {
-      cmd: `A${rx},${ry} 0 ${large},${sweep} ${x1},${y1p}`,
-      x: x1,
-      y: y1p,
-    };
-  };
 
-  const aTop = arcFrom(0, 0, wd2, y1, 16200000, 5400000);
-  const aMid1 = arcFrom(hc, y2, wd2, y1, 10800000, -5400000);
-  const aMid2 = arcFrom(aMid1.x, aMid1.y, wd2, y1, 16200000, -5400000);
-  const aBot = arcFrom(hc, y4, wd2, y1, 0, 5400000);
+  const aTop = ooArcTo(0, 0, wd2, y1, 270, 90);
+  const aMid1 = ooArcTo(hc, y2, wd2, y1, 180, -90);
+  const aMid2 = ooArcTo(aMid1.x, aMid1.y, wd2, y1, 270, -90);
+  const aBot = ooArcTo(hc, y4, wd2, y1, 0, 90);
   return [
     `M0,0`,
-    aTop.cmd,
+    aTop.svg,
     `L${hc},${y2}`,
-    aMid1.cmd,
-    aMid2.cmd,
+    aMid1.svg,
+    aMid2.svg,
     `L${hc},${y4}`,
-    aBot.cmd,
+    aBot.svg,
   ].join(" ");
 });
 
@@ -4296,46 +3939,6 @@ presetShapes.set("funnel", (w, h) => {
   return `${body} ${inset}`;
 });
 
-export interface PresetOverlay {
-  path: string;
-  fillModifier: "lighten";
-}
-
-export type PresetOverlayGenerator = (
-  w: number,
-  h: number,
-  adjustments?: Map<string, number>,
-) => PresetOverlay[];
-
-const presetOverlays: Map<string, PresetOverlayGenerator> = new Map();
-
-presetOverlays.set("can", (w, h) => {
-  const ry = h * 0.1;
-  const rx = w / 2;
-  return [
-    {
-      path: [
-        `M0,${ry}`,
-        `A${rx},${ry} 0 0,1 ${w},${ry}`,
-        `A${rx},${ry} 0 0,1 0,${ry}`,
-        "Z",
-      ].join(" "),
-      fillModifier: "lighten",
-    },
-  ];
-});
-
-export function getPresetOverlays(
-  shapeType: string,
-  w: number,
-  h: number,
-  adjustments?: Map<string, number>,
-): PresetOverlay[] {
-  const key = shapeType.toLowerCase();
-  const gen = presetOverlays.get(key) ?? presetOverlays.get(shapeType);
-  return gen ? gen(w, h, adjustments) : [];
-}
-
 export interface PresetSubPath {
   d: string;
   // OOXML path fill modes: darken and darkenLess multiply the fill by about 60% and 80% gray.
@@ -4644,48 +4247,25 @@ multiPathPresets.set("actionButtonHelp", (w, h) => {
   const g36 = g11 + g19;
   const g37 = g11 + g20;
 
-  const arcSeg = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hR: number,
-    stDeg: number,
-    swDeg: number,
-  ) => {
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hR * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hR * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hR} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
-
   // Follows the OOXML arcTo sequence exactly, starting at (g33, g27).
   let cx = g33,
     cy = g27;
 
-  const a1 = arcSeg(cx, cy, g16, g16, 180, 180);
-  cx = a1.endX;
-  cy = a1.endY;
+  const a1 = ooArcTo(cx, cy, g16, g16, 180, 180);
+  cx = a1.x;
+  cy = a1.y;
 
-  const a2 = arcSeg(cx, cy, g14, g15, 0, 90);
-  cx = a2.endX;
-  cy = a2.endY;
+  const a2 = ooArcTo(cx, cy, g14, g15, 0, 90);
+  cx = a2.x;
+  cy = a2.y;
 
-  const a3 = arcSeg(cx, cy, g41, g42, 270, -90);
+  const a3 = ooArcTo(cx, cy, g41, g42, 270, -90);
 
-  const a4 = arcSeg(g36, g29, g14, g15, 180, 90);
+  const a4 = ooArcTo(g36, g29, g14, g15, 180, 90);
 
-  const a5 = arcSeg(a4.endX, a4.endY, g41, g42, 90, -90);
+  const a5 = ooArcTo(a4.x, a4.y, g41, g42, 90, -90);
 
-  const a6 = arcSeg(a5.endX, a5.endY, g14, g14, 0, -180);
+  const a6 = ooArcTo(a5.x, a5.y, g14, g14, 0, -180);
 
   const dot = `M${hc},${g31} A${g42},${g42} 0 1,1 ${hc},${g31 + g42 * 2} A${g42},${g42} 0 1,1 ${hc},${g31} Z`;
 
@@ -4904,36 +4484,13 @@ multiPathPresets.set("leftRightRibbon", (w, h, adjustments) => {
   const y1 = ly1 + hR;
   const y2 = ry2 - hR;
 
-  const arcTo = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hRad: number,
-    stDeg: number,
-    swDeg: number,
-  ) => {
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hRad * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hRad * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hRad} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
-
   const cx1 = hc,
     cy1 = ly1;
-  const arc1a = arcTo(cx1, cy1, wd32, hR, 270, 180);
-  const arc1b = arcTo(arc1a.endX, arc1a.endY, wd32, hR, 270, -180);
+  const arc1a = ooArcTo(cx1, cy1, wd32, hR, 270, 180);
+  const arc1b = ooArcTo(arc1a.x, arc1a.y, wd32, hR, 270, -180);
   const cx1c = hc,
     cy1c = ry4;
-  const arc1c = arcTo(cx1c, cy1c, wd32, hR, 90, 90);
+  const arc1c = ooArcTo(cx1c, cy1c, wd32, hR, 90, 90);
 
   const body = [
     `M0,${ly2}`,
@@ -4955,8 +4512,8 @@ multiPathPresets.set("leftRightRibbon", (w, h, adjustments) => {
     "Z",
   ].join(" ");
 
-  const arc2a = arcTo(x3, y1, wd32, hR, 0, 90);
-  const arc2b = arcTo(arc2a.endX, arc2a.endY, wd32, hR, 270, -180);
+  const arc2a = ooArcTo(x3, y1, wd32, hR, 0, 90);
+  const arc2b = ooArcTo(arc2a.x, arc2a.y, wd32, hR, 270, -180);
 
   const shadow = [
     `M${x3},${y1}`,
@@ -5069,21 +4626,7 @@ multiPathPresets.set("ellipseRibbon", (w, h, adjustments) => {
   ].join(" ");
 
   const outline = [
-    `M0,0`,
-    `Q${cx1},${cy1} ${x3},${y1}`,
-    `L${x2},${y3}`,
-    `Q${hc},${cy3} ${x5},${y3}`,
-    `L${x4},${y1}`,
-    `Q${cx2},${cy1} ${w},0`,
-    `L${x6},${y2}`,
-    `L${w},${rh}`,
-    `Q${cx5},${cy4} ${x5},${y5}`,
-    `L${x5},${y6}`,
-    `Q${hc},${cy6} ${x2},${y6}`,
-    `L${x2},${y5}`,
-    `Q${cx4},${cy4} 0,${rh}`,
-    `L${wd8},${y2}`,
-    `Z`,
+    body,
     `M${x2},${y5} L${x2},${y3}`,
     `M${x5},${y3} L${x5},${y5}`,
     `M${x3},${y1} L${x3},${y7}`,
@@ -5290,37 +4833,15 @@ multiPathPresets.set("can", (w, h, adjustments) => {
   const y1 = (ss * a) / 200000;
   const y3 = h - y1;
   const wd2 = w / 2;
-  const arcSeg = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hR: number,
-    stDeg: number,
-    swDeg: number,
-  ) => {
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hR * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hR * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hR} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
-  const a1 = arcSeg(0, y1, wd2, y1, 180, -180);
-  const a2 = arcSeg(w, y3, wd2, y1, 0, 180);
+  const a1 = ooArcTo(0, y1, wd2, y1, 180, -180);
+  const a2 = ooArcTo(w, y3, wd2, y1, 0, 180);
   const body = `M0,${y1} ${a1.svg} L${w},${y3} ${a2.svg} Z`;
-  const a3 = arcSeg(0, y1, wd2, y1, 180, 180);
-  const a4 = arcSeg(a3.endX, a3.endY, wd2, y1, 0, 180);
+  const a3 = ooArcTo(0, y1, wd2, y1, 180, 180);
+  const a4 = ooArcTo(a3.x, a3.y, wd2, y1, 0, 180);
   const topFace = `M0,${y1} ${a3.svg} ${a4.svg} Z`;
-  const a5 = arcSeg(w, y1, wd2, y1, 0, 180);
-  const a6 = arcSeg(a5.endX, a5.endY, wd2, y1, 180, 180);
-  const a7 = arcSeg(w, y3, wd2, y1, 0, 180);
+  const a5 = ooArcTo(w, y1, wd2, y1, 0, 180);
+  const a6 = ooArcTo(a5.x, a5.y, wd2, y1, 180, 180);
+  const a7 = ooArcTo(w, y3, wd2, y1, 0, 180);
   const outline = `M${w},${y1} ${a5.svg} ${a6.svg} L${w},${y3} ${a7.svg} L0,${y1}`;
   return [
     { d: body, fill: "norm", stroke: false },
@@ -5345,182 +4866,57 @@ multiPathPresets.set("curveddownarrow", (w, h, adjustments) =>
   buildCurvedVerticalArrowMultiPath("curvedDownArrow", w, h, adjustments),
 );
 
-multiPathPresets.set("bordercallout1", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 112500)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -38333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2}`, fill: "none", stroke: true },
-  ];
-});
+function lineCallout(
+  defaults: [x: number, y: number][],
+  hasBorder: boolean,
+  hasAccentBar: boolean,
+): MultiPathPresetGenerator {
+  return (w, h, adjustments) => {
+    const points = defaults.map(([x, y], i) => ({
+      x: (w * (adjustments?.get(`adj${i * 2 + 2}`) ?? x)) / 100000,
+      y: (h * (adjustments?.get(`adj${i * 2 + 1}`) ?? y)) / 100000,
+    }));
+    const barX = points[0].x;
+    const line = points.map(({ x, y }) => `${x},${y}`).join(" L");
 
-multiPathPresets.set("accentcallout1", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 112500)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -38333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2}`, fill: "none", stroke: true },
-  ];
-});
+    const paths: PresetSubPath[] = [
+      { d: _rect(w, h), fill: "norm", stroke: hasBorder },
+    ];
+    if (hasAccentBar) {
+      paths.push({ d: `M${barX},0 L${barX},${h}`, fill: "none", stroke: true });
+    }
+    paths.push({ d: `M${line}`, fill: "none", stroke: true });
+    return paths;
+  };
+}
 
-multiPathPresets.set("accentcallout2", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 112500)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -46667)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2} L${x3},${y3}`, fill: "none", stroke: true },
-  ];
-});
+const lineCalloutDefaults: [x: number, y: number][][] = [
+  [
+    [-8333, 18750],
+    [-38333, 112500],
+  ],
+  [
+    [-8333, 18750],
+    [-16667, 18750],
+    [-46667, 112500],
+  ],
+  [
+    [-8333, 18750],
+    [-16667, 18750],
+    [-16667, 100000],
+    [-8333, 112963],
+  ],
+];
 
-multiPathPresets.set("accentcallout3", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 100000)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -16667)) / 100000;
-  const y4 = (h * (adjustments?.get("adj7") ?? 112963)) / 100000;
-  const x4 = (w * (adjustments?.get("adj8") ?? -8333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    {
-      d: `M${x1},${y1} L${x2},${y2} L${x3},${y3} L${x4},${y4}`,
-      fill: "none",
-      stroke: true,
-    },
-  ];
-});
-
-multiPathPresets.set("callout1", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 112500)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -38333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},${y1} L${x2},${y2}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("callout2", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 112500)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -46667)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},${y1} L${x2},${y2} L${x3},${y3}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("callout3", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 100000)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -16667)) / 100000;
-  const y4 = (h * (adjustments?.get("adj7") ?? 112963)) / 100000;
-  const x4 = (w * (adjustments?.get("adj8") ?? -8333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    {
-      d: `M${x1},${y1} L${x2},${y2} L${x3},${y3} L${x4},${y4}`,
-      fill: "none",
-      stroke: true,
-    },
-  ];
-});
-
-multiPathPresets.set("bordercallout2", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 112500)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -46667)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2} L${x3},${y3}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("bordercallout3", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 100000)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -16667)) / 100000;
-  const y4 = (h * (adjustments?.get("adj7") ?? 112963)) / 100000;
-  const x4 = (w * (adjustments?.get("adj8") ?? -8333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    {
-      d: `M${x1},${y1} L${x2},${y2} L${x3},${y3} L${x4},${y4}`,
-      fill: "none",
-      stroke: true,
-    },
-  ];
-});
-
-multiPathPresets.set("accentbordercallout1", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 112500)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -38333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("accentbordercallout2", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 112500)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -46667)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2} L${x3},${y3}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("accentbordercallout3", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 100000)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -16667)) / 100000;
-  const y4 = (h * (adjustments?.get("adj7") ?? 112963)) / 100000;
-  const x4 = (w * (adjustments?.get("adj8") ?? -8333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    {
-      d: `M${x1},${y1} L${x2},${y2} L${x3},${y3} L${x4},${y4}`,
-      fill: "none",
-      stroke: true,
-    },
-  ];
+lineCalloutDefaults.forEach((defaults, i) => {
+  const n = i + 1;
+  multiPathPresets.set(`callout${n}`, lineCallout(defaults, false, false));
+  multiPathPresets.set(`bordercallout${n}`, lineCallout(defaults, true, false));
+  multiPathPresets.set(`accentcallout${n}`, lineCallout(defaults, false, true));
+  multiPathPresets.set(
+    `accentbordercallout${n}`,
+    lineCallout(defaults, true, true),
+  );
 });
 
 // PowerPoint's pre-chart placeholders: chartX, chartPlus and chartStar.
@@ -5575,7 +4971,7 @@ function ooArcTo(
   const ey = cy + hR * Math.sin(endRad);
   const absSweep = Math.abs(swAngDeg);
   const largeArc = absSweep > 180 ? 1 : 0;
-  const sweepFlag = swAngDeg >= 0 ? 1 : 0;
+  const sweepFlag = swAngDeg > 0 ? 1 : 0;
   return {
     svg: `A${wR},${hR} 0 ${largeArc},${sweepFlag} ${ex},${ey}`,
     x: ex,
@@ -5701,69 +5097,18 @@ multiPathPresets.set("ribbon", (w, h, adjustments) => {
   p2.push(`L${x6},${y2}`);
   p2.push("Z");
 
-  const p3: string[] = [];
-  cx = 0;
-  cy = 0;
-  p3.push(`M${0},${0}`);
-  p3.push(`L${x4},${0}`);
-  cx = x4;
-  cy = 0;
-  arc = ooArcTo(cx, cy, wd32, hR, 270, 180);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x3},${y1}`);
-  cx = x3;
-  cy = y1;
-  arc = ooArcTo(cx, cy, wd32, hR, 270, -180);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x8},${y2}`);
-  cx = x8;
-  cy = y2;
-  arc = ooArcTo(cx, cy, wd32, hR, 90, -180);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x7},${y1}`);
-  cx = x7;
-  cy = y1;
-  arc = ooArcTo(cx, cy, wd32, hR, 90, 180);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${w},${0}`);
-  p3.push(`L${x10},${y3}`);
-  p3.push(`L${w},${y4}`);
-  p3.push(`L${x9},${y4}`);
-  p3.push(`L${x9},${y5}`);
-  cx = x9;
-  cy = y5;
-  arc = ooArcTo(cx, cy, wd32, hR, 0, 90);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x3},${h}`);
-  cx = x3;
-  cy = h;
-  arc = ooArcTo(cx, cy, wd32, hR, 90, 90);
-  p3.push(arc.svg);
-  cx = arc.x;
-  cy = arc.y;
-  p3.push(`L${x2},${y4}`);
-  p3.push(`L${0},${y4}`);
-  p3.push(`L${wd8},${y3}`);
-  p3.push("Z");
-  p3.push(`M${x5},${hR} L${x5},${y2}`);
-  p3.push(`M${x6},${y2} L${x6},${hR}`);
-  p3.push(`M${x2},${y4} L${x2},${y6}`);
-  p3.push(`M${x9},${y6} L${x9},${y4}`);
+  const outline = [
+    ...p1,
+    `M${x5},${hR} L${x5},${y2}`,
+    `M${x6},${y2} L${x6},${hR}`,
+    `M${x2},${y4} L${x2},${y6}`,
+    `M${x9},${y6} L${x9},${y4}`,
+  ].join(" ");
 
   return [
     { d: p1.join(" "), fill: "norm", stroke: false },
     { d: p2.join(" "), fill: "darkenLess", stroke: false },
-    { d: p3.join(" "), fill: "none", stroke: true },
+    { d: outline, fill: "none", stroke: true },
   ];
 });
 
