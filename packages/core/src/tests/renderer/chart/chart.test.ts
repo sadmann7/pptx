@@ -370,7 +370,7 @@ ${seriesXml(1, "Second", ["A"], [2])}
 });
 
 describe("parseChartXml: manual plot area layout", () => {
-  function valueAxisInterval(layout: string): number {
+  function valueAxis(layout: string): { interval: number; max: number } {
     const xml = chartSpaceXml(`<c:plotArea>
 ${layout}
 <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
@@ -383,17 +383,17 @@ ${axesXml()}
       w: 640,
       h: 400,
     }) as AnyRecord;
-    return option.yAxis.interval;
+    return option.yAxis;
   }
 
   it("fits value axis ticks to a plot area sized by hand", () => {
-    const automatic = valueAxisInterval("<c:layout/>");
-    const short = valueAxisInterval(
+    const automatic = valueAxis("<c:layout/>");
+    const short = valueAxis(
       `<c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.1"/><c:w val="0.8"/><c:h val="0.2"/></c:manualLayout></c:layout>`,
     );
-    expect(automatic).toBe(10);
+    expect(automatic).toMatchObject({ interval: 10, max: 100 });
     // An 80px tall plot area has room for three labels, so two intervals.
-    expect(short).toBe(50);
+    expect(short).toMatchObject({ interval: 50, max: 100 });
   });
 
   it("fits value axis ticks to a narrow horizontal bar chart", () => {
@@ -409,7 +409,7 @@ ${axesXml()}
       w: 640,
       h: 400,
     }) as AnyRecord;
-    expect(option.xAxis.interval).toBe(50);
+    expect(option.xAxis).toMatchObject({ interval: 50, max: 100 });
   });
 });
 

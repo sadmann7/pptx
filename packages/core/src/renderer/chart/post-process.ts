@@ -543,11 +543,14 @@ export function applyNiceAxisRange(
 
       if (ax.max === undefined) {
         let max = niceAxisMax(dataMax, dataMin, desiredTicks);
-        if (
-          desiredTicks > 1 &&
-          max > dataMax &&
-          max - dataMax < interval * 0.25
-        ) {
+        // A label above the data needs no more room when a small plot spaces
+        // its ticks out, so the room is taken from the unlimited tick spacing.
+        const labelRoom =
+          Math.min(
+            interval,
+            niceAxisInterval(dataMax, dataMin, defaultDesiredTicks),
+          ) * 0.25;
+        if (desiredTicks > 1 && max > dataMax && max - dataMax < labelRoom) {
           max += interval;
         }
         ax.max = max;
