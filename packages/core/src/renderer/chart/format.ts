@@ -270,8 +270,9 @@ function meetsFormatCondition(
   }
 }
 
-// Only the first two sections take a condition. Without one, the first is for
-// positive values, the second for negative ones and the third for zero.
+// Only the first two sections take a condition. With none, the first is for
+// positive values, the second for negative ones and the third for zero. A
+// second section without one takes what a conditional first section rejects.
 function chooseFormatSection(
   sections: string[],
   value: number,
