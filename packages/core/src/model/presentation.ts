@@ -841,10 +841,6 @@ function resolveNodesPlaceholders(
   master: MasterData | undefined,
 ): void {
   for (const node of nodes) {
-    if (node.nodeType === "group" && "children" in node) {
-      // Group children stay raw XML until the renderer parses them.
-    }
-
     resolveNodePlaceholderInheritance(node, layout, master);
   }
 }

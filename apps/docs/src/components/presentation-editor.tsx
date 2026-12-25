@@ -888,7 +888,6 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
     nodes,
     textStyle,
     select,
-    clear,
     setTextStyle,
     setParagraphStyle,
     changeIndent,
@@ -1377,12 +1376,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant="destructive"
-                    onClick={() =>
-                      run(async () => {
-                        await remove();
-                        clear();
-                      })
-                    }
+                    onClick={() => run(remove)}
                   >
                     Delete
                     <DropdownMenuShortcut>
@@ -2595,7 +2589,6 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
     group,
     canUngroup,
     ungroup,
-    clear,
     anchor,
     isMultiSelect,
     setMultiSelect,
@@ -2776,15 +2769,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
             </ContextMenuItem>
           )}
           <ContextMenuSeparator />
-          <ContextMenuItem
-            variant="destructive"
-            onClick={() =>
-              run(async () => {
-                await remove();
-                clear();
-              })
-            }
-          >
+          <ContextMenuItem variant="destructive" onClick={() => run(remove)}>
             <Trash2Icon />
             Delete
           </ContextMenuItem>

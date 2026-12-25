@@ -166,19 +166,12 @@ export const EDITOR_DEMO_FILE = "editor-demo.mp4";
 export const DEMO_SLIDE = { left: 305.5, top: 138.5, width: 1553 } as const;
 export const DEMO_PUSH_START = 10;
 
-export function launchDuration(hasEditorDemo: boolean): number {
-  const handoffs = hasEditorDemo ? 2 : 1;
-
-  return (
-    TITLE_DURATION +
-    SPOTLIGHTS_TOTAL +
-    COMPOSITION_DURATION +
-    (hasEditorDemo ? DEMO_DURATION : 0) +
-    FEATURES_DURATION +
-    CTA_DURATION -
-    3 * FADE_DURATION -
-    handoffs * HANDOFF_FRAMES
-  );
-}
-
-export const LAUNCH_DURATION = launchDuration(false);
+export const LAUNCH_DURATION =
+  TITLE_DURATION +
+  SPOTLIGHTS_TOTAL +
+  COMPOSITION_DURATION +
+  DEMO_DURATION +
+  FEATURES_DURATION +
+  CTA_DURATION -
+  3 * FADE_DURATION -
+  2 * HANDOFF_FRAMES;

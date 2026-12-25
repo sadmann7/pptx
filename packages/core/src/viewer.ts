@@ -996,8 +996,6 @@ export class PptxViewer extends EventTarget {
     index: number,
     wrapper: HTMLDivElement,
     scale: number,
-    _displayWidth: number,
-    _displayHeight: number,
   ): void {
     if (!this.presentation) return;
     if (wrapper.dataset.mounted === "1") return;
@@ -1074,7 +1072,7 @@ export class PptxViewer extends EventTarget {
         displayWidth,
         displayHeight,
       );
-      this.mountListSlide(i, wrapper, scale, displayWidth, displayHeight);
+      this.mountListSlide(i, wrapper, scale);
       batchFragment.appendChild(item);
 
       if ((i + 1) % batchSize === 0) {
@@ -1133,13 +1131,7 @@ export class PptxViewer extends EventTarget {
 
     const mount = (idx: number): void => {
       if (idx < 0 || idx >= wrappers.length) return;
-      this.mountListSlide(
-        idx,
-        wrappers[idx],
-        scale,
-        displayWidth,
-        displayHeight,
-      );
+      this.mountListSlide(idx, wrappers[idx], scale);
     };
     const unmount = (idx: number): void => {
       if (idx < 0 || idx >= wrappers.length) return;

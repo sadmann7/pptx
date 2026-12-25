@@ -141,29 +141,19 @@ function CompositionCode({ shift }: CompositionCodeProps) {
   );
 }
 
-interface CompositionBackdropProps {
-  isHandoff: boolean;
-}
-
-function CompositionBackdrop({ isHandoff }: CompositionBackdropProps) {
+function CompositionBackdrop() {
   const time = useCurrentFrame();
 
-  if (isHandoff && time >= COMPOSITION_DURATION - HANDOFF_FRAMES) return null;
+  if (time >= COMPOSITION_DURATION - HANDOFF_FRAMES) return null;
 
   return <Backdrop />;
 }
 
-interface CompositionSceneProps {
-  isHandoff?: boolean;
-}
-
-export function CompositionScene({ isHandoff = false }: CompositionSceneProps) {
+export function CompositionScene() {
   const time = useCurrentFrame();
   const reveal = progress(time, 8, 28);
   const exitStart = COMPOSITION_DURATION - HANDOFF_FRAMES;
-  const exit = isHandoff
-    ? progress(time, exitStart, exitStart + HANDOFF_FADE_FRAMES)
-    : 0;
+  const exit = progress(time, exitStart, exitStart + HANDOFF_FADE_FRAMES);
   const shift = progress(time, MOVE_START, MOVE_START + MOVE_FRAMES);
   const railLanded = MOVE_START + MOVE_FRAMES;
   const railIn = progress(time, railLanded, railLanded + RAIL_IN_FRAMES);
@@ -174,7 +164,7 @@ export function CompositionScene({ isHandoff = false }: CompositionSceneProps) {
 
   return (
     <AbsoluteFill>
-      <CompositionBackdrop isHandoff={isHandoff} />
+      <CompositionBackdrop />
       <SceneContent durationInFrames={COMPOSITION_DURATION} fadeOut={false}>
         <AbsoluteFill
           style={{

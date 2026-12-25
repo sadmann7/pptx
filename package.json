@@ -1,14 +1,9 @@
 {
   "name": "pptx",
   "private": true,
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
   "type": "module",
   "scripts": {
     "dev": "turbo dev",
-    "dev:web": "turbo -F web dev",
     "build": "turbo build",
     "test": "turbo test",
     "bench": "pnpm -F @diceui/pptx-e2e bench",

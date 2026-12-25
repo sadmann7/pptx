@@ -24,14 +24,9 @@ import type { PresentationStatus } from "./store";
 const SLIDE_NAME = "Presentation.Slide";
 
 function buildNodeSnapshot(slide: SlideData) {
-  const map = new Map<
-    string,
-    { x: number; y: number; w: number; h: number; rotation: number }
-  >();
+  const map = new Map<string, { w: number; h: number; rotation: number }>();
   for (const node of slide.nodes) {
     map.set(node.id, {
-      x: node.position.x,
-      y: node.position.y,
       w: node.size.w,
       h: node.size.h,
       rotation: node.rotation,
@@ -128,7 +123,7 @@ export const Slide = React.forwardRef<HTMLDivElement, SlideProps>(
   },
 );
 
-interface SlideImplProps extends React.ComponentProps<"div"> {
+interface SlideImplProps {
   presentation: PresentationData;
   slide: SlideData;
   zoom: number;
@@ -137,6 +132,7 @@ interface SlideImplProps extends React.ComponentProps<"div"> {
   // Unchanged by edits that only move or turn nodes.
   contentRevision: number;
   onNodeError?: (nodeId: string, error: unknown) => void;
+  children?: React.ReactNode;
 }
 
 function SlideImpl({
@@ -147,8 +143,6 @@ function SlideImpl({
   contentRevision,
   onNodeError,
   children,
-  style,
-  ...slideImplProps
 }: SlideImplProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const slideHandleRef = React.useRef<SlideHandle | null>(null);
@@ -158,12 +152,7 @@ function SlideImpl({
     [presentation],
   );
   const nodeSnapshotRef =
-    React.useRef<
-      Map<
-        string,
-        { x: number; y: number; w: number; h: number; rotation: number }
-      >
-    >(null);
+    React.useRef<ReturnType<typeof buildNodeSnapshot>>(null);
   const contentRevisionRef = React.useRef<number>(null);
   const renderedSlideRef = React.useRef<SlideData>(null);
   // In a ref so an inline handler doesn't rebuild the slide DOM.
@@ -286,9 +275,7 @@ function SlideImpl({
         position: "relative",
         // Unlike flex centering, auto margins collapse to 0 on overflow, keeping start edges scrollable.
         margin: "auto",
-        ...style,
       }}
-      {...slideImplProps}
     >
       {/* The selection overlay reads the slide's client rect from this frame, so it must match the slide bounds exactly. */}
       <div

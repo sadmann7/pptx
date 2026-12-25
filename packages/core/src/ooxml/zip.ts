@@ -362,22 +362,7 @@ export async function readPptx(
   buffer: ArrayBuffer,
   options: PptxReadOptions = {},
 ): Promise<PptxFiles> {
-  return readPptxInternal(buffer, options.limits ?? {}, {
-    lazyMedia: options.lazyMedia ?? false,
-    onProgress: options.onProgress,
-    keepSourcePackage: options.keepSourcePackage,
-  });
-}
-
-async function readPptxInternal(
-  buffer: ArrayBuffer,
-  limits: PptxReadLimits,
-  options: {
-    lazyMedia: boolean;
-    onProgress?: (done: number, total: number) => void;
-    keepSourcePackage?: boolean;
-  },
-): Promise<PptxFiles> {
+  const limits = options.limits ?? {};
   const maxConcurrency = limits.maxConcurrency ?? 8;
   if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1) {
     throwZipLimitExceeded(

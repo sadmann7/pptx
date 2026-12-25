@@ -18,7 +18,6 @@ import type { HandleDirection, Rect } from "../selection/geometry";
 import {
   constrainMove,
   getNodeRect,
-  handleScale,
   MIN_SIZE,
   mergeSelection,
   resizeRect,
@@ -217,36 +216,6 @@ describe("resizeRect", () => {
   });
 });
 
-describe("handleScale", () => {
-  const origin: Rect = { x: 100, y: 100, w: 200, h: 100 };
-
-  it("reports the factor a corner drag scaled each axis by", () => {
-    expect(handleScale(origin, "se", 100, 50)).toEqual({ x: 1.5, y: 1.5 });
-  });
-
-  it("leaves the untouched axis at 1 for a side handle", () => {
-    expect(handleScale(origin, "e", 200, 0)).toEqual({ x: 2, y: 1 });
-    expect(handleScale(origin, "s", 0, 100)).toEqual({ x: 1, y: 2 });
-  });
-
-  it("reports factors below 1 when shrinking from a west handle", () => {
-    expect(handleScale(origin, "w", 100, 0)).toEqual({ x: 0.5, y: 1 });
-  });
-
-  it("reports equal factors on a corner with the aspect locked", () => {
-    const square: Rect = { x: 0, y: 0, w: 100, h: 100 };
-    const scale = handleScale(square, "se", 100, 10, true);
-    expect(scale.x).toBeCloseTo(scale.y);
-  });
-
-  it("reports 1 for an axis with no extent to scale", () => {
-    expect(handleScale({ x: 0, y: 0, w: 0, h: 0 }, "se", 50, 50)).toEqual({
-      x: 1,
-      y: 1,
-    });
-  });
-});
-
 describe("scaleRectFromHandle", () => {
   const rect: Rect = { x: 100, y: 200, w: 200, h: 100 };
 
@@ -262,11 +231,10 @@ describe("scaleRectFromHandle", () => {
       "w",
     ] as const) {
       const expected = resizeRect(rect, handle, 60, 40);
-      const scaled = scaleRectFromHandle(
-        rect,
-        handle,
-        handleScale(rect, handle, 60, 40),
-      );
+      const scaled = scaleRectFromHandle(rect, handle, {
+        x: expected.w / rect.w,
+        y: expected.h / rect.h,
+      });
       expect(scaled, handle).toEqual(expected);
     }
   });

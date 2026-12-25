@@ -250,6 +250,8 @@ function getIsRedoEvent(event: KeyboardEvent): boolean {
   return key === "z" && event.shiftKey;
 }
 
+type TextState = Extract<InternalState, { mode: "text" }>;
+
 export type InternalState =
   | { mode: "idle" }
   | { mode: "selected"; nodeIds: string[] }
@@ -1063,10 +1065,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     // Firefox can't undo a split that also joined paragraphs, and WebKit loses the caret when
     // a split replaces a whole one, so those cases go through the deck, as do long pastes,
     // which browsers insert slowly. Returns whether it rendered the text again.
-    function insertLines(
-      current: Extract<InternalState, { mode: "text" }>,
-      lines: string[],
-    ): boolean {
+    function insertLines(current: TextState, lines: string[]): boolean {
       const container = getEditingContainer(current);
       if (!container || !slideId) return false;
       const domRange = getEditingDomRange(container);
@@ -1127,10 +1126,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       return false;
     }
 
-    function insertBreak(
-      current: Extract<InternalState, { mode: "text" }>,
-      isSoft: boolean,
-    ): boolean {
+    function insertBreak(current: TextState, isSoft: boolean): boolean {
       if (!isSoft)
         return leaveList(current, "Enter") || insertLines(current, ["", ""]);
       const container = getEditingContainer(current);
@@ -1138,10 +1134,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       return false;
     }
 
-    function typeHeldKeys(
-      current: Extract<InternalState, { mode: "text" }>,
-      keys: string,
-    ): void {
+    function typeHeldKeys(current: TextState, keys: string): void {
       for (let index = 0; index < keys.length; index++) {
         const key = keys[index];
         if (key === ESCAPE) {
@@ -1167,7 +1160,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     // Enter in an empty list item and Backspace at the start of one step it out of the
     // list, as in Google Slides.
     function leaveList(
-      current: Extract<InternalState, { mode: "text" }>,
+      current: TextState,
       key: "Enter" | "Backspace",
     ): boolean {
       const container = getEditingContainer(current);
@@ -1557,9 +1550,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       snapCaretIntoRun(paragraphDiv ?? anchor);
     }
 
-    function commitTextEdits(
-      current: Extract<InternalState, { mode: "text" }>,
-    ): void {
+    function commitTextEdits(current: TextState): void {
       const { nodeId, cell, editingElement } = current;
 
       endTextEditing(editingElement);
@@ -1610,9 +1601,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     // PowerPoint and Google Slides drop an empty text box once editing moves away.
-    function removeIfEmptyTextBox(
-      current: Extract<InternalState, { mode: "text" }>,
-    ): boolean {
+    function removeIfEmptyTextBox(current: TextState): boolean {
       const { nodeId, editingElement } = current;
       const node = findNode(nodeId);
       if (
@@ -1640,7 +1629,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function doExitTextMode(
-      current: Extract<InternalState, { mode: "text" }>,
+      current: TextState,
       nextNodeId?: string | null,
     ): void {
       if (nextNodeId === undefined || !removeIfEmptyTextBox(current))
@@ -1655,7 +1644,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function moveToCell(
-      current: Extract<InternalState, { mode: "text" }>,
+      current: TextState,
       cell: TableCellAddress,
       clientX?: number,
       clientY?: number,
@@ -1701,10 +1690,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
           : null;
     }
 
-    function stepCellByArrow(
-      current: Extract<InternalState, { mode: "text" }>,
-      key: string,
-    ): boolean {
+    function stepCellByArrow(current: TextState, key: string): boolean {
       const table = findNode(current.nodeId);
       const container = getEditingContainer(current);
       if (
@@ -1800,9 +1786,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       return rows;
     }
 
-    async function clearCellRange(
-      current: Extract<InternalState, { mode: "text" }>,
-    ): Promise<void> {
+    async function clearCellRange(current: TextState): Promise<void> {
       const cells = getRangeCells(current);
       if (!cells || !slideId) return;
       const operations: EditOperation[] = cells.map((cell) => ({
@@ -1820,7 +1804,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     async function pasteIntoCells(
-      current: Extract<InternalState, { mode: "text" }>,
+      current: TextState,
       rows: string[][],
     ): Promise<void> {
       const table = findNode(current.nodeId);
@@ -1882,9 +1866,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       );
     }
 
-    function selectWholeTable(
-      current: Extract<InternalState, { mode: "text" }>,
-    ): boolean {
+    function selectWholeTable(current: TextState): boolean {
       const table = findNode(current.nodeId);
       if (!current.cell || !current.rangeEnd || table?.nodeType !== "table")
         return false;
@@ -1899,10 +1881,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       return true;
     }
 
-    function typeOverCells(
-      current: Extract<InternalState, { mode: "text" }>,
-      text: string,
-    ): void {
+    function typeOverCells(current: TextState, text: string): void {
       const range = getCellRange();
       if (!range) return;
       if (!getIsSameCell(range.start, current.cell)) {
@@ -1917,9 +1896,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     // An edit made from text mode already accounts for what was typed, so the
     // re-render it causes must not save that text again as lost typing.
-    function settleTyping(
-      current: Extract<InternalState, { mode: "text" }>,
-    ): void {
+    function settleTyping(current: TextState): void {
       entryTextRef.current = {
         element: current.editingElement,
         text: getPlainText(readBackTextBody(current.editingElement)),
@@ -1927,9 +1904,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     // Keys typed between a commit and its re-render land in the detached text.
-    function saveDetachedTyping(
-      current: Extract<InternalState, { mode: "text" }>,
-    ): boolean {
+    function saveDetachedTyping(current: TextState): boolean {
       const node = findNode(current.nodeId);
       const entry = entryTextRef.current;
       if (
@@ -1968,10 +1943,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       return true;
     }
 
-    function stepCell(
-      current: Extract<InternalState, { mode: "text" }>,
-      step: 1 | -1,
-    ): boolean {
+    function stepCell(current: TextState, step: 1 | -1): boolean {
       const node = findNode(current.nodeId);
       if (!node || !current.cell) return false;
       const cells = getTableCells(node);
@@ -2001,9 +1973,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       );
     }
 
-    function getRangeCells(
-      current: Extract<InternalState, { mode: "text" }>,
-    ): TableCellAddress[] | null {
+    function getRangeCells(current: TextState): TableCellAddress[] | null {
       const table = findNode(current.nodeId);
       if (!current.cell || !current.rangeEnd || table?.nodeType !== "table")
         return null;
@@ -2185,9 +2155,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       selection?.addRange(range.cloneRange());
     }
 
-    function getEditingContainer(
-      current: Extract<InternalState, { mode: "text" }>,
-    ): HTMLElement | null {
+    function getEditingContainer(current: TextState): HTMLElement | null {
       if (current.editingElement.isConnected) return current.editingElement;
       const textHost = getTextHost(current.nodeId, current.cell);
       return textHost ? textContainerOf(textHost) : null;

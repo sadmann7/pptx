@@ -505,15 +505,9 @@ export function createStore(): Store {
     for (const listener of listeners) listener();
   }
 
-  function setState(
-    update:
-      | Partial<StoreState>
-      | ((current: StoreState) => Partial<StoreState>),
-  ): void {
-    const patch = typeof update === "function" ? update(state) : update;
+  function setState(patch: Partial<Omit<StoreState, "presentation">>): void {
     const previous = state;
     state = { ...state, ...patch };
-    if ("presentation" in patch) rebuildSlideIndex(state.presentation);
     emit();
     emitStateEvents(previous);
   }
