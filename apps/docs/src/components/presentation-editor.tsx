@@ -5,6 +5,7 @@ import * as React from "react";
 import type {
   ActiveTextBoxStyle,
   ActiveTextStyle,
+  EditOperation,
   NodeOrder,
   ParagraphAlign,
   ParagraphStyle,
@@ -341,6 +342,10 @@ function onEditError(error: unknown) {
   toast.error(error instanceof Error ? error.message : "Edit failed");
 }
 
+function run(action: () => Promise<unknown>) {
+  action().catch(onEditError);
+}
+
 interface PresentationEditorProps {
   store: PresentationStore;
   className?: string;
@@ -603,7 +608,6 @@ function ToolbarMenuTrigger({
 interface ColorMenuProps {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  disabled?: boolean;
   value?: string | null;
   colors?: readonly { name: string; value: string }[];
   onSelect: (color: string) => void;
@@ -614,7 +618,6 @@ interface ColorMenuProps {
 function ColorMenu({
   label,
   icon: Icon,
-  disabled,
   value,
   colors = COLORS,
   onSelect,
@@ -624,11 +627,7 @@ function ColorMenu({
   const current = value?.toUpperCase() ?? null;
   return (
     <DropdownMenu modal={false}>
-      <ToolbarMenuTrigger
-        label={label}
-        disabled={disabled}
-        className="relative"
-      >
+      <ToolbarMenuTrigger label={label} className="relative">
         <Icon />
         <span
           aria-hidden="true"
@@ -874,6 +873,71 @@ function FontSizeControl({
   );
 }
 
+interface ShapeColorMenusProps {
+  store: PresentationStore;
+  slideId: string;
+  nodes: UseSelectionResult["nodes"];
+}
+
+function ShapeColorMenus({ store, slideId, nodes }: ShapeColorMenusProps) {
+  const shapes = nodes.filter((node) => node.nodeType === "shape");
+
+  function editAll(operations: EditOperation[]) {
+    run(() =>
+      store.edit(
+        operations.length === 1 ? operations[0] : { type: "batch", operations },
+      ),
+    );
+  }
+
+  return (
+    <>
+      {shapes.length > 0 && (
+        <ColorMenu
+          label="Fill"
+          icon={PaintBucketIcon}
+          onSelect={(color) =>
+            editAll(
+              shapes.map((node) => ({
+                type: "setSolidFill",
+                slideId,
+                nodeId: node.id,
+                color,
+              })),
+            )
+          }
+        />
+      )}
+      <ColorMenu
+        label="Outline"
+        icon={PencilLineIcon}
+        onSelect={(color) =>
+          editAll(
+            nodes.map((node) => ({
+              type: "setOutline",
+              slideId,
+              nodeId: node.id,
+              color,
+              width: 1.5,
+            })),
+          )
+        }
+        noneLabel="No outline"
+        onNone={() =>
+          editAll(
+            nodes.map((node) => ({
+              type: "setOutline",
+              slideId,
+              nodeId: node.id,
+              color: null,
+            })),
+          )
+        }
+      />
+    </>
+  );
+}
+
 interface EditorToolbarProps {
   store: PresentationStore;
   onOpen: () => void;
@@ -881,7 +945,8 @@ interface EditorToolbarProps {
 
 function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
   const { status } = usePresentation();
-  const { slideId, goTo } = useSlide();
+  const { slideId } = useSlide();
+  const actions = useSlideActions(store);
   const { canUndo, canRedo, isDirty, undo, redo } = useHistory();
   const {
     mode,
@@ -939,42 +1004,14 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
 
   const isReady = status === "ready" && slideId != null;
   const hasText = textStyle != null;
-  const shapes = nodes.filter((node) => node.nodeType === "shape");
   const table =
     nodes.length === 1 && nodes[0].nodeType === "table" ? nodes[0] : null;
   const outlined = nodes.filter(
     (node) => node.nodeType === "shape" || node.nodeType === "picture",
   );
 
-  function run(action: () => Promise<unknown>) {
-    action().catch(onEditError);
-  }
-
-  function editNodes<T extends { nodeId: string }>(
-    targets: { id: string }[],
-    operation: (nodeId: string) => T & Parameters<PresentationStore["edit"]>[0],
-  ) {
-    if (!slideId || targets.length === 0) return;
-    const operations = targets.map((node) => operation(node.id));
-    run(() =>
-      store.edit(
-        operations.length === 1 ? operations[0] : { type: "batch", operations },
-      ),
-    );
-  }
-
   function onFormat(style: TextStyle) {
     run(() => setTextStyle(style));
-  }
-
-  async function onAddSlide() {
-    const { createdSlideId } = await store.edit({
-      type: "addSlide",
-      afterSlideId: slideId ?? undefined,
-    });
-    if (!createdSlideId) return;
-    goTo(createdSlideId);
-    focusActiveThumbnail();
   }
 
   async function onImageChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -1083,7 +1120,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
           <ToolbarIconButton
             label="New slide"
             disabled={!isReady}
-            onClick={() => run(onAddSlide)}
+            onClick={() => run(() => actions.add(slideId ?? undefined))}
           >
             <PlusIcon />
           </ToolbarIconButton>
@@ -1148,47 +1185,14 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
             </>
           )}
 
-          {outlined.length > 0 && mode !== "text" && (
+          {slideId && outlined.length > 0 && mode !== "text" && (
             <>
               <ToolbarSeparator />
-              {shapes.length > 0 && (
-                <ColorMenu
-                  label="Fill"
-                  icon={PaintBucketIcon}
-                  onSelect={(color) =>
-                    editNodes(shapes, (nodeId) => ({
-                      type: "setSolidFill",
-                      slideId: slideId!,
-                      nodeId,
-                      color,
-                    }))
-                  }
-                />
-              )}
-              {outlined.length > 0 && (
-                <ColorMenu
-                  label="Outline"
-                  icon={PencilLineIcon}
-                  onSelect={(color) =>
-                    editNodes(outlined, (nodeId) => ({
-                      type: "setOutline",
-                      slideId: slideId!,
-                      nodeId,
-                      color,
-                      width: 1.5,
-                    }))
-                  }
-                  noneLabel="No outline"
-                  onNone={() =>
-                    editNodes(outlined, (nodeId) => ({
-                      type: "setOutline",
-                      slideId: slideId!,
-                      nodeId,
-                      color: null,
-                    }))
-                  }
-                />
-              )}
+              <ShapeColorMenus
+                store={store}
+                slideId={slideId}
+                nodes={outlined}
+              />
             </>
           )}
 
@@ -2202,7 +2206,7 @@ function onThumbnailKeyDown(
   }
   if (!action) return;
   event.preventDefault();
-  action().catch(onEditError);
+  run(action);
 }
 
 interface SlideMenuContentProps {
@@ -2217,9 +2221,9 @@ function SlideMenuContent({
   onAction,
   ...props
 }: SlideMenuContentProps & React.ComponentProps<typeof ContextMenuContent>) {
-  function run(action: () => Promise<unknown>) {
+  function runAction(action: () => Promise<unknown>) {
     onAction();
-    action().catch(onEditError);
+    run(action);
   }
 
   return (
@@ -2229,7 +2233,7 @@ function SlideMenuContent({
       {...props}
     >
       <ContextMenuItem
-        onClick={() => run(() => actions.add(slideId ?? undefined))}
+        onClick={() => runAction(() => actions.add(slideId ?? undefined))}
       >
         <PlusIcon />
         New slide
@@ -2237,7 +2241,7 @@ function SlideMenuContent({
       {slideId && (
         <>
           <ContextMenuItem
-            onClick={() => run(() => actions.duplicate(slideId))}
+            onClick={() => runAction(() => actions.duplicate(slideId))}
           >
             <CopyPlusIcon />
             Duplicate slide
@@ -2251,7 +2255,7 @@ function SlideMenuContent({
               <SlideLayoutGrid
                 slideId={slideId}
                 onSelect={(layoutId) =>
-                  run(() => actions.setLayout(slideId, layoutId))
+                  runAction(() => actions.setLayout(slideId, layoutId))
                 }
               />
             </ContextMenuSubContent>
@@ -2260,7 +2264,7 @@ function SlideMenuContent({
           <ContextMenuItem
             variant="destructive"
             disabled={!actions.canRemove}
-            onClick={() => run(() => actions.remove(slideId))}
+            onClick={() => runAction(() => actions.remove(slideId))}
           >
             <Trash2Icon />
             Delete slide
@@ -2344,15 +2348,12 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
     setParagraphStyle,
   } = useSelection();
   const isTextMode = mode === "text";
-  const shapes = isTextMode
-    ? []
-    : nodes.filter((node) => node.nodeType === "shape");
   const outlined = isTextMode
     ? []
     : nodes.filter(
         (node) => node.nodeType === "shape" || node.nodeType === "picture",
       );
-  const hasShapeTools = shapes.length > 0 || outlined.length > 0;
+  const hasShapeTools = outlined.length > 0;
   const isOpen =
     anchor !== null &&
     drawTool === null &&
@@ -2360,23 +2361,6 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
     !isMultiSelect &&
     (mode === "selected" || isTextMode) &&
     (hasShapeTools || textStyle !== null);
-
-  function run(action: () => Promise<unknown>) {
-    action().catch(onEditError);
-  }
-
-  function editNodes(
-    targets: { id: string }[],
-    operation: (nodeId: string) => Parameters<PresentationStore["edit"]>[0],
-  ) {
-    if (!slideId || targets.length === 0) return;
-    const operations = targets.map((node) => operation(node.id));
-    run(() =>
-      store.edit(
-        operations.length === 1 ? operations[0] : { type: "batch", operations },
-      ),
-    );
-  }
 
   return (
     <PresentationControls className="contents">
@@ -2395,42 +2379,11 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
         >
           <TooltipProvider delay={400}>
             <Toolbar aria-label="Format selection" className="flex-nowrap">
-              {shapes.length > 0 && slideId && (
-                <ColorMenu
-                  label="Fill"
-                  icon={PaintBucketIcon}
-                  onSelect={(color) =>
-                    editNodes(shapes, (nodeId) => ({
-                      type: "setSolidFill",
-                      slideId,
-                      nodeId,
-                      color,
-                    }))
-                  }
-                />
-              )}
-              {outlined.length > 0 && slideId && (
-                <ColorMenu
-                  label="Outline"
-                  icon={PencilLineIcon}
-                  onSelect={(color) =>
-                    editNodes(outlined, (nodeId) => ({
-                      type: "setOutline",
-                      slideId,
-                      nodeId,
-                      color,
-                      width: 1.5,
-                    }))
-                  }
-                  noneLabel="No outline"
-                  onNone={() =>
-                    editNodes(outlined, (nodeId) => ({
-                      type: "setOutline",
-                      slideId,
-                      nodeId,
-                      color: null,
-                    }))
-                  }
+              {slideId && hasShapeTools && (
+                <ShapeColorMenus
+                  store={store}
+                  slideId={slideId}
+                  nodes={outlined}
                 />
               )}
               {textStyle && (
@@ -2488,10 +2441,6 @@ function MultiSelectBar() {
   const isEmpty = nodes.length === 0;
   const buttonClassName =
     "any-pointer-coarse:h-11 any-pointer-coarse:min-w-11 any-pointer-coarse:px-2 sm:any-pointer-coarse:px-3 any-pointer-coarse:text-sm";
-
-  function run(action: () => Promise<unknown>) {
-    action().catch(onEditError);
-  }
 
   return (
     <PresentationControls
@@ -2606,10 +2555,6 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
     (nodes[0]?.nodeType === "shape" || nodes[0]?.nodeType === "table")
       ? nodes[0]
       : null;
-
-  function run(action: () => Promise<unknown>) {
-    action().catch(onEditError);
-  }
 
   return (
     <ContextMenu

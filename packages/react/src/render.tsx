@@ -249,7 +249,7 @@ function evaluateRenderProp<Tag extends IntrinsicTag, S>(
     return React.cloneElement(render, merged);
   }
 
-  return renderTag(defaultTag, props);
+  return React.createElement(defaultTag, props);
 }
 
 function getElementRef(element: React.ReactElement): React.Ref<unknown> | null {
@@ -258,14 +258,4 @@ function getElementRef(element: React.ReactElement): React.Ref<unknown> | null {
   const besideProps = Object.getOwnPropertyDescriptor(element, "ref");
   if (besideProps && "value" in besideProps) return besideProps.value ?? null;
   return (element.props as { ref?: React.Ref<unknown> }).ref ?? null;
-}
-
-function renderTag(tag: string, props: AnyProps): React.ReactElement {
-  if (tag === "button") {
-    return <button type="button" {...props} />;
-  }
-  if (tag === "img") {
-    return <img alt="" {...props} />;
-  }
-  return React.createElement(tag, props);
 }
