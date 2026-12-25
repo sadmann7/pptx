@@ -57,6 +57,45 @@ describe("shape fills", () => {
     expect(fill).toMatch(/rgba\(\s*255\s*,\s*0\s*,\s*0\s*,\s*0?\.50*\s*\)/);
   });
 
+  it.each([
+    [
+      "hslClr",
+      `<a:hslClr hue="0" sat="100000" lum="50000"/>`,
+      `<a:hslClr hue="7200000" sat="100000" lum="50000"/>`,
+      ["#ff0000", "#00ff00"],
+    ],
+    [
+      "scrgbClr",
+      `<a:scrgbClr r="100000" g="0" b="0"/>`,
+      `<a:scrgbClr r="0" g="0" b="100000"/>`,
+      ["#ff0000", "#0000ff"],
+    ],
+  ])(
+    "gives two %s fills on one slide their own colors",
+    async (_, first, second, expected) => {
+      const buffer = await buildPptxWithShapes(
+        [first, second]
+          .map(
+            (color, index) => `<p:sp>
+<p:nvSpPr><p:cNvPr id="${index + 2}" name="Shape ${index}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+<p:spPr>
+<a:xfrm><a:off x="${index * 2000000}" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>
+<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+<a:solidFill>${color}</a:solidFill>
+</p:spPr>
+</p:sp>`,
+          )
+          .join(""),
+      );
+      const presentation = buildPresentation(await readPptx(buffer));
+      const { element } = renderSlide(presentation, presentation.slides[0]);
+      const fills = [...element.querySelectorAll("svg path")].map((path) =>
+        path.getAttribute("fill")?.toLowerCase(),
+      );
+      expect(fills).toEqual(expected);
+    },
+  );
+
   it("renders noFill as fill=none", async () => {
     const element = await renderShape(
       `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>`,
