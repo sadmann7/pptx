@@ -974,8 +974,9 @@ export function createStore(): Store {
     }
     // Undo and redo jump to the slide they touched, as PowerPoint does.
     if (navigateToFirstAffected) {
-      const target = affectedSlideIds.find((id) => slideIndexById.has(id));
-      if (target) activeSlideId = target;
+      const [target] = affectedSlideIds;
+      if (target !== undefined && slideIndexById.has(target))
+        activeSlideId = target;
     }
     const activeSlide = activeSlideId
       ? presentation.slides[slideIndexById.get(activeSlideId) ?? -1]

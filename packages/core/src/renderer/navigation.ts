@@ -35,14 +35,7 @@ export function resolveSlideJumpIndex(
   const slideIndex = ctx.presentation.slides.findIndex(
     (slide) => normalizePackagePath(slide.id || "") === targetPath,
   );
-  if (slideIndex >= 0) return slideIndex;
-
-  const fallback = stripUriSuffix(rel.target).match(
-    /(?:^|[\\/])slide(\d+)\.xml$/i,
-  );
-  if (!fallback) return undefined;
-
-  return parseInt(fallback[1], 10) - 1;
+  return slideIndex >= 0 ? slideIndex : undefined;
 }
 
 function currentSlideIndex(ctx: RenderContext): number {

@@ -3815,9 +3815,7 @@ function passMergeOn(
       : (["gridSpan", "rowSpan"] as const);
   const span = spanOf(tc, along);
   if (span > 1) {
-    const text = childNamed(tc, "txBody");
-    const nextText = childNamed(next, "txBody");
-    if (text && nextText) next.replaceChild(text, nextText);
+    next.replaceChildren(...tc.children);
     setSpan(next, along, span - 1);
   }
   const acrossSpan = tc.getAttribute(across);
@@ -4172,7 +4170,7 @@ function applyInsertTableRow(
     const source = rows[op.index - 1] ?? rows[0];
     const below = rows[op.index];
     const tr = source.cloneNode(true) as Element;
-    rowCells(tr).forEach((tc, column) => {
+    rowCells(tr).forEach((tc, column, cells) => {
       const blank = blankCellFrom(tc);
       const displaced = below ? rowCells(below)[column] : undefined;
       if (displaced !== undefined && getIsMergeFlag(displaced, "vMerge")) {
@@ -4184,11 +4182,18 @@ function applyInsertTableRow(
           .find((cell) => cell && !getIsMergeFlag(cell, "vMerge"));
         if (origin?.hasAttribute("rowSpan"))
           setSpan(origin, "rowSpan", spanOf(origin, "rowSpan") + 1);
+      } else if (getIsMergeFlag(tc, "hMerge")) {
+        blank.setAttribute("hMerge", "1");
       } else {
-        for (const name of ["gridSpan", "hMerge"] as const) {
-          const value = tc.getAttribute(name);
-          if (value !== null) blank.setAttribute(name, value);
-        }
+        // Hidden cells written by `mergeTableCells` don't repeat the block's width.
+        const hidden = cells
+          .slice(column + 1)
+          .findIndex((cell) => !getIsMergeFlag(cell, "hMerge"));
+        setSpan(
+          blank,
+          "gridSpan",
+          hidden < 0 ? cells.length - column : hidden + 1,
+        );
       }
       tr.replaceChild(blank, tc);
     });
@@ -5168,6 +5173,52 @@ function applySetSlideBackground(
   };
 }
 
+const LINK_LOCAL_NAMES = ["hlinkClick", "hlinkHover", "hlinkMouseOver"];
+
+// A link to a part that has left the package makes PowerPoint repair the file.
+async function removeLinksToSlide(
+  pres: PresentationData,
+  target: SlideData,
+): Promise<PartChange & { slideIds: string[] }> {
+  const undos: (() => void)[] = [];
+  const slideIds: string[] = [];
+  for (const slide of pres.slides) {
+    if (slide === target) continue;
+    const dir = slide.id.slice(0, slide.id.lastIndexOf("/"));
+    const ids = [...slide.rels].flatMap(([id, rel]) =>
+      rel.type === SLIDE_REL_TYPE &&
+      !isExternalTargetMode(rel.targetMode) &&
+      resolveRelTarget(dir, rel.target) === target.id
+        ? [id]
+        : [],
+    );
+    if (ids.length === 0) continue;
+
+    materializeSlide(pres, slide);
+    const root = requireSpTree(pres, slide).ownerDocument.documentElement;
+    for (const link of LINK_LOCAL_NAMES.flatMap((name) =>
+      descendantsNamed(root, name),
+    )) {
+      if (ids.includes(link.getAttributeNS(R_NS, "id") ?? ""))
+        undos.push(detachElement(link));
+    }
+    const linked = slide.nodes.filter((node) =>
+      ids.includes(node.hlinkClick?.rId ?? ""),
+    );
+    const actions = linked.map((node) => node.hlinkClick);
+    for (const node of linked) node.hlinkClick = undefined;
+    requirePkg(pres).markDirty(slide.id);
+    undos.push(() => {
+      for (const [i, node] of linked.entries()) node.hlinkClick = actions[i];
+    });
+
+    const unused = ids.filter((id) => !getHasAttributeValue(root, id));
+    undos.push((await removeSlideRels(pres, slide, unused)).undo);
+    slideIds.push(slide.id);
+  }
+  return { slideIds, undo: undoAll(undos) };
+}
+
 async function applyDeleteSlide(
   pres: PresentationData,
   op: DeleteSlideOperation,
@@ -5183,10 +5234,12 @@ async function applyDeleteSlide(
   const { element: sldIdElement, rId } = findSldIdEntry(ctx, op.slideId);
   const slideRelsPath = relsPathFor(slide.id);
 
-  const slideBytes = await sourcePackage.readBytes(slide.id);
+  // Unsaved edits live in the XML root, which undo attaches again.
+  const slideBytes = await sourcePackage.snapshot().readBytes(slide.id);
   const slideRelsBytes = await sourcePackage.readBytes(slideRelsPath);
   const slideXmlRoot = sourcePackage.getXmlRoot(slide.id);
   const ctText = (await sourcePackage.readText(CONTENT_TYPES_PATH)) ?? "";
+  const links = await removeLinksToSlide(pres, slide);
 
   const sldIdRef = sldIdElement.nextElementSibling;
   removeChild(sldIdElement);
@@ -5226,8 +5279,9 @@ async function applyDeleteSlide(
   reindexSlides(pres);
 
   return {
-    affectedSlideIds: [slide.id],
+    affectedSlideIds: [slide.id, ...links.slideIds],
     undo: () => {
+      links.undo();
       if (slideBytes) sourcePackage.setEntry(slide.id, slideBytes);
       if (slideRelsBytes) sourcePackage.setEntry(slideRelsPath, slideRelsBytes);
       // Re-attach the live XML document so the restored slide stays editable.

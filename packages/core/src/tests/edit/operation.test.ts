@@ -496,6 +496,37 @@ describe("duplicateSlide", () => {
   });
 });
 
+// Slide 1 links to slide 2 from a shape, a run and a hover, to slide 3 and to a website.
+async function openLinkedDeck(): Promise<PresentationData> {
+  const jump = 'action="ppaction://hlinksldjump"';
+  const linkedShape = (id: number, rId: string) => `<p:sp>
+<p:nvSpPr><p:cNvPr id="${id}" name="Linked ${id}"><a:hlinkClick r:id="${rId}" ${jump}/><a:hlinkHover r:id="${rId}" ${jump}/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+</p:sp>`;
+  const linkedRuns = `<p:sp>
+<p:nvSpPr><p:cNvPr id="3" name="Text 3"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+<p:spPr><a:xfrm><a:off x="0" y="914400"/><a:ext cx="4572000" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"><a:hlinkClick r:id="rId9" ${jump}/><a:hlinkMouseOver r:id="rId9" ${jump}/></a:rPr><a:t>Next</a:t></a:r><a:r><a:rPr lang="en-US"><a:hlinkClick r:id="rId11"/></a:rPr><a:t>Site</a:t></a:r></a:p></p:txBody>
+</p:sp>`;
+  const buffer = await buildCustomPptx({
+    slides: [
+      `${linkedShape(2, "rId9")}\n${linkedRuns}\n${linkedShape(4, "rId10")}`,
+      textShape(2, "B"),
+      textShape(2, "C"),
+    ],
+    extraFiles: {
+      "ppt/slides/_rels/slide1.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide2.xml"/>
+<Relationship Id="rId10" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide3.xml"/>
+<Relationship Id="rId11" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/>
+</Relationships>`,
+    },
+  });
+  return buildPresentation(await readPptx(buffer, { keepSourcePackage: true }));
+}
+
 describe("deleteSlide", () => {
   it("removes the slide, its parts, rel, and content-type override", async () => {
     const pres = await openEditable([
@@ -558,6 +589,98 @@ describe("deleteSlide", () => {
       (reopened2.slides[1].nodes[0] as ShapeNodeData).textBody?.paragraphs[0]
         .runs[0].text,
     ).toBe("Back again");
+  });
+
+  it("takes the links to the slide off the slides that stay", async () => {
+    const pres = await openLinkedDeck();
+
+    await applyEdit(pres, { type: "deleteSlide", slideId: pres.slides[1].id });
+
+    const zip = await JSZip.loadAsync(await writePptx(pres));
+    const slideXml = await zip.file("ppt/slides/slide1.xml")!.async("string");
+    expect(slideXml).not.toContain('r:id="rId9"');
+    expect(slideXml).toContain('<a:hlinkClick r:id="rId10"');
+    expect(slideXml).toContain('<a:hlinkClick r:id="rId11"');
+    const relsXml = await zip
+      .file("ppt/slides/_rels/slide1.xml.rels")!
+      .async("string");
+    expect(relsXml).not.toContain("slide2.xml");
+    expect(relsXml).toContain('Target="slide3.xml"');
+    expect(relsXml).toContain('Target="https://example.com/"');
+    for (const target of relsXml.matchAll(/Target="(slide\d+\.xml)"/g))
+      expect(zip.file(`ppt/slides/${target[1]}`)).not.toBeNull();
+
+    const reopened = await saveAndReopen(pres);
+    expect(shapeOn(reopened, 0, "2").hlinkClick).toBeUndefined();
+    expect(shapeOn(reopened, 0, "4").hlinkClick?.rId).toBe("rId10");
+  });
+
+  it("undo brings the links to the slide back", async () => {
+    const pres = await openLinkedDeck();
+    const before = await savedPartText(pres, "ppt/slides/slide1.xml");
+    const relsBefore = await savedPartText(
+      pres,
+      "ppt/slides/_rels/slide1.xml.rels",
+    );
+
+    const result = await applyEdit(pres, {
+      type: "deleteSlide",
+      slideId: pres.slides[1].id,
+    });
+    expect(result.affectedSlideIds).toEqual([
+      "ppt/slides/slide2.xml",
+      "ppt/slides/slide1.xml",
+    ]);
+    expect(shapeOn(pres, 0, "2").hlinkClick).toBeUndefined();
+    result.undo();
+
+    expect(shapeOn(pres, 0, "2").hlinkClick?.rId).toBe("rId9");
+    expect(pres.slides[0].rels.get("rId9")?.target).toBe("slide2.xml");
+    expect(await savedPartText(pres, "ppt/slides/slide1.xml")).toBe(before);
+    expect(await savedPartText(pres, "ppt/slides/_rels/slide1.xml.rels")).toBe(
+      relsBefore,
+    );
+    const reopened = await saveAndReopen(pres);
+    expect(reopened.slides).toHaveLength(3);
+    expect(shapeOn(reopened, 0, "2").hlinkClick?.rId).toBe("rId9");
+  });
+
+  it("saves each slide as it stands when deletions and edits are undone in turn", async () => {
+    const pres = await openLinkedDeck();
+    const [linking, target] = pres.slides.map((slide) => slide.id);
+    const before = await savedPartText(pres, linking);
+
+    const deleteTarget = await applyEdit(pres, {
+      type: "deleteSlide",
+      slideId: target,
+    });
+    const deleteLinking = await applyEdit(pres, {
+      type: "deleteSlide",
+      slideId: linking,
+    });
+    deleteLinking.undo();
+    expect(await savedPartText(pres, linking)).not.toContain('r:id="rId9"');
+    deleteTarget.undo();
+    expect(await savedPartText(pres, linking)).toBe(before);
+
+    const move = await applyEdit(pres, {
+      type: "setNodeTransform",
+      slideId: linking,
+      nodeId: "2",
+      position: { x: 300, y: 300 },
+    });
+    const deleteMoved = await applyEdit(pres, {
+      type: "deleteSlide",
+      slideId: linking,
+    });
+    deleteMoved.undo();
+    const moved = await savedPartText(pres, linking);
+    expect(moved).toContain('<a:off x="2857500"');
+    expect(moved).toMatch(
+      /<a:hlinkClick r:id="rId9"[^>]*\/><a:hlinkMouseOver r:id="rId9"/,
+    );
+    move.undo();
+    expect(await savedPartText(pres, linking)).toBe(before);
   });
 
   it("refuses to delete the last slide", async () => {
