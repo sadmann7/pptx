@@ -150,6 +150,23 @@ describe("buAutoNum bullets", () => {
     expect(bulletOf(paragraphsOf(element)[0])?.textContent).toBe(expected);
   });
 
+  it.each([
+    ["alphaLcPeriod", ["y. ", "z. ", "aa. ", "bb. "]],
+    ["alphaUcParenR", ["Y) ", "Z) ", "AA) ", "BB) "]],
+  ] as const)("continues %s past the 26th item", async (type, expected) => {
+    const element = await renderTextBox(
+      Array.from(
+        { length: 28 },
+        (_, index) =>
+          `<a:p><a:pPr><a:buAutoNum type="${type}"/></a:pPr><a:r><a:t>item ${index}</a:t></a:r></a:p>`,
+      ).join(""),
+    );
+    const bullets = paragraphsOf(element).map(
+      (para) => bulletOf(para)?.textContent,
+    );
+    expect(bullets.slice(24)).toEqual(expected);
+  });
+
   it("renders incrementing roman numerals", async () => {
     const p = (text: string) =>
       `<a:p><a:pPr><a:buAutoNum type="romanUcPeriod"/></a:pPr><a:r><a:t>${text}</a:t></a:r></a:p>`;

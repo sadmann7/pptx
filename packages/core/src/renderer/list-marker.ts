@@ -5,7 +5,9 @@ const AUTO_NUMBER = /^(arabic|alphaLc|alphaUc|romanLc|romanUc)(\w*)$/;
 function formatAutoNumber(type: string, value: number): string {
   const [, scheme = "arabic", punctuation = "Period"] =
     AUTO_NUMBER.exec(type) ?? [];
-  const letter = String.fromCharCode(65 + ((value - 1) % 26));
+  const letter = String.fromCharCode(65 + ((value - 1) % 26)).repeat(
+    Math.ceil(value / 26),
+  );
   const number = {
     arabic: String(value),
     alphaLc: letter.toLowerCase(),
