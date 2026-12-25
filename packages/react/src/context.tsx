@@ -232,9 +232,14 @@ export function useSlide(): UseSlideResult {
   const slideId = useStoreSelector(store, (s) => s.activeSlideId, null);
   const presentation = useStoreSelector(store, (s) => s.presentation, null);
 
-  const index = slideId ? store.getSlideIndex(slideId) : -1;
+  // Edits move, add and delete slides inside the same presentation object.
+  const index = useStoreSelector(store, () => store.getActiveSlideIndex(), -1);
+  const total = useStoreSelector(
+    store,
+    (s) => s.presentation?.slides.length ?? 0,
+    0,
+  );
   const slide = index >= 0 ? (presentation?.slides[index] ?? null) : null;
-  const total = presentation?.slides.length ?? 0;
 
   return {
     slide,
