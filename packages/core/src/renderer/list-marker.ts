@@ -1,11 +1,14 @@
 import { PPTX_DATASET } from "./dom-attributes";
 
 const AUTO_NUMBER = /^(arabic|alphaLc|alphaUc|romanLc|romanUc)(\w*)$/;
+const MAX_START_AT = 32767;
 
 function formatAutoNumber(type: string, value: number): string {
   const [, scheme = "arabic", punctuation = "Period"] =
     AUTO_NUMBER.exec(type) ?? [];
-  const letter = String.fromCharCode(65 + ((value - 1) % 26));
+  const letter = String.fromCharCode(65 + ((value - 1) % 26)).repeat(
+    Math.max(1, Math.ceil(Math.min(value, MAX_START_AT) / 26)),
+  );
   const number = {
     arabic: String(value),
     alphaLc: letter.toLowerCase(),
