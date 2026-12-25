@@ -355,9 +355,9 @@ export const ThumbnailList = React.forwardRef<
   );
 
   React.useEffect(() => {
+    const resizeObserver = sharedResizeObserverRef.current;
     return () => {
-      sharedResizeObserverRef.current?.disconnect();
-      sharedResizeObserverRef.current = null;
+      resizeObserver?.disconnect();
       if (drainRafRef.current !== null) {
         cancelAnimationFrame(drainRafRef.current);
         drainRafRef.current = null;

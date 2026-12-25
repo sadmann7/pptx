@@ -8,6 +8,7 @@
  *          so the list is long enough to scroll through (default: as loaded)
  *   width  thumbnail column width in px (default 180)
  *   height scroller height in px (default 720)
+ *   strict mounts the list in React Strict Mode
  */
 import * as React from "react";
 
@@ -30,6 +31,7 @@ const file = params.get("file");
 const targetSlides = Number.parseInt(params.get("slides") ?? "0", 10);
 const width = Number.parseInt(params.get("width") ?? "180", 10);
 const height = Number.parseInt(params.get("height") ?? "720", 10);
+const isStrict = params.has("strict");
 
 interface RenderTimings {
   render: number[];
@@ -158,7 +160,10 @@ async function main(): Promise<void> {
     const response = await fetch(`/${file}`);
     if (!response.ok) throw new Error(`fetch ${file}: HTTP ${response.status}`);
     const deck = await response.arrayBuffer();
-    createRoot(root).render(<App deck={deck} />);
+    const app = <App deck={deck} />;
+    createRoot(root).render(
+      isStrict ? <React.StrictMode>{app}</React.StrictMode> : app,
+    );
   } catch (error) {
     window.__renderError =
       error instanceof Error ? error.message : String(error);

@@ -184,6 +184,31 @@ describe("renderElement", () => {
     expect(renderRef.current).toBe(node);
   });
 
+  it("keeps the ref of a render element that holds it beside its props", () => {
+    const renderRef = React.createRef<HTMLElement>();
+    const paramRef = React.createRef<HTMLElement>();
+    // React 18 isn't installed, so a React 19 element is reshaped its way.
+    const legacyElement: React.ReactElement = Object.defineProperties(
+      {} as React.ReactElement,
+      {
+        ...Object.getOwnPropertyDescriptors(<section />),
+        ref: { value: renderRef },
+      },
+    );
+
+    function Part() {
+      return renderElement(
+        "div",
+        { render: legacyElement },
+        { state: {}, ref: paramRef, props: {} },
+      );
+    }
+    render(<Part />);
+
+    expect(renderRef.current?.tagName).toBe("SECTION");
+    expect(paramRef.current).toBe(renderRef.current);
+  });
+
   it("keeps refs attached across re-renders", () => {
     const objectRef = React.createRef<HTMLDivElement>();
     const merged = vi.fn();

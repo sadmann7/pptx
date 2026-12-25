@@ -253,6 +253,10 @@ function evaluateRenderProp<Tag extends IntrinsicTag, S>(
 }
 
 function getElementRef(element: React.ReactElement): React.Ref<unknown> | null {
+  // React 18 holds the ref beside the props. React 19 mirrors it there, behind a
+  // getter that warns in development.
+  const besideProps = Object.getOwnPropertyDescriptor(element, "ref");
+  if (besideProps && "value" in besideProps) return besideProps.value ?? null;
   return (element.props as { ref?: React.Ref<unknown> }).ref ?? null;
 }
 
