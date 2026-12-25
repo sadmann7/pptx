@@ -975,7 +975,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
     });
     if (!createdSlideId) return;
     goTo(createdSlideId);
-    focusThumbnail(createdSlideId);
+    focusActiveThumbnail();
   }
 
   async function onImageChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -2096,11 +2096,11 @@ interface SlideActions {
 
 type SlideMove = "up" | "down" | "start" | "end";
 
-function focusThumbnail(slideId: string) {
+function focusActiveThumbnail() {
   requestAnimationFrame(() => {
     document
       .querySelector<HTMLElement>(
-        `[data-slot=presentation-editor] [role=option][data-slide-id="${slideId}"]`,
+        "[data-slot=presentation-editor] [role=option][aria-selected=true]",
       )
       ?.focus();
   });
@@ -2138,7 +2138,7 @@ function useSlideActions(store: PresentationStore): SlideActions {
       const { createdSlideId } = await edit;
       if (!createdSlideId) return;
       store.goTo(createdSlideId);
-      focusThumbnail(createdSlideId);
+      focusActiveThumbnail();
     }
 
     return {
@@ -2148,8 +2148,7 @@ function useSlideActions(store: PresentationStore): SlideActions {
         goToCreated(store.edit({ type: "duplicateSlide", slideId })),
       async remove(slideId) {
         await store.edit({ type: "deleteSlide", slideId });
-        const activeSlideId = store.getActiveSlide()?.id;
-        if (activeSlideId) focusThumbnail(activeSlideId);
+        focusActiveThumbnail();
       },
       async move(slideId, to) {
         const toIndex = targetIndex(slideId, to);
@@ -2166,7 +2165,7 @@ function useSlideActions(store: PresentationStore): SlideActions {
           pending.moves -= 1;
           if (pending.moves === 0) pending.order = null;
         }
-        focusThumbnail(slideId);
+        focusActiveThumbnail();
       },
       async setLayout(slideId, layoutId) {
         await store.edit({ type: "setSlideLayout", slideId, layoutId });

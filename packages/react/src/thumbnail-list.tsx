@@ -58,12 +58,6 @@ export function getItemsInPageOrder(
   );
 }
 
-function getHasItemFocus(items: Map<string, HTMLButtonElement>): boolean {
-  return Array.from(items.values()).some(
-    (item) => item === document.activeElement,
-  );
-}
-
 function wrapArray<T>(array: T[], startIndex: number): T[] {
   return array.map((_, i) => array[(startIndex + i) % array.length] as T);
 }
@@ -246,7 +240,10 @@ export const ThumbnailList = React.forwardRef<
   const isClickFocusRef = React.useRef(false);
   const autoFocusedPresentationRef = React.useRef<object | null>(null);
 
-  const pendingFocusIdRef = React.useRef<string | null>(null);
+  const pendingFocusRef = React.useRef<{
+    slideId: string;
+    from: Element;
+  } | null>(null);
 
   const currentTabStopIdRef = React.useRef<string | null>(null);
   const tabStopListenersRef = useLazyRef(() => new Set<() => void>());
@@ -400,16 +397,20 @@ export const ThumbnailList = React.forwardRef<
 
   React.useEffect(() => {
     return store.on("slideChange", ({ slideId, reason }) => {
-      pendingFocusIdRef.current = null;
+      pendingFocusRef.current = null;
       if (reason !== "edit" || !slideId) return;
       setCurrentTabStopId(slideId);
       // Only take focus if the list already had it: an undo triggered from a
       // toolbar button should move the tab stop without stealing the caret.
-      if (!getHasItemFocus(itemsRef.current)) return;
-      const nextItem = itemsRef.current.get(slideId);
+      const items = itemsRef.current;
+      const focusedItem = Array.from(items.values()).find(
+        (item) => item === document.activeElement,
+      );
+      if (!focusedItem) return;
+      const nextItem = items.get(slideId);
       if (nextItem) nextItem.focus({ preventScroll: true });
       // A slide that undo or redo brings back has no thumbnail until React renders.
-      else pendingFocusIdRef.current = slideId;
+      else pendingFocusRef.current = { slideId, from: focusedItem };
     });
   }, [store, setCurrentTabStopId, itemsRef]);
 
@@ -426,9 +427,10 @@ export const ThumbnailList = React.forwardRef<
       onItemFocus: setCurrentTabStopId,
       onItemRegister: (slideId, element) => {
         itemsRef.current.set(slideId, element);
-        if (pendingFocusIdRef.current !== slideId) return;
-        pendingFocusIdRef.current = null;
-        if (getHasItemFocus(itemsRef.current))
+        const pending = pendingFocusRef.current;
+        if (pending?.slideId !== slideId) return;
+        pendingFocusRef.current = null;
+        if (document.activeElement === pending.from)
           element.focus({ preventScroll: true });
       },
       onItemUnregister: (slideId) => itemsRef.current.delete(slideId),

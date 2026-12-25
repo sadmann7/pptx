@@ -172,6 +172,48 @@ test.describe("keys after undo and redo", () => {
     await expect(overlay).toBeFocused();
   });
 
+  test("focuses the slide when an undo leaves the text being edited", async ({
+    page,
+  }) => {
+    await open(page);
+    const [first, second] = await readSlideIds(page);
+    const overlay = page.locator("[data-presentation-selection]");
+    await overlay.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => window.__editStore!.canUndo());
+
+    await thumbnail(page, second).click();
+    await overlay.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(overlay).toHaveAttribute("data-mode", "text");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(() => readActiveSlideId(page)).toBe(first);
+    await expect(overlay).toBeFocused();
+  });
+
+  test("stays on the restored slide when undo follows a delete at once", async ({
+    page,
+  }) => {
+    await open(page);
+    const [, second] = await readSlideIds(page);
+    await thumbnail(page, second).click();
+    await page.evaluate(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Delete", bubbles: true }),
+      );
+      await window.__editsSettled!();
+      await window.__editStore!.undo();
+      // The editor moves focus in an animation frame after the delete.
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+    });
+    expect(await readActiveSlideId(page)).toBe(second);
+    await expect(thumbnail(page, second)).toBeFocused();
+  });
+
   test("leaves focus on the toolbar's undo button", async ({ page }) => {
     await open(page);
     const [, second] = await readSlideIds(page);

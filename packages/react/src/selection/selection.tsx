@@ -5401,10 +5401,16 @@ export const Selection = React.forwardRef<HTMLDivElement, SelectionProps>(
     React.useEffect(
       () =>
         store.on("slideChange", ({ reason }) => {
+          const overlay = overlayRef.current;
+          const { activeElement } = document;
           shouldRefocusRef.current =
             reason === "edit" &&
-            overlayRef.current !== null &&
-            overlayRef.current === document.activeElement;
+            activeElement instanceof HTMLElement &&
+            (activeElement === overlay ||
+              (activeElement.isContentEditable &&
+                overlay
+                  ?.closest("[data-presentation-slide]")
+                  ?.contains(activeElement) === true));
         }),
       [store],
     );
