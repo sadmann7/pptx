@@ -5139,182 +5139,57 @@ multiPathPresets.set("curveddownarrow", (w, h, adjustments) =>
   buildCurvedVerticalArrowMultiPath("curvedDownArrow", w, h, adjustments),
 );
 
-multiPathPresets.set("bordercallout1", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 112500)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -38333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2}`, fill: "none", stroke: true },
-  ];
-});
+function lineCallout(
+  defaults: [x: number, y: number][],
+  hasBorder: boolean,
+  hasAccentBar: boolean,
+): MultiPathPresetGenerator {
+  return (w, h, adjustments) => {
+    const points = defaults.map(([x, y], i) => ({
+      x: (w * (adjustments?.get(`adj${i * 2 + 2}`) ?? x)) / 100000,
+      y: (h * (adjustments?.get(`adj${i * 2 + 1}`) ?? y)) / 100000,
+    }));
+    const barX = points[0].x;
+    const line = points.map(({ x, y }) => `${x},${y}`).join(" L");
 
-multiPathPresets.set("accentcallout1", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 112500)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -38333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2}`, fill: "none", stroke: true },
-  ];
-});
+    const paths: PresetSubPath[] = [
+      { d: _rect(w, h), fill: "norm", stroke: hasBorder },
+    ];
+    if (hasAccentBar) {
+      paths.push({ d: `M${barX},0 L${barX},${h}`, fill: "none", stroke: true });
+    }
+    paths.push({ d: `M${line}`, fill: "none", stroke: true });
+    return paths;
+  };
+}
 
-multiPathPresets.set("accentcallout2", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 112500)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -46667)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2} L${x3},${y3}`, fill: "none", stroke: true },
-  ];
-});
+const lineCalloutDefaults: [x: number, y: number][][] = [
+  [
+    [-8333, 18750],
+    [-38333, 112500],
+  ],
+  [
+    [-8333, 18750],
+    [-16667, 18750],
+    [-46667, 112500],
+  ],
+  [
+    [-8333, 18750],
+    [-16667, 18750],
+    [-16667, 100000],
+    [-8333, 112963],
+  ],
+];
 
-multiPathPresets.set("accentcallout3", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 100000)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -16667)) / 100000;
-  const y4 = (h * (adjustments?.get("adj7") ?? 112963)) / 100000;
-  const x4 = (w * (adjustments?.get("adj8") ?? -8333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    {
-      d: `M${x1},${y1} L${x2},${y2} L${x3},${y3} L${x4},${y4}`,
-      fill: "none",
-      stroke: true,
-    },
-  ];
-});
-
-multiPathPresets.set("callout1", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 112500)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -38333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},${y1} L${x2},${y2}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("callout2", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 112500)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -46667)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    { d: `M${x1},${y1} L${x2},${y2} L${x3},${y3}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("callout3", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 100000)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -16667)) / 100000;
-  const y4 = (h * (adjustments?.get("adj7") ?? 112963)) / 100000;
-  const x4 = (w * (adjustments?.get("adj8") ?? -8333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: false },
-    {
-      d: `M${x1},${y1} L${x2},${y2} L${x3},${y3} L${x4},${y4}`,
-      fill: "none",
-      stroke: true,
-    },
-  ];
-});
-
-multiPathPresets.set("bordercallout2", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 112500)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -46667)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2} L${x3},${y3}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("bordercallout3", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 100000)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -16667)) / 100000;
-  const y4 = (h * (adjustments?.get("adj7") ?? 112963)) / 100000;
-  const x4 = (w * (adjustments?.get("adj8") ?? -8333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    {
-      d: `M${x1},${y1} L${x2},${y2} L${x3},${y3} L${x4},${y4}`,
-      fill: "none",
-      stroke: true,
-    },
-  ];
-});
-
-multiPathPresets.set("accentbordercallout1", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 112500)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -38333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("accentbordercallout2", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 112500)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -46667)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    { d: `M${x1},${y1} L${x2},${y2} L${x3},${y3}`, fill: "none", stroke: true },
-  ];
-});
-
-multiPathPresets.set("accentbordercallout3", (w, h, adjustments) => {
-  const y1 = (h * (adjustments?.get("adj1") ?? 18750)) / 100000;
-  const x1 = (w * (adjustments?.get("adj2") ?? -8333)) / 100000;
-  const y2 = (h * (adjustments?.get("adj3") ?? 18750)) / 100000;
-  const x2 = (w * (adjustments?.get("adj4") ?? -16667)) / 100000;
-  const y3 = (h * (adjustments?.get("adj5") ?? 100000)) / 100000;
-  const x3 = (w * (adjustments?.get("adj6") ?? -16667)) / 100000;
-  const y4 = (h * (adjustments?.get("adj7") ?? 112963)) / 100000;
-  const x4 = (w * (adjustments?.get("adj8") ?? -8333)) / 100000;
-  return [
-    { d: `M0,0 L${w},0 L${w},${h} L0,${h} Z`, fill: "norm", stroke: true },
-    { d: `M${x1},0 L${x1},${h}`, fill: "none", stroke: true },
-    {
-      d: `M${x1},${y1} L${x2},${y2} L${x3},${y3} L${x4},${y4}`,
-      fill: "none",
-      stroke: true,
-    },
-  ];
+lineCalloutDefaults.forEach((defaults, i) => {
+  const n = i + 1;
+  multiPathPresets.set(`callout${n}`, lineCallout(defaults, false, false));
+  multiPathPresets.set(`bordercallout${n}`, lineCallout(defaults, true, false));
+  multiPathPresets.set(`accentcallout${n}`, lineCallout(defaults, false, true));
+  multiPathPresets.set(
+    `accentbordercallout${n}`,
+    lineCallout(defaults, true, true),
+  );
 });
 
 // PowerPoint's pre-chart placeholders: chartX, chartPlus and chartStar.
