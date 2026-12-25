@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 
 import { applyEdit, getTableCellRange } from "../../edit/operation";
@@ -34,6 +35,11 @@ async function saveAndReopen(
 ): Promise<PresentationData> {
   const saved = await writePptx(pres);
   return buildPresentation(await readPptx(saved.slice().buffer));
+}
+
+async function savedSlideXml(pres: PresentationData): Promise<string> {
+  const zip = await JSZip.loadAsync(await writePptx(pres));
+  return zip.file("ppt/slides/slide1.xml")!.async("string");
 }
 
 const cellText = (node: TableNodeData, row: number, column: number) =>
@@ -624,6 +630,98 @@ describe("merging table cells", () => {
               ["v", "1x1"],
             ],
       );
+    },
+  );
+
+  it("gives a row inserted below a merged block its own merged cells", async () => {
+    const pres = await openEditable([grid()]);
+    const slideId = pres.slides[0].id;
+    await applyEdit(pres, {
+      type: "mergeTableCells",
+      slideId,
+      nodeId: "2",
+      from: { row: 0, column: 0 },
+      to: { row: 1, column: 1 },
+    });
+    const merged = spans(tableOf(pres));
+
+    const result = await applyEdit(pres, {
+      type: "insertTableRow",
+      slideId,
+      nodeId: "2",
+      index: 2,
+    });
+
+    const expected = [
+      ["2x2", "h", "1x1"],
+      ["v", "hv", "1x1"],
+      ["2x1", "h", "1x1"],
+      ["1x1", "1x1", "1x1"],
+    ];
+    expect(spans(tableOf(pres))).toEqual(expected);
+    expect(await savedSlideXml(pres)).toMatch(
+      /<a:tr h="370332"><a:tc gridSpan="2">(?:(?!<a:tc[ >]).)*<a:tc hMerge="1">/,
+    );
+    const reopened = await saveAndReopen(pres);
+    expect(spans(reopened.slides[0].nodes[0] as TableNodeData)).toEqual(
+      expected,
+    );
+
+    result.undo();
+    expect(spans(tableOf(pres))).toEqual(merged);
+  });
+
+  // The editor writes spans on the first cell only; PowerPoint repeats them on the hidden ones.
+  it.each([
+    ["the editor", "", ""],
+    ["PowerPoint", ' rowSpan="2"', ' gridSpan="2"'],
+  ])(
+    "hands the fill and borders of cells merged in %s to the row or column that takes over",
+    async (_, topEdge, leftEdge) => {
+      const properties =
+        '<a:tcPr anchor="ctr"><a:lnB w="25400"><a:solidFill><a:srgbClr val="00AA00"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:tcPr>';
+      const origin = cell("A", ' gridSpan="2" rowSpan="2"').replace(
+        "<a:tcPr/>",
+        properties,
+      );
+      for (const type of ["deleteTableRow", "deleteTableColumn"] as const) {
+        const pres = await openEditable([
+          table(2, [
+            [origin, cell("", `${topEdge} hMerge="1"`), cell("C")],
+            [
+              cell("", `${leftEdge} vMerge="1"`),
+              cell("", ' hMerge="1" vMerge="1"'),
+              cell("F"),
+            ],
+            [cell("G"), cell("H"), cell("I")],
+          ]),
+        ]);
+        const before = await savedSlideXml(pres);
+
+        const result = await applyEdit(pres, {
+          type,
+          slideId: pres.slides[0].id,
+          nodeId: "2",
+          index: 0,
+        });
+
+        const span = type === "deleteTableRow" ? "gridSpan" : "rowSpan";
+        expect(await savedSlideXml(pres)).toContain(
+          `<a:tc ${span}="2"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>A</a:t></a:r></a:p></a:txBody>${properties}</a:tc>`,
+        );
+        const reopened = (await saveAndReopen(pres)).slides[0]
+          .nodes[0] as TableNodeData;
+        expect(cellText(reopened, 0, 0)).toEqual(["A"]);
+        expect(
+          reopened.rows[0].cells[0].properties
+            ?.child("solidFill")
+            .child("srgbClr")
+            .attr("val"),
+        ).toBe("FF0000");
+
+        result.undo();
+        expect(await savedSlideXml(pres)).toBe(before);
+      }
     },
   );
 

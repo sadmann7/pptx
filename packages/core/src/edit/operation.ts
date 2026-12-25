@@ -3815,9 +3815,7 @@ function passMergeOn(
       : (["gridSpan", "rowSpan"] as const);
   const span = spanOf(tc, along);
   if (span > 1) {
-    const text = childNamed(tc, "txBody");
-    const nextText = childNamed(next, "txBody");
-    if (text && nextText) next.replaceChild(text, nextText);
+    next.replaceChildren(...tc.children);
     setSpan(next, along, span - 1);
   }
   const acrossSpan = tc.getAttribute(across);
@@ -4172,7 +4170,7 @@ function applyInsertTableRow(
     const source = rows[op.index - 1] ?? rows[0];
     const below = rows[op.index];
     const tr = source.cloneNode(true) as Element;
-    rowCells(tr).forEach((tc, column) => {
+    rowCells(tr).forEach((tc, column, cells) => {
       const blank = blankCellFrom(tc);
       const displaced = below ? rowCells(below)[column] : undefined;
       if (displaced !== undefined && getIsMergeFlag(displaced, "vMerge")) {
@@ -4184,11 +4182,18 @@ function applyInsertTableRow(
           .find((cell) => cell && !getIsMergeFlag(cell, "vMerge"));
         if (origin?.hasAttribute("rowSpan"))
           setSpan(origin, "rowSpan", spanOf(origin, "rowSpan") + 1);
+      } else if (getIsMergeFlag(tc, "hMerge")) {
+        blank.setAttribute("hMerge", "1");
       } else {
-        for (const name of ["gridSpan", "hMerge"] as const) {
-          const value = tc.getAttribute(name);
-          if (value !== null) blank.setAttribute(name, value);
-        }
+        // Hidden cells written by `mergeTableCells` don't repeat the block's width.
+        const hidden = cells
+          .slice(column + 1)
+          .findIndex((cell) => !getIsMergeFlag(cell, "hMerge"));
+        setSpan(
+          blank,
+          "gridSpan",
+          hidden < 0 ? cells.length - column : hidden + 1,
+        );
       }
       tr.replaceChild(blank, tc);
     });
