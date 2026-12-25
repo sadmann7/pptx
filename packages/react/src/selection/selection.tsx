@@ -4928,8 +4928,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const data = event.clipboardData;
       if (!presentation || !slideId || !data || !getIsDeckClipboardEvent(event))
         return;
-      const selectCreated = (result: EditResult) =>
+      const selectCreated = (result: EditResult) => {
         selectCopies(result.createdNodeIds, isMultiSelect);
+        rootRef.current?.focus({ preventScroll: true });
+      };
 
       const token = readClipboardToken(data);
       const stashed = token ? takeStash(token, presentation, slideId) : null;

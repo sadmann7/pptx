@@ -1,13 +1,10 @@
-/**
- * The docs editor moves a slide with Ctrl+ArrowUp and Ctrl+ArrowDown, and a
- * press that arrives while an earlier move is still running has to count too.
- */
+/** The docs editor's slide shortcuts, which act on the slide whose thumbnail has focus. */
 import { expect, test, type Page } from "@playwright/test";
 
 const DECK = "geometry-of-attention-cartesian.pptx";
 
-async function open(page: Page): Promise<string> {
-  await page.goto(`/slide-editor.html?file=${DECK}`);
+async function open(page: Page, deck = DECK): Promise<string> {
+  await page.goto(`/slide-editor.html?file=${deck}`);
   await page.waitForFunction(
     () => window.__editingReady === true || window.__renderError !== undefined,
   );
@@ -45,6 +42,56 @@ async function pressTogether(
     [slideId, keys] as const,
   );
 }
+
+test.describe("pasting while a thumbnail has focus", () => {
+  const overlay = (page: Page) => page.locator("[data-presentation-selection]");
+
+  // Tab selects the first object on the slide, and Shift+Tab the last.
+  async function copyToSecondSlide(page: Page, key: string): Promise<void> {
+    await open(page, "graphic-frames.pptx");
+    await overlay(page).focus();
+    await page.keyboard.press(key);
+    await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+    await page.keyboard.press("ControlOrMeta+c");
+    await page.getByRole("option", { name: "Slide 2" }).click();
+    await expect(overlay(page)).toHaveAttribute("data-mode", "idle");
+    await page.keyboard.press("ControlOrMeta+v");
+  }
+
+  const readSlides = (page: Page) =>
+    page.evaluate(() =>
+      window
+        .__editStore!.getState()
+        .presentation!.slides.map((slide) =>
+          slide.nodes.map((node) => node.position.x),
+        ),
+    );
+
+  test("sends the next keys to the copy", async ({ page }) => {
+    await copyToSecondSlide(page, "Tab");
+    await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+    const [first, [original, x]] = await readSlides(page);
+    await expect(overlay(page)).toBeFocused();
+
+    await page.keyboard.press("ArrowRight");
+    await expect
+      .poll(() => readSlides(page))
+      .toEqual([first, [original, x + 1]]);
+    await page.keyboard.press("Delete");
+    await expect.poll(() => readSlides(page)).toEqual([first, [original]]);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect
+      .poll(() => readSlides(page))
+      .toEqual([first, [original, x + 1]]);
+  });
+
+  test("still deletes the slide when nothing was pasted", async ({ page }) => {
+    // The last object links to another slide, so it can't be copied.
+    await copyToSecondSlide(page, "Shift+Tab");
+    await page.keyboard.press("Delete");
+    await expect.poll(() => readSlides(page)).toHaveLength(1);
+  });
+});
 
 test.describe("slide move shortcuts", () => {
   test("moves the slide one place per press while a move is running", async ({
