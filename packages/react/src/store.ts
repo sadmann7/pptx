@@ -598,13 +598,7 @@ export function createStore(): Store {
 
   async function load(
     input: PreviewInput,
-    options?: {
-      defaultSlideIndex?: number | ((slides: SlideData[]) => number);
-      defaultZoom?: number;
-      lazySlides?: boolean;
-      embedFonts?: boolean;
-      readOnly?: boolean;
-    },
+    options?: Parameters<Store["load"]>[1],
   ): Promise<PresentationData> {
     loadGeneration += 1;
     const gen = loadGeneration;
