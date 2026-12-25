@@ -42,6 +42,7 @@ declare global {
     __mountViewer?: (file: string, store?: ViewerStore) => Promise<void>;
     __unmountViewer?: () => void;
     __viewerLoaded?: boolean;
+    __viewerStore?: PresentationStore;
     __fontsReady?: boolean;
     __fontParts?: number;
     __fontBytes?: number;

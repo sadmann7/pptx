@@ -19,7 +19,7 @@ export interface ViewportState {
 }
 
 interface ZoomAnchor {
-  scroller: HTMLElement;
+  scroller: Element;
   content: HTMLElement;
   ratioX: number;
   ratioY: number;
@@ -156,8 +156,8 @@ export const Viewport = React.forwardRef<HTMLDivElement, ViewportProps>(
       let cooldownUntil = 0;
 
       // Resolved per event rather than assumed to be the slide wrapper, for custom `render` layouts.
-      function findScroller(from: EventTarget | null): HTMLElement | null {
-        let element = from instanceof HTMLElement ? from : null;
+      function findScroller(from: EventTarget | null): Element | null {
+        let element = from instanceof Element ? from : null;
         while (element) {
           if (element.scrollHeight > element.clientHeight + 1) {
             const { overflowY } = getComputedStyle(element);
@@ -220,8 +220,8 @@ export const Viewport = React.forwardRef<HTMLDivElement, ViewportProps>(
       const viewportElement = viewportRef.current;
 
       // Matched on `overflow`, not current scrollability: at a fitted zoom there is nothing to scroll yet.
-      function findScroller(from: EventTarget | null): HTMLElement | null {
-        let element = from instanceof HTMLElement ? from : null;
+      function findScroller(from: EventTarget | null): Element | null {
+        let element = from instanceof Element ? from : null;
         while (element) {
           const { overflowX, overflowY } = getComputedStyle(element);
           if (getIsScrollable(overflowX) || getIsScrollable(overflowY))
