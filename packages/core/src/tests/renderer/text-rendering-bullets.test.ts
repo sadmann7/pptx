@@ -151,20 +151,31 @@ describe("buAutoNum bullets", () => {
   });
 
   it.each([
-    ["alphaLcPeriod", ["y. ", "z. ", "aa. ", "bb. "]],
-    ["alphaUcParenR", ["Y) ", "Z) ", "AA) ", "BB) "]],
-  ] as const)("continues %s past the 26th item", async (type, expected) => {
+    ["alphaLcPeriod", ["z. ", "aa. ", "bb. "], ["zz. ", "aaa. "]],
+    ["alphaUcParenR", ["Z) ", "AA) ", "BB) "], ["ZZ) ", "AAA) "]],
+  ] as const)(
+    "continues %s past the 26th item",
+    async (type, afterZ, afterZz) => {
+      const element = await renderTextBox(
+        Array.from(
+          { length: 53 },
+          (_, index) =>
+            `<a:p><a:pPr><a:buAutoNum type="${type}"/></a:pPr><a:r><a:t>item ${index}</a:t></a:r></a:p>`,
+        ).join(""),
+      );
+      const bullets = paragraphsOf(element).map(
+        (para) => bulletOf(para)?.textContent,
+      );
+      expect(bullets.slice(25, 28)).toEqual(afterZ);
+      expect(bullets.slice(51)).toEqual(afterZz);
+    },
+  );
+
+  it("still numbers a list whose startAt is out of range", async () => {
     const element = await renderTextBox(
-      Array.from(
-        { length: 28 },
-        (_, index) =>
-          `<a:p><a:pPr><a:buAutoNum type="${type}"/></a:pPr><a:r><a:t>item ${index}</a:t></a:r></a:p>`,
-      ).join(""),
+      `<a:p><a:pPr><a:buAutoNum type="arabicPeriod" startAt="-30"/></a:pPr><a:r><a:t>MARKER</a:t></a:r></a:p>`,
     );
-    const bullets = paragraphsOf(element).map(
-      (para) => bulletOf(para)?.textContent,
-    );
-    expect(bullets.slice(24)).toEqual(expected);
+    expect(paragraphsOf(element)[0].textContent).toBe("-30. MARKER");
   });
 
   it("renders incrementing roman numerals", async () => {
