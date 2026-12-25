@@ -244,8 +244,10 @@ export function renderThumbnail(
 
   const isSharedCache = !!options?.mediaUrlCache;
 
+  const disposal = new AbortController();
   const ctx = createRenderContext(presentation, slide, options?.mediaUrlCache);
   ctx.thumbnail = true;
+  ctx.signal = disposal.signal;
 
   const container = document.createElement("div");
   container.style.position = "relative";
@@ -324,6 +326,7 @@ export function renderThumbnail(
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    disposal.abort();
     untrackLineSpacing();
     if (!isSharedCache) {
       for (const url of mediaUrlCache.values()) URL.revokeObjectURL(url);
@@ -366,6 +369,7 @@ export function renderSlide(
   const chartInstances = options?.chartInstances ?? new Set<ECharts>();
   const asyncTasks: Promise<void>[] = [];
   const cleanups: (() => void)[] = [];
+  const disposal = new AbortController();
 
   const ctx = createRenderContext(
     presentation,
@@ -376,6 +380,7 @@ export function renderSlide(
   );
   ctx.asyncTasks = asyncTasks;
   ctx.cleanups = cleanups;
+  ctx.signal = disposal.signal;
   if (options?.onNavigate) {
     ctx.onNavigate = options.onNavigate;
   }
@@ -481,6 +486,7 @@ export function renderSlide(
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    disposal.abort();
 
     // Detach observers before tearing down what they watch.
     for (const cleanup of cleanups) cleanup();

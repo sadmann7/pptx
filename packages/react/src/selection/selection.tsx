@@ -2285,7 +2285,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const paragraphs: HTMLElement[] = [];
       for (const nodeId of selectedIdsRef.current) {
         const shapeElement = getShapeElement(nodeId);
-        if (!shapeElement) continue;
+        if (!shapeElement || !nodeHasText(nodeId)) continue;
         const cellElements = shapeElement.querySelectorAll<HTMLElement>(
           `[${PPTX_ATTRS.cell}]`,
         );

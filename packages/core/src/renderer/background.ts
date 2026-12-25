@@ -440,7 +440,7 @@ function renderBlipBackground(
           ctx.presentation.mediaResolver,
         )
           .then((lazyResolved) => {
-            if (!lazyResolved) return;
+            if (!lazyResolved || ctx.signal?.aborted) return;
             const lazyUrl = getOrCreateBlobUrl(
               lazyResolved.mediaPath,
               lazyResolved.data,

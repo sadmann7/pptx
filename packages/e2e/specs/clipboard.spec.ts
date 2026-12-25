@@ -1,4 +1,4 @@
-/** Cutting, copying and pasting objects that keep their data in parts of their own. */
+/** Selecting, cutting, copying and pasting objects that keep their data in parts of their own. */
 import { expect, test, type Page } from "@playwright/test";
 
 // Room for the whole slide below the harness toolbar, which WebKit wraps more.
@@ -82,6 +82,24 @@ for (const { name, ids, drawn } of [
     expect(await canUndo(page)).toBe(false);
   });
 }
+
+test("reports no text style for SmartArt, whose text it can't format", async ({
+  page,
+}) => {
+  const readBold = async () =>
+    JSON.parse((await page.getByTestId("state").textContent())!).bold;
+  await open(page);
+  await select(page, [SMART_ART]);
+  expect(await readBold()).toBeNull();
+
+  await page.keyboard.press("Escape");
+  await page.getByTestId("text-box").click();
+  await expect(overlay(page)).toHaveAttribute("data-mode", "text");
+  await page.keyboard.type("Text");
+  await page.keyboard.press("Escape");
+  await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+  expect(await readBold()).toBe(false);
+});
 
 test("cut leaves in place what it can't copy", async ({ page }) => {
   await open(page);

@@ -21,6 +21,8 @@ export interface RenderContext {
   mediaUrlCache: Map<string, string>;
   colorCache: Map<string, { color: string; alpha: number }>;
   asyncTasks?: Promise<void>[];
+  // Aborted by `SlideHandle.dispose()`, so a picture that loads later makes no URL.
+  signal?: AbortSignal;
   // Run by `SlideHandle.dispose()`, which owns everything the render created.
   cleanups?: (() => void)[];
   pdfjs?: PdfjsConfig;

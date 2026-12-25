@@ -3,7 +3,7 @@ import type { NodeClipboard, PresentationData } from "@diceui/pptx-core";
 // Carries only a token: packaging images is async, and a copy event sets its data synchronously.
 const CLIPBOARD_TYPE = "application/x-diceui-pptx";
 
-// Each repeated paste onto the copied slide shifts by this, as in PowerPoint.
+// Each paste that would land on the original or on an earlier copy shifts by this, as in PowerPoint.
 export const PASTE_OFFSET = 10;
 
 interface Stash {
@@ -11,7 +11,7 @@ interface Stash {
   clipboard: Promise<NodeClipboard>;
   presentation: PresentationData;
   slideId: string;
-  pastes: number;
+  pastesBySlide: WeakMap<PresentationData, Map<string, number>>;
 }
 
 let stash: Stash | null = null;
@@ -55,7 +55,13 @@ export function stashNodes(
   clipboard: Promise<NodeClipboard>,
 ): string {
   const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  stash = { token, clipboard, presentation, slideId, pastes: 0 };
+  stash = {
+    token,
+    clipboard,
+    presentation,
+    slideId,
+    pastesBySlide: new WeakMap(),
+  };
   return token;
 }
 
@@ -65,11 +71,14 @@ export function takeStash(
   slideId: string,
 ): { clipboard: Promise<NodeClipboard>; offset: number } | null {
   if (!stash || stash.token !== token) return null;
+  let pastes = stash.pastesBySlide.get(presentation);
+  if (!pastes) {
+    pastes = new Map();
+    stash.pastesBySlide.set(presentation, pastes);
+  }
   const isSourceSlide =
     stash.presentation === presentation && stash.slideId === slideId;
-  if (isSourceSlide) stash.pastes++;
-  return {
-    clipboard: stash.clipboard,
-    offset: isSourceSlide ? stash.pastes * PASTE_OFFSET : 0,
-  };
+  const steps = pastes.get(slideId) ?? (isSourceSlide ? 1 : 0);
+  pastes.set(slideId, steps + 1);
+  return { clipboard: stash.clipboard, offset: steps * PASTE_OFFSET };
 }

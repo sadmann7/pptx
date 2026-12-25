@@ -117,6 +117,7 @@ export function renderImage(
             ctx.presentation.mediaResolver,
           )
             .then((lazyResolved) => {
+              if (ctx.signal?.aborted) return;
               if (!lazyResolved) {
                 renderPlaceholder(wrapper, "Image not found");
                 return;
@@ -910,7 +911,9 @@ function renderEmfPdf(
 
   const task = renderPdfToImage(pdfData, node.size.w, node.size.h, ctx.pdfjs)
     .then((url) => {
-      if (url) {
+      if (url && ctx.signal?.aborted) {
+        URL.revokeObjectURL(url);
+      } else if (url) {
         ctx.mediaUrlCache.set(cacheKey, url);
         wrapper.appendChild(createFillImage(url));
       }
@@ -943,7 +946,7 @@ function renderEmfBitmap(
   canvasCtx.putImageData(imageData, 0, 0);
   const task = new Promise<void>((resolve) => {
     canvas.toBlob((blob) => {
-      if (blob) {
+      if (blob && !ctx.signal?.aborted) {
         const url = URL.createObjectURL(blob);
         ctx.mediaUrlCache.set(cacheKey, url);
         wrapper.appendChild(createFillImage(url));
