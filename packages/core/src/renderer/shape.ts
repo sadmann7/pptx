@@ -31,6 +31,7 @@ import { AutofitJob, runAutofitJobs, scheduleAutofitJob } from "./autofit";
 import { RenderContext } from "./context";
 import { PPTX_ATTRS } from "./dom-attributes";
 import { cssFontFamilyStack, resolveThemeFontStack } from "./font";
+import { resolveBlipOpacity } from "./image";
 import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
 import {
   getFocusedGradientStops,
@@ -548,6 +549,159 @@ function getShapeBlipImagePlacement(
   };
 }
 
+interface BlipCrop {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function getShapeBlipCrop(blipFill: SafeXmlNode): BlipCrop | undefined {
+  const srcRect = blipFill.child("srcRect");
+  const left = pctAttr(srcRect, "l") / 100;
+  const top = pctAttr(srcRect, "t") / 100;
+  const width = 1 - left - pctAttr(srcRect, "r") / 100;
+  const height = 1 - top - pctAttr(srcRect, "b") / 100;
+  if (left === 0 && top === 0 && width === 1 && height === 1) return undefined;
+  return width > 0.001 && height > 0.001
+    ? { left, top, width, height }
+    : undefined;
+}
+
+function createShapeBlipImage(
+  svgNs: string,
+  blipUrl: string,
+  w: number,
+  h: number,
+  crop: BlipCrop | undefined,
+): SVGElement {
+  const image = document.createElementNS(svgNs, "image") as SVGElement;
+  image.setAttributeNS("http://www.w3.org/1999/xlink", "href", blipUrl);
+  image.setAttribute("preserveAspectRatio", "none");
+  if (!crop) {
+    image.setAttribute("width", String(w));
+    image.setAttribute("height", String(h));
+    return image;
+  }
+
+  const fullW = w / crop.width;
+  const fullH = h / crop.height;
+  image.setAttribute("width", String(fullW));
+  image.setAttribute("height", String(fullH));
+  const viewport = document.createElementNS(svgNs, "svg") as SVGElement;
+  viewport.setAttribute("width", String(w));
+  viewport.setAttribute("height", String(h));
+  viewport.setAttribute(
+    "viewBox",
+    `${crop.left * fullW} ${crop.top * fullH} ${w} ${h}`,
+  );
+  viewport.setAttribute("preserveAspectRatio", "none");
+  viewport.appendChild(image);
+  return viewport;
+}
+
+function getTileAlignmentOffset(
+  alignment: string,
+  start: string,
+  end: string,
+  free: number,
+): number {
+  if (alignment !== "ctr") {
+    if (alignment.includes(start)) return 0;
+    if (alignment.includes(end)) return free;
+  }
+  return free / 2;
+}
+
+export function getShapeTileLayout(
+  tile: SafeXmlNode,
+  bounds: { w: number; h: number },
+  image: { w: number; h: number },
+): { x: number; y: number; w: number; h: number; flip: string } | undefined {
+  const w = image.w * ((tile.numAttr("sx") ?? 100000) / 100000);
+  const h = image.h * ((tile.numAttr("sy") ?? 100000) / 100000);
+  if (!(w > 0 && h > 0)) return undefined;
+  const alignment = tile.attr("algn") ?? "tl";
+  return {
+    x:
+      getTileAlignmentOffset(alignment, "l", "r", bounds.w - w) +
+      emuToPx(tile.numAttr("tx") ?? 0),
+    y:
+      getTileAlignmentOffset(alignment, "t", "b", bounds.h - h) +
+      emuToPx(tile.numAttr("ty") ?? 0),
+    w,
+    h,
+    flip: tile.attr("flip") ?? "none",
+  };
+}
+
+// Tiles repeat at the image's pixel size, which is only known once it loads.
+function appendShapeBlipTiles(
+  svgNs: string,
+  defs: SVGDefsElement,
+  tile: SafeXmlNode,
+  bounds: { w: number; h: number },
+  blipUrl: string,
+  crop: BlipCrop | undefined,
+): { fill: SVGElement; ready: Promise<void> } {
+  const patternId = `shape-tile-${++gradientIdCounter}`;
+  const pattern = document.createElementNS(svgNs, "pattern");
+  pattern.setAttribute("id", patternId);
+  pattern.setAttribute("patternUnits", "userSpaceOnUse");
+  defs.appendChild(pattern);
+
+  const fill = document.createElementNS(svgNs, "rect") as SVGElement;
+  fill.setAttribute("width", String(bounds.w));
+  fill.setAttribute("height", String(bounds.h));
+  fill.setAttribute("fill", `url(#${patternId})`);
+
+  const probe = new Image();
+  function layOutTiles(): void {
+    const layout = getShapeTileLayout(tile, bounds, {
+      w: probe.naturalWidth * (crop?.width ?? 1),
+      h: probe.naturalHeight * (crop?.height ?? 1),
+    });
+    if (!layout) return;
+    const columns = layout.flip === "x" || layout.flip === "xy" ? 2 : 1;
+    const rows = layout.flip === "y" || layout.flip === "xy" ? 2 : 1;
+    pattern.setAttribute("x", String(layout.x));
+    pattern.setAttribute("y", String(layout.y));
+    pattern.setAttribute("width", String(layout.w * columns));
+    pattern.setAttribute("height", String(layout.h * rows));
+    for (let column = 0; column < columns; column++) {
+      for (let row = 0; row < rows; row++) {
+        const cell = document.createElementNS(svgNs, "g");
+        // The second column and row mirror the first.
+        cell.setAttribute(
+          "transform",
+          `translate(${column * 2 * layout.w} ${row * 2 * layout.h}) scale(${column ? -1 : 1} ${row ? -1 : 1})`,
+        );
+        cell.appendChild(
+          createShapeBlipImage(svgNs, blipUrl, layout.w, layout.h, crop),
+        );
+        pattern.appendChild(cell);
+      }
+    }
+  }
+
+  probe.src = blipUrl;
+  const ready = probe.complete
+    ? Promise.resolve(layOutTiles())
+    : new Promise<void>((resolve) => {
+        probe.addEventListener("error", () => resolve(), { once: true });
+        probe.addEventListener(
+          "load",
+          () => {
+            layOutTiles();
+            resolve();
+          },
+          { once: true },
+        );
+      });
+
+  return { fill, ready };
+}
+
 function appendShapeBlipImage(
   svgNs: string,
   svg: SVGSVGElement,
@@ -557,7 +711,7 @@ function appendShapeBlipImage(
   bounds: { w: number; h: number },
   blipUrl: string,
   beforeNode?: ChildNode | null,
-): void {
+): Promise<void> | undefined {
   const clipId = `shape-clip-${++gradientIdCounter}`;
   const clipPath = document.createElementNS(svgNs, "clipPath");
   clipPath.setAttribute("id", clipId);
@@ -566,24 +720,49 @@ function appendShapeBlipImage(
   clipPath.appendChild(clipPathPath);
   defs.appendChild(clipPath);
 
-  const image = document.createElementNS(svgNs, "image");
-  const placement = getShapeBlipImagePlacement(blipFill, bounds);
-  image.setAttributeNS("http://www.w3.org/1999/xlink", "href", blipUrl);
-  image.setAttribute("x", String(placement.x));
-  image.setAttribute("y", String(placement.y));
-  image.setAttribute("width", String(placement.w));
-  image.setAttribute("height", String(placement.h));
-  image.setAttribute("clip-path", `url(#${clipId})`);
-  image.setAttribute("preserveAspectRatio", placement.preserveAspectRatio);
+  const crop = getShapeBlipCrop(blipFill);
+  const tile = blipFill.child("tile");
+  let image: SVGElement;
+  let ready: Promise<void> | undefined;
+  if (tile.exists()) {
+    ({ fill: image, ready } = appendShapeBlipTiles(
+      svgNs,
+      defs,
+      tile,
+      bounds,
+      blipUrl,
+      crop,
+    ));
+  } else {
+    const placement = getShapeBlipImagePlacement(blipFill, bounds);
+    const isStretched = placement.preserveAspectRatio === "none";
+    image = createShapeBlipImage(
+      svgNs,
+      blipUrl,
+      placement.w,
+      placement.h,
+      isStretched ? crop : undefined,
+    );
+    image.setAttribute("x", String(placement.x));
+    image.setAttribute("y", String(placement.y));
+    image.setAttribute("preserveAspectRatio", placement.preserveAspectRatio);
+  }
+
+  const clipped = document.createElementNS(svgNs, "g");
+  clipped.setAttribute("clip-path", `url(#${clipId})`);
+  const opacity = resolveBlipOpacity(blipFill.child("blip"));
+  if (opacity < 1) clipped.setAttribute("opacity", String(opacity));
+  clipped.appendChild(image);
 
   if (!defs.parentNode) {
     svg.appendChild(defs);
   }
   if (beforeNode?.parentNode === svg) {
-    svg.insertBefore(image, beforeNode);
+    svg.insertBefore(clipped, beforeNode);
   } else {
-    svg.appendChild(image);
+    svg.appendChild(clipped);
   }
+  return ready;
 }
 
 let markerIdCounter = 0;
@@ -1672,7 +1851,7 @@ export function renderShape(
 
     if (blipUrl) {
       const defs = document.createElementNS(svgNs, "defs");
-      appendShapeBlipImage(
+      const tiled = appendShapeBlipImage(
         svgNs,
         svg,
         defs,
@@ -1681,6 +1860,7 @@ export function renderShape(
         { w: svgW, h: svgH },
         blipUrl,
       );
+      if (tiled) ctx.asyncTasks?.push(tiled);
 
       const mainPathStrokeSuppressed =
         multiPaths && multiPaths[0]?.stroke === false;
@@ -2190,7 +2370,7 @@ export function renderShape(
         const task = resolveShapeBlipUrlAsync(blipFill, fillCtx)
           .then((lazyBlipUrl) => {
             if (!lazyBlipUrl) return;
-            appendShapeBlipImage(
+            return appendShapeBlipImage(
               svgNs,
               svg,
               defs,

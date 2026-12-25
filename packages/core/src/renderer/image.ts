@@ -730,7 +730,7 @@ function applyPictureHyperlink(
   });
 }
 
-function resolveBlipOpacity(blip: SafeXmlNode): number {
+export function resolveBlipOpacity(blip: SafeXmlNode): number {
   let alpha = 1;
 
   const alphaModFix = blip.child("alphaModFix");
