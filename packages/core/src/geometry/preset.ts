@@ -24,32 +24,33 @@ function adjRaw(
   return adjustments?.get(name) ?? defaultVal;
 }
 
+// xScale and yScale are OOXML's hf and vf, which stretch some stars to fill their box.
 function starShape(
-  w: number,
-  h: number,
   points: number,
-  innerRatio: number = 0.4,
-): string {
-  const cx = w / 2;
-  const cy = h / 2;
-  const outerRx = w / 2;
-  const outerRy = h / 2;
-  const innerRx = outerRx * innerRatio;
-  const innerRy = outerRy * innerRatio;
-  const totalPoints = points * 2;
-  const parts: string[] = [];
-
-  for (let i = 0; i < totalPoints; i++) {
-    const angle = (2 * Math.PI * i) / totalPoints - Math.PI / 2;
-    const isOuter = i % 2 === 0;
-    const rx = isOuter ? outerRx : innerRx;
-    const ry = isOuter ? outerRy : innerRy;
-    const x = cx + rx * Math.cos(angle);
-    const y = cy + ry * Math.sin(angle);
-    parts.push(i === 0 ? `M${x},${y}` : `L${x},${y}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
+  defaultAdj: number,
+  xScale: number = 100000,
+  yScale: number = 100000,
+): PresetShapeGenerator {
+  return (w, h, adjustments) => {
+    const a = Math.min(
+      Math.max(adjRaw(adjustments, "adj", defaultAdj), 0),
+      50000,
+    );
+    const cx = w / 2;
+    const rx = (cx * xScale) / 100000;
+    const ry = ((h / 2) * yScale) / 100000;
+    const innerRx = (rx * a) / 50000;
+    const innerRy = (ry * a) / 50000;
+    const corners: string[] = [];
+    for (let i = 0; i < points * 2; i++) {
+      const angle = (Math.PI * i) / points - Math.PI / 2;
+      const isOuter = i % 2 === 0;
+      const x = cx + (isOuter ? rx : innerRx) * Math.cos(angle);
+      const y = ry + (isOuter ? ry : innerRy) * Math.sin(angle);
+      corners.push(`${x},${y}`);
+    }
+    return `M${corners.join(" L")} Z`;
+  };
 }
 
 // Handles only the M, L, A and Z commands that preset arrows use.
@@ -436,148 +437,16 @@ presetShapes.set("diagStripe", (w, h, adjustments) => {
   return [`M0,${y2}`, `L${x2},0`, `L${w},0`, `L0,${h}`, "Z"].join(" ");
 });
 
-presetShapes.set("star4", (w, h, adjustments) => {
-  // OOXML default adj=12500 → innerRatio = 12500/50000 = 0.25.
-  const a = adj(adjustments, "adj", 12500) * 2;
-  return starShape(w, h, 4, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star5", (w, h, adjustments) => {
-  // OOXML: adj=19098, hf=105146, vf=110557; scaling factors for non-square bounding box.
-  const aRaw = adjustments?.get("adj") ?? 19098;
-  const a = Math.min(Math.max(aRaw, 0), 50000);
-  const hf = 105146;
-  const vf = 110557;
-  const swd2 = ((w / 2) * hf) / 100000;
-  const shd2 = ((h / 2) * vf) / 100000;
-  const svc = ((h / 2) * vf) / 100000;
-  const iwd2 = (swd2 * a) / 50000;
-  const ihd2 = (shd2 * a) / 50000;
-  const cx = w / 2;
-  const step = (2 * Math.PI) / 5;
-  const halfStep = step / 2;
-  const startAngle = -Math.PI / 2;
-  const parts: string[] = [];
-  for (let i = 0; i < 5; i++) {
-    const outerAngle = startAngle + step * i;
-    const innerAngle = outerAngle + halfStep;
-    const ox = cx + swd2 * Math.cos(outerAngle);
-    const oy = svc + shd2 * Math.sin(outerAngle);
-    const ix = cx + iwd2 * Math.cos(innerAngle);
-    const iy = svc + ihd2 * Math.sin(innerAngle);
-    parts.push(i === 0 ? `M${ox},${oy}` : `L${ox},${oy}`);
-    parts.push(`L${ix},${iy}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
-});
-presetShapes.set("star6", (w, h, adjustments) => {
-  // OOXML: adj=28868, hf=115470; horizontal scaling factor.
-  const aRaw = adjustments?.get("adj") ?? 28868;
-  const a = Math.min(Math.max(aRaw, 0), 50000);
-  const hf = 115470;
-  const swd2 = ((w / 2) * hf) / 100000;
-  const shd2 = h / 2; // no vf for star6.
-  const iwd2 = (swd2 * a) / 50000;
-  const ihd2 = (shd2 * a) / 50000;
-  const cx = w / 2;
-  const cy = h / 2;
-  const step = (2 * Math.PI) / 6;
-  const halfStep = step / 2;
-  const startAngle = -Math.PI / 2;
-  const parts: string[] = [];
-  for (let i = 0; i < 6; i++) {
-    const outerAngle = startAngle + step * i;
-    const innerAngle = outerAngle + halfStep;
-    const ox = cx + swd2 * Math.cos(outerAngle);
-    const oy = cy + shd2 * Math.sin(outerAngle);
-    const ix = cx + iwd2 * Math.cos(innerAngle);
-    const iy = cy + ihd2 * Math.sin(innerAngle);
-    parts.push(i === 0 ? `M${ox},${oy}` : `L${ox},${oy}`);
-    parts.push(`L${ix},${iy}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
-});
-presetShapes.set("star7", (w, h, adjustments) => {
-  // OOXML star7: adj=34601, hf=102572, vf=105210; center shifted to svc.
-  const aRaw = adjustments?.get("adj") ?? 34601;
-  const a = Math.min(Math.max(aRaw, 0), 50000);
-  const swd2 = ((w / 2) * 102572) / 100000;
-  const shd2 = ((h / 2) * 105210) / 100000;
-  const svc = shd2; // = vc * vf/100000 so top vertex at svc - shd2 = 0.
-  const iwd2 = (swd2 * a) / 50000;
-  const ihd2 = (shd2 * a) / 50000;
-  const cx = w / 2;
-  const step = (2 * Math.PI) / 7;
-  const halfStep = step / 2;
-  const startAngle = -Math.PI / 2;
-  const parts: string[] = [];
-  for (let i = 0; i < 7; i++) {
-    const outerAngle = startAngle + step * i;
-    const innerAngle = outerAngle + halfStep;
-    const ox = cx + swd2 * Math.cos(outerAngle);
-    const oy = svc + shd2 * Math.sin(outerAngle);
-    const ix = cx + iwd2 * Math.cos(innerAngle);
-    const iy = svc + ihd2 * Math.sin(innerAngle);
-    parts.push(i === 0 ? `M${ox},${oy}` : `L${ox},${oy}`);
-    parts.push(`L${ix},${iy}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
-});
-presetShapes.set("star8", (w, h, adjustments) => {
-  // OOXML scales the inner radius by adj/50000, and adj() divides by 100000.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 8, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star10", (w, h, adjustments) => {
-  // OOXML: adj=42533, hf=105146; horizontal scaling factor.
-  const aRaw = adjustments?.get("adj") ?? 42533;
-  const a = Math.min(Math.max(aRaw, 0), 50000);
-  const hf = 105146;
-  const swd2 = ((w / 2) * hf) / 100000;
-  const shd2 = h / 2; // no vf for star10.
-  const iwd2 = (swd2 * a) / 50000;
-  const ihd2 = (shd2 * a) / 50000;
-  const cx = w / 2;
-  const cy = h / 2;
-  const step = (2 * Math.PI) / 10;
-  const halfStep = step / 2;
-  const startAngle = -Math.PI / 2;
-  const parts: string[] = [];
-  for (let i = 0; i < 10; i++) {
-    const outerAngle = startAngle + step * i;
-    const innerAngle = outerAngle + halfStep;
-    const ox = cx + swd2 * Math.cos(outerAngle);
-    const oy = cy + shd2 * Math.sin(outerAngle);
-    const ix = cx + iwd2 * Math.cos(innerAngle);
-    const iy = cy + ihd2 * Math.sin(innerAngle);
-    parts.push(i === 0 ? `M${ox},${oy}` : `L${ox},${oy}`);
-    parts.push(`L${ix},${iy}`);
-  }
-  parts.push("Z");
-  return parts.join(" ");
-});
-presetShapes.set("star12", (w, h, adjustments) => {
-  // OOXML default adj=37500 → innerRatio = 0.75.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 12, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star16", (w, h, adjustments) => {
-  // OOXML default adj=37500 → innerRatio = 0.75.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 16, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star24", (w, h, adjustments) => {
-  // OOXML default adj=37500 → innerRatio = 0.75.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 24, Math.min(Math.max(a, 0), 1));
-});
-presetShapes.set("star32", (w, h, adjustments) => {
-  // OOXML default adj=37500 → innerRatio = 0.75.
-  const a = adj(adjustments, "adj", 37500) * 2;
-  return starShape(w, h, 32, Math.min(Math.max(a, 0), 1));
-});
+presetShapes.set("star4", starShape(4, 12500));
+presetShapes.set("star5", starShape(5, 19098, 105146, 110557));
+presetShapes.set("star6", starShape(6, 28868, 115470));
+presetShapes.set("star7", starShape(7, 34601, 102572, 105210));
+presetShapes.set("star8", starShape(8, 37500));
+presetShapes.set("star10", starShape(10, 42533, 105146));
+presetShapes.set("star12", starShape(12, 37500));
+presetShapes.set("star16", starShape(16, 37500));
+presetShapes.set("star24", starShape(24, 37500));
+presetShapes.set("star32", starShape(32, 37500));
 
 // Zero extents draw a 1px horizontal or vertical line so the SVG stays visible.
 presetShapes.set("line", (w, h) => {
