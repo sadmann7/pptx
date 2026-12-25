@@ -2455,53 +2455,29 @@ presetShapes.set("flowChartPunchedTape", (w, h) => {
   // OOXML draws this on a 20×20 path with arcTo operations.
   const sx = w / 20;
   const sy = h / 20;
-  const arcTo = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hR: number,
-    stAng60k: number,
-    swAng60k: number,
-  ) => {
-    const stDeg = stAng60k / 60000;
-    const swDeg = swAng60k / 60000;
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hR * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hR * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hR} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
   const wR = 5 * sx;
   const hR = 2 * sy;
   let x = 0,
     y = 2 * sy;
   const parts = [`M${x},${y}`];
-  let a = arcTo(x, y, wR, hR, 10800000, -10800000);
+  let a = ooArcTo(x, y, wR, hR, 180, -180);
   parts.push(a.svg);
-  x = a.endX;
-  y = a.endY;
-  a = arcTo(x, y, wR, hR, 10800000, 10800000);
+  x = a.x;
+  y = a.y;
+  a = ooArcTo(x, y, wR, hR, 180, 180);
   parts.push(a.svg);
-  x = a.endX;
-  y = a.endY;
+  x = a.x;
+  y = a.y;
   const bx = 20 * sx,
     by = 18 * sy;
   parts.push(`L${bx},${by}`);
   x = bx;
   y = by;
-  a = arcTo(x, y, wR, hR, 0, -10800000);
+  a = ooArcTo(x, y, wR, hR, 0, -180);
   parts.push(a.svg);
-  x = a.endX;
-  y = a.endY;
-  a = arcTo(x, y, wR, hR, 0, 10800000);
+  x = a.x;
+  y = a.y;
+  a = ooArcTo(x, y, wR, hR, 0, 180);
   parts.push(a.svg);
   parts.push("Z");
   return parts.join(" ");
@@ -2582,41 +2558,19 @@ presetShapes.set("flowChartMagneticTape", (w, h) => {
   const vc = hd2;
   const ang1 = Math.atan2(h, w); // OOXML at2 w h = atan2(h, w).
   const ib = vc + hd2 * Math.sin(Math.PI / 4);
-  const arcTo = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hR: number,
-    stDeg: number,
-    swDeg: number,
-  ) => {
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hR * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hR * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hR} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
   let curX = hc;
   let curY = h;
-  const a1 = arcTo(curX, curY, wd2, hd2, 90, 90);
-  curX = a1.endX;
-  curY = a1.endY;
-  const a2 = arcTo(curX, curY, wd2, hd2, 180, 90);
-  curX = a2.endX;
-  curY = a2.endY;
-  const a3 = arcTo(curX, curY, wd2, hd2, 270, 90);
-  curX = a3.endX;
-  curY = a3.endY;
+  const a1 = ooArcTo(curX, curY, wd2, hd2, 90, 90);
+  curX = a1.x;
+  curY = a1.y;
+  const a2 = ooArcTo(curX, curY, wd2, hd2, 180, 90);
+  curX = a2.x;
+  curY = a2.y;
+  const a3 = ooArcTo(curX, curY, wd2, hd2, 270, 90);
+  curX = a3.x;
+  curY = a3.y;
   const ang1Deg = (ang1 * 180) / Math.PI;
-  const a4 = arcTo(curX, curY, wd2, hd2, 0, ang1Deg);
+  const a4 = ooArcTo(curX, curY, wd2, hd2, 0, ang1Deg);
   return [
     `M${hc},${h}`,
     a1.svg,
@@ -3676,33 +3630,10 @@ presetShapes.set("leftBracket", (w, h, adjustments) => {
   const maxAdj = ss > 0 ? (50000 * h) / ss : 0;
   const a = Math.max(0, Math.min(adjustments?.get("adj") ?? 8333, maxAdj));
   const y1 = (ss * a) / 100000;
-  const toDeg = (ooxmlAng: number) => ooxmlAng / 60000;
-  const arcFrom = (
-    x0: number,
-    y0: number,
-    rx: number,
-    ry: number,
-    stAng: number,
-    swAng: number,
-  ) => {
-    const st = (toDeg(stAng) * Math.PI) / 180;
-    const sw = (toDeg(swAng) * Math.PI) / 180;
-    const cx = x0 - rx * Math.cos(st);
-    const cy = y0 - ry * Math.sin(st);
-    const x1 = cx + rx * Math.cos(st + sw);
-    const y1p = cy + ry * Math.sin(st + sw);
-    const large = Math.abs(toDeg(swAng)) > 180 ? 1 : 0;
-    const sweep = swAng >= 0 ? 1 : 0;
-    return {
-      cmd: `A${rx},${ry} 0 ${large},${sweep} ${x1},${y1p}`,
-      x: x1,
-      y: y1p,
-    };
-  };
 
-  const a1 = arcFrom(w, h, w, y1, 5400000, 5400000);
-  const a2 = arcFrom(0, y1, w, y1, 10800000, 5400000);
-  return [`M${w},${h}`, a1.cmd, `L0,${y1}`, a2.cmd].join(" ");
+  const a1 = ooArcTo(w, h, w, y1, 90, 90);
+  const a2 = ooArcTo(0, y1, w, y1, 180, 90);
+  return [`M${w},${h}`, a1.svg, `L0,${y1}`, a2.svg].join(" ");
 });
 
 presetShapes.set("rightBracket", (w, h, adjustments) => {
@@ -3711,33 +3642,10 @@ presetShapes.set("rightBracket", (w, h, adjustments) => {
   const a = Math.max(0, Math.min(adjustments?.get("adj") ?? 8333, maxAdj));
   const y1 = (ss * a) / 100000;
   const y2 = h - y1;
-  const toDeg = (ooxmlAng: number) => ooxmlAng / 60000;
-  const arcFrom = (
-    x0: number,
-    y0: number,
-    rx: number,
-    ry: number,
-    stAng: number,
-    swAng: number,
-  ) => {
-    const st = (toDeg(stAng) * Math.PI) / 180;
-    const sw = (toDeg(swAng) * Math.PI) / 180;
-    const cx = x0 - rx * Math.cos(st);
-    const cy = y0 - ry * Math.sin(st);
-    const x1 = cx + rx * Math.cos(st + sw);
-    const y1p = cy + ry * Math.sin(st + sw);
-    const large = Math.abs(toDeg(swAng)) > 180 ? 1 : 0;
-    const sweep = swAng >= 0 ? 1 : 0;
-    return {
-      cmd: `A${rx},${ry} 0 ${large},${sweep} ${x1},${y1p}`,
-      x: x1,
-      y: y1p,
-    };
-  };
 
-  const a1 = arcFrom(0, 0, w, y1, 16200000, 5400000);
-  const a2 = arcFrom(w, y2, w, y1, 0, 5400000);
-  return [`M0,0`, a1.cmd, `L${w},${y2}`, a2.cmd].join(" ");
+  const a1 = ooArcTo(0, 0, w, y1, 270, 90);
+  const a2 = ooArcTo(w, y2, w, y1, 0, 90);
+  return [`M0,0`, a1.svg, `L${w},${y2}`, a2.svg].join(" ");
 });
 
 presetShapes.set("leftBrace", (w, h, adjustments) => {
@@ -3753,46 +3661,23 @@ presetShapes.set("leftBrace", (w, h, adjustments) => {
   const y4 = y3 + y1;
   const wd2 = w / 2;
   const hc = w / 2;
-  const toDeg = (ooxmlAng: number) => ooxmlAng / 60000;
-  const arcFrom = (
-    x0: number,
-    y0: number,
-    rx: number,
-    ry: number,
-    stAng: number,
-    swAng: number,
-  ) => {
-    const st = (toDeg(stAng) * Math.PI) / 180;
-    const sw = (toDeg(swAng) * Math.PI) / 180;
-    const cx = x0 - rx * Math.cos(st);
-    const cy = y0 - ry * Math.sin(st);
-    const x1 = cx + rx * Math.cos(st + sw);
-    const y1p = cy + ry * Math.sin(st + sw);
-    const large = Math.abs(toDeg(swAng)) > 180 ? 1 : 0;
-    const sweep = swAng >= 0 ? 1 : 0;
-    return {
-      cmd: `A${rx},${ry} 0 ${large},${sweep} ${x1},${y1p}`,
-      x: x1,
-      y: y1p,
-    };
-  };
 
   let x = w;
   let y = h;
-  const aTop = arcFrom(x, y, wd2, y1, 5400000, 5400000);
+  const aTop = ooArcTo(x, y, wd2, y1, 90, 90);
   x = aTop.x;
   y = aTop.y;
-  const aMid1 = arcFrom(hc, y4, wd2, y1, 0, -5400000);
-  const aMid2 = arcFrom(aMid1.x, aMid1.y, wd2, y1, 5400000, -5400000);
-  const aBot = arcFrom(hc, y1, wd2, y1, 10800000, 5400000);
+  const aMid1 = ooArcTo(hc, y4, wd2, y1, 0, -90);
+  const aMid2 = ooArcTo(aMid1.x, aMid1.y, wd2, y1, 90, -90);
+  const aBot = ooArcTo(hc, y1, wd2, y1, 180, 90);
   return [
     `M${w},${h}`,
-    aTop.cmd,
+    aTop.svg,
     `L${hc},${y4}`,
-    aMid1.cmd,
-    aMid2.cmd,
+    aMid1.svg,
+    aMid2.svg,
     `L${hc},${y1}`,
-    aBot.cmd,
+    aBot.svg,
   ].join(" ");
 });
 
@@ -3810,42 +3695,19 @@ presetShapes.set("rightBrace", (w, h, adjustments) => {
   const y4 = h - y1;
   const wd2 = w / 2;
   const hc = w / 2;
-  const toDeg = (ooxmlAng: number) => ooxmlAng / 60000;
-  const arcFrom = (
-    x0: number,
-    y0: number,
-    rx: number,
-    ry: number,
-    stAng: number,
-    swAng: number,
-  ) => {
-    const st = (toDeg(stAng) * Math.PI) / 180;
-    const sw = (toDeg(swAng) * Math.PI) / 180;
-    const cx = x0 - rx * Math.cos(st);
-    const cy = y0 - ry * Math.sin(st);
-    const x1 = cx + rx * Math.cos(st + sw);
-    const y1p = cy + ry * Math.sin(st + sw);
-    const large = Math.abs(toDeg(swAng)) > 180 ? 1 : 0;
-    const sweep = swAng >= 0 ? 1 : 0;
-    return {
-      cmd: `A${rx},${ry} 0 ${large},${sweep} ${x1},${y1p}`,
-      x: x1,
-      y: y1p,
-    };
-  };
 
-  const aTop = arcFrom(0, 0, wd2, y1, 16200000, 5400000);
-  const aMid1 = arcFrom(hc, y2, wd2, y1, 10800000, -5400000);
-  const aMid2 = arcFrom(aMid1.x, aMid1.y, wd2, y1, 16200000, -5400000);
-  const aBot = arcFrom(hc, y4, wd2, y1, 0, 5400000);
+  const aTop = ooArcTo(0, 0, wd2, y1, 270, 90);
+  const aMid1 = ooArcTo(hc, y2, wd2, y1, 180, -90);
+  const aMid2 = ooArcTo(aMid1.x, aMid1.y, wd2, y1, 270, -90);
+  const aBot = ooArcTo(hc, y4, wd2, y1, 0, 90);
   return [
     `M0,0`,
-    aTop.cmd,
+    aTop.svg,
     `L${hc},${y2}`,
-    aMid1.cmd,
-    aMid2.cmd,
+    aMid1.svg,
+    aMid2.svg,
     `L${hc},${y4}`,
-    aBot.cmd,
+    aBot.svg,
   ].join(" ");
 });
 
@@ -4644,48 +4506,25 @@ multiPathPresets.set("actionButtonHelp", (w, h) => {
   const g36 = g11 + g19;
   const g37 = g11 + g20;
 
-  const arcSeg = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hR: number,
-    stDeg: number,
-    swDeg: number,
-  ) => {
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hR * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hR * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hR} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
-
   // Follows the OOXML arcTo sequence exactly, starting at (g33, g27).
   let cx = g33,
     cy = g27;
 
-  const a1 = arcSeg(cx, cy, g16, g16, 180, 180);
-  cx = a1.endX;
-  cy = a1.endY;
+  const a1 = ooArcTo(cx, cy, g16, g16, 180, 180);
+  cx = a1.x;
+  cy = a1.y;
 
-  const a2 = arcSeg(cx, cy, g14, g15, 0, 90);
-  cx = a2.endX;
-  cy = a2.endY;
+  const a2 = ooArcTo(cx, cy, g14, g15, 0, 90);
+  cx = a2.x;
+  cy = a2.y;
 
-  const a3 = arcSeg(cx, cy, g41, g42, 270, -90);
+  const a3 = ooArcTo(cx, cy, g41, g42, 270, -90);
 
-  const a4 = arcSeg(g36, g29, g14, g15, 180, 90);
+  const a4 = ooArcTo(g36, g29, g14, g15, 180, 90);
 
-  const a5 = arcSeg(a4.endX, a4.endY, g41, g42, 90, -90);
+  const a5 = ooArcTo(a4.x, a4.y, g41, g42, 90, -90);
 
-  const a6 = arcSeg(a5.endX, a5.endY, g14, g14, 0, -180);
+  const a6 = ooArcTo(a5.x, a5.y, g14, g14, 0, -180);
 
   const dot = `M${hc},${g31} A${g42},${g42} 0 1,1 ${hc},${g31 + g42 * 2} A${g42},${g42} 0 1,1 ${hc},${g31} Z`;
 
@@ -4904,36 +4743,13 @@ multiPathPresets.set("leftRightRibbon", (w, h, adjustments) => {
   const y1 = ly1 + hR;
   const y2 = ry2 - hR;
 
-  const arcTo = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hRad: number,
-    stDeg: number,
-    swDeg: number,
-  ) => {
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hRad * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hRad * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hRad} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
-
   const cx1 = hc,
     cy1 = ly1;
-  const arc1a = arcTo(cx1, cy1, wd32, hR, 270, 180);
-  const arc1b = arcTo(arc1a.endX, arc1a.endY, wd32, hR, 270, -180);
+  const arc1a = ooArcTo(cx1, cy1, wd32, hR, 270, 180);
+  const arc1b = ooArcTo(arc1a.x, arc1a.y, wd32, hR, 270, -180);
   const cx1c = hc,
     cy1c = ry4;
-  const arc1c = arcTo(cx1c, cy1c, wd32, hR, 90, 90);
+  const arc1c = ooArcTo(cx1c, cy1c, wd32, hR, 90, 90);
 
   const body = [
     `M0,${ly2}`,
@@ -4955,8 +4771,8 @@ multiPathPresets.set("leftRightRibbon", (w, h, adjustments) => {
     "Z",
   ].join(" ");
 
-  const arc2a = arcTo(x3, y1, wd32, hR, 0, 90);
-  const arc2b = arcTo(arc2a.endX, arc2a.endY, wd32, hR, 270, -180);
+  const arc2a = ooArcTo(x3, y1, wd32, hR, 0, 90);
+  const arc2b = ooArcTo(arc2a.x, arc2a.y, wd32, hR, 270, -180);
 
   const shadow = [
     `M${x3},${y1}`,
@@ -5290,37 +5106,15 @@ multiPathPresets.set("can", (w, h, adjustments) => {
   const y1 = (ss * a) / 200000;
   const y3 = h - y1;
   const wd2 = w / 2;
-  const arcSeg = (
-    curX: number,
-    curY: number,
-    wR: number,
-    hR: number,
-    stDeg: number,
-    swDeg: number,
-  ) => {
-    const stRad = (stDeg * Math.PI) / 180;
-    const endRad = ((stDeg + swDeg) * Math.PI) / 180;
-    const cx = curX - wR * Math.cos(stRad);
-    const cy = curY - hR * Math.sin(stRad);
-    const endX = cx + wR * Math.cos(endRad);
-    const endY = cy + hR * Math.sin(endRad);
-    const largeArc = Math.abs(swDeg) > 180 ? 1 : 0;
-    const sweep = swDeg > 0 ? 1 : 0;
-    return {
-      endX,
-      endY,
-      svg: `A${wR},${hR} 0 ${largeArc},${sweep} ${endX},${endY}`,
-    };
-  };
-  const a1 = arcSeg(0, y1, wd2, y1, 180, -180);
-  const a2 = arcSeg(w, y3, wd2, y1, 0, 180);
+  const a1 = ooArcTo(0, y1, wd2, y1, 180, -180);
+  const a2 = ooArcTo(w, y3, wd2, y1, 0, 180);
   const body = `M0,${y1} ${a1.svg} L${w},${y3} ${a2.svg} Z`;
-  const a3 = arcSeg(0, y1, wd2, y1, 180, 180);
-  const a4 = arcSeg(a3.endX, a3.endY, wd2, y1, 0, 180);
+  const a3 = ooArcTo(0, y1, wd2, y1, 180, 180);
+  const a4 = ooArcTo(a3.x, a3.y, wd2, y1, 0, 180);
   const topFace = `M0,${y1} ${a3.svg} ${a4.svg} Z`;
-  const a5 = arcSeg(w, y1, wd2, y1, 0, 180);
-  const a6 = arcSeg(a5.endX, a5.endY, wd2, y1, 180, 180);
-  const a7 = arcSeg(w, y3, wd2, y1, 0, 180);
+  const a5 = ooArcTo(w, y1, wd2, y1, 0, 180);
+  const a6 = ooArcTo(a5.x, a5.y, wd2, y1, 180, 180);
+  const a7 = ooArcTo(w, y3, wd2, y1, 0, 180);
   const outline = `M${w},${y1} ${a5.svg} ${a6.svg} L${w},${y3} ${a7.svg} L0,${y1}`;
   return [
     { d: body, fill: "norm", stroke: false },
@@ -5575,7 +5369,7 @@ function ooArcTo(
   const ey = cy + hR * Math.sin(endRad);
   const absSweep = Math.abs(swAngDeg);
   const largeArc = absSweep > 180 ? 1 : 0;
-  const sweepFlag = swAngDeg >= 0 ? 1 : 0;
+  const sweepFlag = swAngDeg > 0 ? 1 : 0;
   return {
     svg: `A${wR},${hR} 0 ${largeArc},${sweepFlag} ${ex},${ey}`,
     x: ex,
