@@ -145,6 +145,63 @@ describe("picture geometry clipping", () => {
       3,
     );
   });
+
+  it.each([
+    ["ellipse", `<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`],
+    ["can", `<a:prstGeom prst="can"><a:avLst/></a:prstGeom>`],
+  ])("keeps grayscale on a picture cropped to %s", async (_, geometry) => {
+    const element = await renderPicture(
+      pic(
+        `<a:blip r:embed="rId9"><a:grayscl/></a:blip><a:stretch><a:fillRect/></a:stretch>`,
+        geometry,
+      ),
+    );
+    const svg = element.querySelector("svg") as SVGSVGElement;
+    expect(svg.style.filter).toBe("grayscale(1)");
+  });
+});
+
+describe("picture cropped to a preset shape", () => {
+  function clipPathsOf(element: HTMLElement): string[] {
+    return [...element.querySelectorAll("svg defs clipPath path")].map(
+      (path) => path.getAttribute("d") ?? "",
+    );
+  }
+
+  it.each(["can", "smileyFace", "ribbon"])(
+    "clips a %s picture to the shape instead of a rectangle",
+    async (preset) => {
+      const element = await renderPicture(
+        pic(
+          SIMPLE_BLIP,
+          `<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>`,
+        ),
+      );
+      const paths = clipPathsOf(element);
+      expect(paths.length).toBeGreaterThan(0);
+      for (const d of paths) {
+        expect(d).toBeTruthy();
+        expect(d).not.toBe("M0,0 L96,0 L96,96 L0,96 Z");
+      }
+    },
+  );
+
+  it("uses the corner size a rounded rectangle sets", async () => {
+    const rounded = (avLst: string) =>
+      renderPicture(
+        pic(
+          SIMPLE_BLIP,
+          `<a:prstGeom prst="roundRect"><a:avLst>${avLst}</a:avLst></a:prstGeom>`,
+        ),
+      );
+    const [byDefault] = clipPathsOf(await rounded(""));
+    const [custom] = clipPathsOf(
+      await rounded(`<a:gd name="adj" fmla="val 50000"/>`),
+    );
+    // The default corner is 16.667% of the shorter side, and 50% makes it 48px.
+    expect(byDefault).toContain("A16.0003");
+    expect(custom).toContain("A48,48");
+  });
 });
 
 describe("picture transforms and effects", () => {
