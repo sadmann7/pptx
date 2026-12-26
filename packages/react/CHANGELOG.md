@@ -1,5 +1,73 @@
 # @diceui/pptx
 
+## 0.7.0
+
+### Minor Changes
+
+- 9ad91de: Shapes can be grouped and ungrouped, and a shape inside a group can be selected and edited. Ctrl/Cmd+G groups the selection and Ctrl/Cmd+Shift+G takes a group apart. Clicking a selected group again, or pressing Enter, selects a shape inside it, double-clicking edits its text, and Escape goes back to the group. `useSelection` adds `group`, `ungroup`, `canGroup`, and `canUngroup`.
+
+  The core adds the `groupNodes` and `ungroupNode` operations with `canGroupNodes` and `canUngroupNode`, plus `findSlideNode` and `getGroupChildren` for reaching shapes inside groups. Every shape edit takes a grouped shape's id, with positions in slide pixels. Grouped shapes render with `data-pptx-child-id`.
+
+  Shapes turned inside a group that is flipped on one axis now turn the right way.
+
+  Grouping animated shapes or taking an animated group apart removes their animations, as in PowerPoint, and so does deleting an animated shape. They used to stay behind for shapes that were gone, which PowerPoint offers to repair. Slides that use one shape id twice get unique ids as they load.
+
+- 04c14e3: Text can be linked and highlighted. `setTextStyle` takes `link` (an `https:`, `http:` or `mailto:` address) and `highlight` (a hex color), with `null` removing them, and `textStyle` reports them. A link that gets a new address loses its old tooltip, and an address its text no longer links to is left out of the saved file when nothing else on the slide uses it.
+
+  A new `setTextBoxStyle` operation sets a shape's `verticalAlign` (`"top"`, `"middle"`, or `"bottom"`) and `autofit` (`"none"`, `"shrink"`, or `"resize"`). `useSelection` adds `textBoxStyle` and `setTextBoxStyle`, and the core adds `getTextBoxStyle`. Shapes set to shrink or resize are now fitted again when an edit changes how much room their text takes, as in PowerPoint, so a text box grows with its text instead of squeezing it.
+
+  Text now takes its vertical alignment, insets and autofit from the master where the layout leaves them out.
+
+  Editing text whose line spacing is an exact height keeps its line breaks.
+
+- d9494db: `useSelection` adds `isMultiSelect` and `setMultiSelect`, so people can select several shapes by touch or pen. While it's on, a tap adds or removes a shape, dragging a selected shape moves them all, a drag from anywhere else draws a selection box, and two fingers scroll the slide. Escape, a slide change, or `setMultiSelect(false)` ends it and clears the selection.
+
+  Opening another deck now clears the selection, where shapes with the same ids used to stay selected in the new deck.
+
+- b831f20: Lists, indent levels, and paragraph spacing can be edited. `setParagraphStyle` takes `list` (`"bullet"`, `"number"`, or `"none"`), `level`, `lineSpacing`, `spaceBefore`, and `spaceAfter`, with `null` going back to what the layout sets, and `textStyle` reports them. `useSelection` adds `changeIndent`, and the core adds `getParagraphStyles`.
+
+  While editing text, Tab and Shift+Tab change the indent level (they still move between table cells), Ctrl/Cmd+Shift+8 and 7 toggle bullets and numbers, Enter in an empty item leaves the list, and Backspace at the start of an item removes its marker. Enter now starts a new paragraph, where it used to add a line break. Shift+Enter adds the line break.
+
+  Nested numbers restart under each parent, right-to-left lists keep their markers on the right, and titles show bullets set on their own paragraphs.
+
+  Text with no alignment of its own no longer takes the page's, so thumbnails inside a button stop centering it.
+
+  Line spacing set as a percentage now builds on each font's own line height, as in PowerPoint. Lines used to sit too close together, so text in decks that set it takes more room, and text that runs past an autofit box shows instead of being cut off. Lines follow a font that loads after the slide does, and a line that mixes fonts is as tall as its tallest one.
+
+  Wrapped text in a box that resizes to fit, with no spacing of its own, also uses the font's own line height. It used a fixed 1.1 times the font size, so its lines sit further apart with most fonts.
+
+  A line break typed inside a paragraph is saved as `a:br`, where it used to collapse into a space.
+
+### Patch Changes
+
+- 69391ec: Typing on a slide does less work per keystroke. It no longer measures the page for debug logging that was always off.
+- 7f8ce90: A deck on screen keeps its own fonts while another one loads. `loadEmbeddedFonts` takes `autoRegister: false`, which holds the decoded fonts back until the handle's `register()` is called.
+- 84a9f55: Deleting a slide removes the links that pointed to it, and undo brings them back. A link to a slide that isn't in the deck does nothing, where it used to open another slide. A row inserted below merged table cells gets valid merge data, and merged cells keep their fill and borders when their first row or column is deleted.
+- d4a451c: Charts, SmartArt and embedded objects, such as an Excel sheet, can be cut, copied and pasted, on the same slide, on another slide or in another deck. Cutting them used to remove them with nothing to paste. The paste has its own data, so changing or deleting the original leaves it alone. Cut now leaves in place what still can't be copied, such as video and shapes that link to another slide, where it used to delete them. `NodeClipboard` has a new optional `parts` field that holds the data.
+- 7c951b3: Pasting now moves focus to the slide, so Delete, the arrow keys and other shortcuts act on what was pasted. After pasting with a thumbnail focused, an editor that deletes slides from their thumbnails used to delete the whole slide.
+- 9b90a72: Pasting an object more than once on another slide shifts each copy, `useSelection().textStyle` is `null` for SmartArt and groups, a zoomed slide scrolls and zooms with the pointer over a shape, and a picture that finishes loading after its slide is disposed is freed.
+- c50ad84: `Presentation.Slide` shows the new deck when one loads over another with the same shape ids and sizes, such as a revised copy. It used to keep the first deck's slide on screen, and its pictures wherever the file names matched.
+- 228e67b: `load()` keeps the current deck, its edit history and `isDirty()` until the new file has parsed, and a failed load leaves them as they were with `status` back at `"ready"` and the failure in `error`. `save()` waits for queued edits and marks as saved only the history it wrote, so an edit or undo that lands during an export stays unsaved. An edit or redo still running when another deck opens, or when the store resets, rejects with an `"AbortError"` instead of landing in the new deck's history.
+- bb3e0e4: A swipe across an editable slide scrolls it instead of moving the shape under the finger. Tap a shape to select it, then drag it to move it. Mouse and pen work as before.
+- d2809f7: Undo and redo now keep keyboard focus on the slide they show, when a thumbnail or the slide had it. After undoing a slide deletion, focus used to stay on a neighboring thumbnail, so an editor that deletes slides from their thumbnails could delete the wrong slide.
+- 46ad01a: `useSlide()` updates when the active slide moves or the slide count changes, thumbnails keep resizing in Strict Mode, and a ref on an element passed to `render` is kept in React 18.
+- Updated dependencies [01173b5]
+- Updated dependencies [7f8ce90]
+- Updated dependencies [9ad91de]
+- Updated dependencies [91b2fb3]
+- Updated dependencies [1723337]
+- Updated dependencies [b7fef94]
+- Updated dependencies [04c14e3]
+- Updated dependencies [84a9f55]
+- Updated dependencies [300f35f]
+- Updated dependencies [3bb2bd2]
+- Updated dependencies [b831f20]
+- Updated dependencies [d4a451c]
+- Updated dependencies [9b90a72]
+- Updated dependencies [18035b2]
+- Updated dependencies [c690c86]
+  - @diceui/pptx-core@0.6.0
+
 ## 0.6.0
 
 ### Minor Changes
