@@ -13,6 +13,7 @@ import {
   buildDataTableElement,
   parseDataTable,
 } from "../../../renderer/chart/data-table";
+import { applyNiceAxisRange } from "../../../renderer/chart/post-process";
 import type { SeriesData } from "../../../renderer/chart/type";
 import type { RenderContext } from "../../../renderer/context";
 import { renderSlide } from "../../../renderer/slide";
@@ -276,6 +277,37 @@ ${seriesXml(0, "S", ["A", "B"], [1, 2])}
     expect(option.xAxis.type).toBe("value");
   });
 
+  it.each([
+    ["col", "outEnd", "top"],
+    ["col", "inEnd", "insideTop"],
+    ["col", "inBase", "insideBottom"],
+    ["bar", "outEnd", "right"],
+    ["bar", "inEnd", "insideRight"],
+    ["bar", "inBase", "insideLeft"],
+    ["bar", "ctr", "inside"],
+  ])(
+    "puts %s chart labels at %s on the bar's own axis",
+    (dir, pos, expected) => {
+      const xml = chartSpaceXml(`<c:plotArea>
+<c:barChart><c:barDir val="${dir}"/><c:grouping val="clustered"/>
+${seriesXml(0, "S", ["A", "B"], [1, 2], `<c:dLbls><c:dLblPos val="${pos}"/><c:showVal val="1"/></c:dLbls>`)}
+</c:barChart>
+</c:plotArea>`);
+      const { option } = parseOption(xml) as AnyRecord;
+      expect(option.series[0].label.position).toBe(expected);
+    },
+  );
+
+  it("defaults horizontal bar labels to the end of the bar", () => {
+    const xml = chartSpaceXml(`<c:plotArea>
+<c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/>
+${seriesXml(0, "S", ["A", "B"], [1, 2], `<c:dLbls><c:showVal val="1"/></c:dLbls>`)}
+</c:barChart>
+</c:plotArea>`);
+    const { option } = parseOption(xml) as AnyRecord;
+    expect(option.series[0].label.position).toBe("right");
+  });
+
   it("clusters horizontal bars upward, first series at the bottom, legend to match", () => {
     const xml = chartSpaceXml(`<c:plotArea>
 <c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/>
@@ -335,6 +367,61 @@ ${seriesXml(1, "Second", ["A"], [2])}
       First: OFFICE_ACCENTS[0],
       Second: OFFICE_ACCENTS[1],
     });
+  });
+});
+
+describe("parseChartXml: manual plot area layout", () => {
+  function valueAxis(layout: string): { interval: number; max: number } {
+    const xml = chartSpaceXml(`<c:plotArea>
+${layout}
+<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
+${seriesXml(0, "S", ["A", "B", "C"], [12, 47, 95])}
+<c:axId val="111111111"/><c:axId val="222222222"/>
+</c:barChart>
+${axesXml()}
+</c:plotArea>`);
+    const { option } = parseChartXml(parseXml(xml), ctx, undefined, {
+      w: 640,
+      h: 400,
+    }) as AnyRecord;
+    return option.yAxis;
+  }
+
+  it("fits value axis ticks to a plot area sized by hand", () => {
+    const automatic = valueAxis("<c:layout/>");
+    const short = valueAxis(
+      `<c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.1"/><c:w val="0.8"/><c:h val="0.2"/></c:manualLayout></c:layout>`,
+    );
+    expect(automatic).toMatchObject({ interval: 10, max: 100 });
+    // An 80px tall plot area has room for three labels, so two intervals.
+    expect(short).toMatchObject({ interval: 50, max: 100 });
+  });
+
+  it("keeps the value axis of a small chart laid out automatically", () => {
+    const option = {
+      grid: { top: 60, bottom: 60 },
+      xAxis: { type: "category", data: ["A", "B", "C"] },
+      yAxis: { type: "value" },
+      series: [{ type: "bar", data: [12, 47, 95] }],
+    };
+    applyNiceAxisRange(option as AnyRecord, { w: 320, h: 200 });
+    expect(option.yAxis).toMatchObject({ interval: 50, max: 150 });
+  });
+
+  it("fits value axis ticks to a narrow horizontal bar chart", () => {
+    const xml = chartSpaceXml(`<c:plotArea>
+<c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.1"/><c:w val="0.15"/><c:h val="0.8"/></c:manualLayout></c:layout>
+<c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/>
+${seriesXml(0, "S", ["A", "B", "C"], [12, 47, 95])}
+<c:axId val="111111111"/><c:axId val="222222222"/>
+</c:barChart>
+${axesXml()}
+</c:plotArea>`);
+    const { option } = parseChartXml(parseXml(xml), ctx, undefined, {
+      w: 640,
+      h: 400,
+    }) as AnyRecord;
+    expect(option.xAxis).toMatchObject({ interval: 50, max: 100 });
   });
 });
 
