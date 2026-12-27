@@ -73,6 +73,13 @@ function resolveSchemeColor(schemeName: string, ctx: RenderContext): string {
   return fallback || "000000";
 }
 
+export const faceShades = {
+  darken: "rgba(0,0,0,0.3)",
+  darkenLess: "rgba(0,0,0,0.15)",
+  lighten: "rgba(255,255,255,0.3)",
+  lightenLess: "rgba(255,255,255,0.15)",
+};
+
 export function resolveColor(
   colorNode: SafeXmlNode,
   ctx: RenderContext,

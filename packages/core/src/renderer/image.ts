@@ -1,5 +1,9 @@
 ﻿import { renderCustomGeometry } from "../geometry/custom";
-import { getPresetShapePath } from "../geometry/preset";
+import {
+  getMultiPathPreset,
+  getPresetShapePath,
+  type PresetSubPath,
+} from "../geometry/preset";
 import { parseEmfContent } from "../media/emf";
 import { renderPdfToImage } from "../media/pdf";
 import {
@@ -9,6 +13,7 @@ import {
   resolveMediaPath,
 } from "../media/resolve";
 import { PictureNodeData } from "../model/nodes/picture";
+import { parseAdjustments } from "../model/nodes/shape";
 import { isExternalTargetMode, RelEntry } from "../ooxml/rel";
 import { emuToPx } from "../ooxml/unit";
 import { SafeXmlNode } from "../ooxml/xml";
@@ -16,7 +21,12 @@ import { hexToRgb } from "../utils/color";
 import { isAllowedExternalMediaUrl, isAllowedExternalUrl } from "../utils/url";
 import { RenderContext } from "./context";
 import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
-import { resolveColor, resolveFill, resolveLineStyle } from "./style";
+import {
+  faceShades,
+  resolveColor,
+  resolveFill,
+  resolveLineStyle,
+} from "./style";
 
 function isUnsupportedFormat(path: string): boolean {
   const ext = path.split(".").pop()?.toLowerCase() || "";
@@ -57,16 +67,16 @@ export function renderImage(
   wrapper.style.width = `${node.size.w}px`;
   wrapper.style.height = `${node.size.h}px`;
   wrapper.style.overflow = "hidden";
-  const geometryClipPath = getPictureGeometryClipPath(node);
+  const geometryPaths = getPictureGeometryPaths(node);
 
   const transforms: string[] = [];
   if (node.rotation !== 0) {
     transforms.push(`rotate(${node.rotation}deg)`);
   }
-  if (node.flipH && !geometryClipPath) {
+  if (node.flipH && !geometryPaths) {
     transforms.push("scaleX(-1)");
   }
-  if (node.flipV && !geometryClipPath) {
+  if (node.flipV && !geometryPaths) {
     transforms.push("scaleY(-1)");
   }
   if (transforms.length > 0) {
@@ -219,12 +229,26 @@ function renderImageUrl(
     .child("stretch")
     .child("fillRect");
   const fillRectBox = fillRect.exists() ? getFillRectBox(fillRect) : undefined;
-  const geometryClipPath = getPictureGeometryClipPath(node);
-  if (geometryClipPath) {
-    renderClippedSvgImage(node, wrapper, url, geometryClipPath, fillRectBox);
+  const geometryPaths = getPictureGeometryPaths(node);
+  if (geometryPaths) {
+    const { svg, image } = renderClippedSvgImage(
+      node,
+      wrapper,
+      url,
+      geometryPaths,
+      fillRectBox,
+    );
     if (blipOpacity < 1) {
       wrapper.style.opacity = `${Number(blipOpacity.toFixed(4))}`;
     }
+    applyBlipEffects(blip, ctx, img, wrapper);
+    svg.style.filter = img.style.filter;
+    // The pixel effects redraw `img` and swap its source once it loads.
+    img.addEventListener("load", () => {
+      if (image.getAttribute("href") !== img.src) {
+        image.setAttribute("href", img.src);
+      }
+    });
     return;
   }
 
@@ -254,6 +278,17 @@ function renderImageUrl(
     wrapper.style.opacity = `${Number(blipOpacity.toFixed(4))}`;
   }
 
+  applyBlipEffects(blip, ctx, img, wrapper);
+
+  wrapper.appendChild(img);
+}
+
+function applyBlipEffects(
+  blip: SafeXmlNode,
+  ctx: RenderContext,
+  img: HTMLImageElement,
+  wrapper: HTMLElement,
+): void {
   const grayscl = blip.child("grayscl");
   if (grayscl.exists()) {
     appendCssFilter(img, "grayscale(1)");
@@ -273,8 +308,6 @@ function renderImageUrl(
   if (biLevel.exists()) {
     applyBiLevelEffect(biLevel, img);
   }
-
-  wrapper.appendChild(img);
 }
 
 function pctAttr(node: SafeXmlNode, name: string): number {
@@ -313,7 +346,11 @@ function applyImageFillRect(
   img.style.height = `${fillRect.height}%`;
 }
 
-function getPictureGeometryClipPath(node: PictureNodeData): string | undefined {
+type GeometryPath = Pick<PresetSubPath, "d" | "fill">;
+
+function getPictureGeometryPaths(
+  node: PictureNodeData,
+): GeometryPath[] | undefined {
   const sourceCustomGeometry = node.source.child("spPr").child("custGeom");
   const customGeometry =
     node.customGeometry ??
@@ -330,14 +367,20 @@ function getPictureGeometryClipPath(node: PictureNodeData): string | undefined {
       node.size.h,
       sourceExtentEmu,
     );
-    return d || undefined;
+    return d ? [{ d, fill: "norm" }] : undefined;
   }
 
-  const sourcePreset = node.source.child("spPr").child("prstGeom").attr("prst");
-  const preset = node.presetGeometry ?? sourcePreset;
+  const prstGeom = node.source.child("spPr").child("prstGeom");
+  const preset = node.presetGeometry ?? prstGeom.attr("prst");
   if (!preset || preset === "rect") return undefined;
-  const d = getPresetShapePath(preset, node.size.w, node.size.h);
-  return d || undefined;
+  const adjustments = parseAdjustments(prstGeom.child("avLst"));
+  const { w, h } = node.size;
+  const filledPaths = getMultiPathPreset(preset, w, h, adjustments)?.filter(
+    (subPath) => subPath.fill !== "none",
+  );
+  if (filledPaths?.length) return filledPaths;
+  const d = getPresetShapePath(preset, w, h, adjustments);
+  return d ? [{ d, fill: "norm" }] : undefined;
 }
 
 function getClipTransform(node: PictureNodeData): string | undefined {
@@ -352,9 +395,9 @@ function renderClippedSvgImage(
   node: PictureNodeData,
   wrapper: HTMLElement,
   url: string,
-  clipPathD: string,
+  geometryPaths: GeometryPath[],
   fillRectBox?: FillRectBox,
-): void {
+): { svg: SVGSVGElement; image: SVGImageElement } {
   const svgNs = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNs, "svg");
   svg.setAttribute("viewBox", `0 0 ${node.size.w} ${node.size.h}`);
@@ -368,13 +411,15 @@ function renderClippedSvgImage(
   const clipPath = document.createElementNS(svgNs, "clipPath");
   clipPath.setAttribute("id", clipId);
   clipPath.setAttribute("clipPathUnits", "userSpaceOnUse");
-  const path = document.createElementNS(svgNs, "path");
-  path.setAttribute("d", clipPathD);
   const clipTransform = getClipTransform(node);
   if (clipTransform) {
-    path.setAttribute("transform", clipTransform);
+    clipPath.setAttribute("transform", clipTransform);
   }
-  clipPath.appendChild(path);
+  for (const { d } of geometryPaths) {
+    const path = document.createElementNS(svgNs, "path");
+    path.setAttribute("d", d);
+    clipPath.appendChild(path);
+  }
   defs.appendChild(clipPath);
   svg.appendChild(defs);
 
@@ -413,6 +458,18 @@ function renderClippedSvgImage(
   wrapper.appendChild(svg);
   svg.appendChild(clippedImageGroup);
   clippedImageGroup.appendChild(image);
+  for (const { d, fill } of geometryPaths) {
+    if (fill === "norm" || fill === "none") continue;
+    const face = document.createElementNS(svgNs, "path");
+    face.setAttribute("d", d);
+    face.setAttribute("fill", faceShades[fill]);
+    face.setAttribute("fill-rule", "evenodd");
+    if (clipTransform) {
+      face.setAttribute("transform", clipTransform);
+    }
+    clippedImageGroup.appendChild(face);
+  }
+  return { svg, image };
 }
 
 function applyPictureShapeProperties(
@@ -696,7 +753,7 @@ function applyPictureHyperlink(
   });
 }
 
-function resolveBlipOpacity(blip: SafeXmlNode): number {
+export function resolveBlipOpacity(blip: SafeXmlNode): number {
   let alpha = 1;
 
   const alphaModFix = blip.child("alphaModFix");

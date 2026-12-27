@@ -10,6 +10,7 @@
  * - tables-groups.pptx  unequal tblGrid widths; nested groups with chOff/chExt
  * - table-borders.pptx  styleless table grid; per-cell tcPr borders that disagree
  * - pictures.pptx       one embedded PNG picture (media blob URL lifecycle)
+ * - picture-fills.pptx  a duotone picture cropped to an ellipse; tiled picture fills
  * - text-box.pptx      a link, highlighted text, and each autofit mode
  * - lists.pptx          bullets from a list style, nested numbers, right-to-left bullets
  * - graphic-frames.pptx  a chart, SmartArt and an embedded sheet, SmartArt on slide two
@@ -86,6 +87,12 @@ function chartGraphicFrame(id: number, relId: string): string {
 
 const PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+// 8 by 4 pixels, red on the left half and blue on the right.
+const TILE_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAFUlEQVR42mO4Y6QPR2rdl+CIgXoSAH6sLAF8VtlkAAAAAElFTkSuQmCC",
   "base64",
 );
 
@@ -558,6 +565,47 @@ async function buildPictures(): Promise<ArrayBuffer> {
   });
 }
 
+function pictureFilledRect(id: number, offY: number, fill: string): string {
+  return `<p:sp>
+<p:nvSpPr><p:cNvPr id="${id}" name="Tiled ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+<p:spPr>
+<a:xfrm><a:off x="3657600" y="${offY}"/><a:ext cx="1828800" cy="914400"/></a:xfrm>
+<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+<a:blipFill>${fill}</a:blipFill>
+</p:spPr>
+</p:sp>`;
+}
+
+async function buildPictureFills(): Promise<ArrayBuffer> {
+  const duotone = `<p:pic>
+<p:nvPicPr><p:cNvPr id="2" name="Duotone"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+<p:blipFill><a:blip r:embed="rId2"><a:duotone><a:srgbClr val="000000"/><a:srgbClr val="FFC000"/></a:duotone></a:blip><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+<p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="1828800"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom></p:spPr>
+</p:pic>`;
+  return buildCustomPptx({
+    slides: [
+      [
+        duotone,
+        pictureFilledRect(
+          3,
+          914400,
+          `<a:blip r:embed="rId2"/><a:tile tx="95250" ty="0" sx="200000" sy="100000" flip="xy" algn="ctr"/>`,
+        ),
+        pictureFilledRect(
+          4,
+          2743200,
+          `<a:blip r:embed="rId2"/><a:srcRect r="50000"/><a:tile/>`,
+        ),
+      ].join("\n"),
+    ],
+    contentTypesXml: contentTypesXml(1),
+    extraFiles: {
+      "ppt/media/image1.png": TILE_PNG,
+      "ppt/slides/_rels/slide1.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${RELS_NS}"><Relationship Id="rId1" Type="${REL_TYPE_BASE}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="${REL_TYPE_BASE}/image" Target="../media/image1.png"/></Relationships>`,
+    },
+  });
+}
+
 async function main(): Promise<void> {
   mkdirSync(FIXTURES_DIR, { recursive: true });
 
@@ -572,6 +620,7 @@ async function main(): Promise<void> {
     ["tables-groups.pptx", buildTablesGroups()],
     ["table-borders.pptx", buildTableBorders()],
     ["pictures.pptx", buildPictures()],
+    ["picture-fills.pptx", buildPictureFills()],
     ["lists.pptx", buildLists()],
     ["text-box.pptx", buildTextBox()],
     ["groups.pptx", buildGroups()],
