@@ -32,31 +32,10 @@ const FIXTURES_DIR = join(
 const BOM = "\uFEFF";
 
 const RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships";
-const CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types";
 const REL_TYPE_BASE =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const CHART_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 const DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main";
-
-// The shared fixture helper declares a "rel" Default instead of "rels", which
-// PowerPoint rejects as corrupt, and the oracle needs decks PowerPoint opens.
-function contentTypesXml(
-  slideCount: number,
-  chartParts: string[] = [],
-): string {
-  const slideOverrides = Array.from(
-    { length: slideCount },
-    (_, i) =>
-      `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`,
-  ).join("");
-  const chartOverrides = chartParts
-    .map(
-      (part) =>
-        `<Override PartName="${part}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`,
-    )
-    .join("");
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<Types xmlns="${CT_NS}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>${slideOverrides}${chartOverrides}<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>`;
-}
 
 function rectWithText(
   id: number,
@@ -358,7 +337,6 @@ async function buildLists(): Promise<ArrayBuffer> {
         ).replace('wrap="square"', 'wrap="none"'),
       ].join("\n"),
     ],
-    contentTypesXml: contentTypesXml(1),
   });
 }
 
@@ -409,7 +387,6 @@ async function buildTextBox(): Promise<ArrayBuffer> {
         ),
       ].join("\n"),
     ],
-    contentTypesXml: contentTypesXml(1),
     extraFiles: {
       "ppt/slides/_rels/slide1.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${RELS_NS}"><Relationship Id="rId1" Type="${REL_TYPE_BASE}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="${REL_TYPE_BASE}/hyperlink" Target="https://pptx.diceui.com/docs" TargetMode="External"/></Relationships>`,
     },
@@ -423,7 +400,6 @@ async function buildBasic(): Promise<ArrayBuffer> {
       rectWithText(2, "0070C0", "Slide two"),
       rectWithText(2, "00B050", "Slide three"),
     ],
-    contentTypesXml: contentTypesXml(3),
   });
 }
 
@@ -458,10 +434,7 @@ async function buildBomRels(): Promise<ArrayBuffer> {
 async function buildNestedCharts(): Promise<ArrayBuffer> {
   return buildCustomPptx({
     slides: [chartGraphicFrame(3, "rId2"), chartGraphicFrame(3, "rId2")],
-    contentTypesXml: contentTypesXml(2, [
-      "/ppt/slides/charts/chart1.xml",
-      "/ppt/slides/charts/chart2.xml",
-    ]),
+    contentTypesXml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/><Override PartName="/ppt/slides/slide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/><Override PartName="/ppt/slides/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/><Override PartName="/ppt/slides/charts/chart2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>`,
     extraFiles: {
       "ppt/slides/charts/chart1.xml": doughnutChartXml(),
       "ppt/slides/charts/chart2.xml": barChartXml(),
@@ -478,14 +451,12 @@ async function buildNestedCharts(): Promise<ArrayBuffer> {
 async function buildTablesGroups(): Promise<ArrayBuffer> {
   return buildCustomPptx({
     slides: [tableFrame(2), groupWithChildren(2)],
-    contentTypesXml: contentTypesXml(2),
   });
 }
 
 async function buildTableBorders(): Promise<ArrayBuffer> {
   return buildCustomPptx({
     slides: [styleFallbackGridSlide(), explicitBorderSlide()],
-    contentTypesXml: contentTypesXml(2),
   });
 }
 
@@ -550,14 +521,12 @@ ${children}
   );
   return buildCustomPptx({
     slides: [[...loose, turned, nested].join("\n")],
-    contentTypesXml: contentTypesXml(1),
   });
 }
 
 async function buildPictures(): Promise<ArrayBuffer> {
   return buildCustomPptx({
     slides: [picture(2, "rId2")],
-    contentTypesXml: contentTypesXml(1),
     extraFiles: {
       "ppt/media/image1.png": PIXEL_PNG,
       "ppt/slides/_rels/slide1.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${RELS_NS}"><Relationship Id="rId1" Type="${REL_TYPE_BASE}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="${REL_TYPE_BASE}/image" Target="../media/image1.png"/></Relationships>`,
@@ -598,7 +567,6 @@ async function buildPictureFills(): Promise<ArrayBuffer> {
         ),
       ].join("\n"),
     ],
-    contentTypesXml: contentTypesXml(1),
     extraFiles: {
       "ppt/media/image1.png": TILE_PNG,
       "ppt/slides/_rels/slide1.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${RELS_NS}"><Relationship Id="rId1" Type="${REL_TYPE_BASE}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="${REL_TYPE_BASE}/image" Target="../media/image1.png"/></Relationships>`,
