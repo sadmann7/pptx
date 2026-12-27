@@ -1092,7 +1092,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
             label="Undo"
             shortcut={["mod", "Z"]}
             disabled={!canUndo || status === "loading"}
-            onClick={() => undo()}
+            onClick={() => run(undo)}
           >
             <Undo2Icon />
           </ToolbarIconButton>

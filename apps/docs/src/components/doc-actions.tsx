@@ -37,6 +37,7 @@ function CopyPageButton({
 
     try {
       const response = await fetch(markdownUrl);
+      if (!response.ok) return;
       const content = await response.text();
       markdownCache.set(markdownUrl, content);
     } catch {
@@ -53,6 +54,7 @@ function CopyPageButton({
     setIsLoading(true);
     try {
       const response = await fetch(markdownUrl);
+      if (!response.ok) throw new Error(`${markdownUrl}: ${response.status}.`);
       const content = await response.text();
       markdownCache.set(markdownUrl, content);
 

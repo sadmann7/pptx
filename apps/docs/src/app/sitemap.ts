@@ -16,7 +16,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   ];
 
   const docRoutes: MetadataRoute.Sitemap = source.getPages().map((page) => ({
-    url: `${baseUrl}/docs/${page.slugs.join("/")}`,
+    url: `${baseUrl}${page.url}`,
     lastModified: new Date(),
     changeFrequency: "weekly",
     priority: 0.8,
