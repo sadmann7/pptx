@@ -34,6 +34,7 @@ import { cssFontFamilyStack, resolveThemeFontStack } from "./font";
 import { resolveBlipOpacity } from "./image";
 import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
 import {
+  faceShades,
   getFocusedGradientStops,
   resolveColor,
   resolveColorToCss,
@@ -2457,7 +2458,7 @@ export function renderShape(
               appendTintedGradientFill(0.15, { r: 0, g: 0, b: 0 }) ||
                 (baseRgb
                   ? mixRgb(baseRgb, { r: 0, g: 0, b: 0 }, 0.15)
-                  : "rgba(0,0,0,0.15)"),
+                  : faceShades.darkenLess),
             );
           } else if (sp.fill === "darken") {
             extraPath.setAttribute(
@@ -2465,7 +2466,7 @@ export function renderShape(
               appendTintedGradientFill(0.3, { r: 0, g: 0, b: 0 }) ||
                 (baseRgb
                   ? mixRgb(baseRgb, { r: 0, g: 0, b: 0 }, 0.3)
-                  : "rgba(0,0,0,0.3)"),
+                  : faceShades.darken),
             );
           } else if (sp.fill === "lightenLess") {
             extraPath.setAttribute(
@@ -2473,7 +2474,7 @@ export function renderShape(
               appendTintedGradientFill(0.18, { r: 255, g: 255, b: 255 }) ||
                 (baseRgb
                   ? mixRgb(baseRgb, { r: 255, g: 255, b: 255 }, 0.18)
-                  : "rgba(255,255,255,0.15)"),
+                  : faceShades.lightenLess),
             );
           } else if (sp.fill === "lighten") {
             let canHighlight: string | undefined;
@@ -2534,7 +2535,7 @@ export function renderShape(
                 gradientHighlight ||
                 (baseRgb
                   ? mixRgb(baseRgb, { r: 255, g: 255, b: 255 }, 0.3)
-                  : "rgba(255,255,255,0.3)"),
+                  : faceShades.lighten),
             );
           } else {
             extraPath.setAttribute("fill", mainPathFill || "none");

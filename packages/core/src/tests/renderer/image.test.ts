@@ -186,6 +186,18 @@ describe("picture cropped to a preset shape", () => {
     },
   );
 
+  it.each([
+    ["can", ["rgba(255,255,255,0.3)"]],
+    ["cube", ["rgba(255,255,255,0.15)", "rgba(0,0,0,0.15)"]],
+    ["ellipse", []],
+  ])("shades the lighter and darker faces of a %s", async (preset, shades) => {
+    const element = await renderPicture(
+      pic(SIMPLE_BLIP, `<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>`),
+    );
+    const faces = element.querySelectorAll("svg image ~ path");
+    expect([...faces].map((face) => face.getAttribute("fill"))).toEqual(shades);
+  });
+
   it("uses the corner size a rounded rectangle sets", async () => {
     const rounded = (avLst: string) =>
       renderPicture(
@@ -217,18 +229,22 @@ describe("picture transforms and effects", () => {
     const element = await renderPicture(
       pic(
         SIMPLE_BLIP,
-        `<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`,
+        `<a:prstGeom prst="can"><a:avLst/></a:prstGeom>`,
         ` flipH="1"`,
       ),
     );
     const wrapper = element.querySelector("svg")!.closest("div") as HTMLElement;
     expect(wrapper.style.transform).not.toContain("scaleX");
-    const clipPathPath = element.querySelector("svg defs clipPath path")!;
-    expect(clipPathPath.getAttribute("transform")).toBe(
+    const clipPath = element.querySelector("svg defs clipPath")!;
+    expect(clipPath.getAttribute("transform")).toBe(
       "translate(96 0) scale(-1 1)",
     );
     const image = element.querySelector("svg image")!;
     expect(image.getAttribute("transform")).toBe("translate(96 0) scale(-1 1)");
+    const topFace = element.querySelector("svg image ~ path")!;
+    expect(topFace.getAttribute("transform")).toBe(
+      "translate(96 0) scale(-1 1)",
+    );
   });
 
   it("applies blip alphaModFix as wrapper opacity", async () => {
