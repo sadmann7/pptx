@@ -41,7 +41,7 @@ function contentTypesFor(slideCount: number, layoutCount: number): string {
   return (
     XML_DECL +
     `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-<Default Extension="rel" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
 <Default Extension="png" ContentType="image/png"/>
 <Default Extension="fntdata" ContentType="application/x-fontdata"/>
