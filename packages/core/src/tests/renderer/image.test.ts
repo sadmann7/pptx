@@ -194,7 +194,7 @@ describe("picture cropped to a preset shape", () => {
     const element = await renderPicture(
       pic(SIMPLE_BLIP, `<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>`),
     );
-    const faces = element.querySelectorAll("svg image ~ path");
+    const faces = element.querySelectorAll("svg g > path");
     expect([...faces].map((face) => face.getAttribute("fill"))).toEqual(shades);
   });
 
@@ -241,7 +241,7 @@ describe("picture transforms and effects", () => {
     );
     const image = element.querySelector("svg image")!;
     expect(image.getAttribute("transform")).toBe("translate(96 0) scale(-1 1)");
-    const topFace = element.querySelector("svg image ~ path")!;
+    const topFace = element.querySelector("svg g > path")!;
     expect(topFace.getAttribute("transform")).toBe(
       "translate(96 0) scale(-1 1)",
     );
