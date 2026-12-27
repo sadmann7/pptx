@@ -143,7 +143,7 @@ export function findFill(spPr: SafeXmlNode): SafeXmlNode | undefined {
   return undefined;
 }
 
-function parseAdjustments(avLst: SafeXmlNode): Map<string, number> {
+export function parseAdjustments(avLst: SafeXmlNode): Map<string, number> {
   const adjustments = new Map<string, number>();
   for (const gd of avLst.children("gd")) {
     const name = gd.attr("name");
