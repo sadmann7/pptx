@@ -124,34 +124,185 @@ function splitFormatSections(formatCode: string): string[] {
   return sections;
 }
 
-function normalizeNumericFormatSection(section: string): string {
-  const withoutDirectives = section.replace(/\[[^\]]+\]/g, "");
-  let normalized = "";
+interface NumberFormatSection {
+  prefix: string;
+  suffix: string;
+  hasDigits: boolean;
+  hasDecimalPoint: boolean;
+  minIntegerDigits: number;
+  minFractionDigits: number;
+  maxFractionDigits: number;
+  useGrouping: boolean;
+  scale: number;
+}
 
-  for (let i = 0; i < withoutDirectives.length; i++) {
-    const ch = withoutDirectives[i];
+// Returns undefined for date, scientific, fraction, text and General sections.
+function parseNumberFormatSection(
+  section: string,
+): NumberFormatSection | undefined {
+  let prefix = "";
+  let suffix = "";
+  let pattern = "";
+  let scale = 1;
 
-    if (ch === '"') {
-      i++;
-      while (i < withoutDirectives.length && withoutDirectives[i] !== '"') i++;
-      continue;
-    }
-
-    if (ch === "\\") {
-      if (i + 1 < withoutDirectives.length)
-        normalized += withoutDirectives[++i];
-      continue;
-    }
-
-    if (ch === "_" || ch === "*") {
-      i++;
-      continue;
-    }
-
-    normalized += ch;
+  function addLiteral(text: string) {
+    if (pattern) suffix += text;
+    else prefix += text;
   }
 
-  return normalized.trim();
+  for (let i = 0; i < section.length; i++) {
+    const ch = section[i];
+    const next = section[i + 1];
+
+    if (ch === '"') {
+      const end = section.indexOf('"', i + 1);
+      addLiteral(section.slice(i + 1, end < 0 ? section.length : end));
+      i = end < 0 ? section.length : end;
+    } else if (ch === "\\") {
+      if (next !== undefined) addLiteral(next);
+      i++;
+    } else if (ch === "_") {
+      addLiteral(" ");
+      i++;
+    } else if (ch === "*") {
+      i++;
+    } else if (ch === "[") {
+      const end = section.indexOf("]", i + 1);
+      if (end < 0) return undefined;
+      const directive = section.slice(i + 1, end);
+      if (directive.startsWith("$"))
+        addLiteral(directive.slice(1).split("-")[0]);
+      i = end;
+    } else if (ch === "0" || ch === "#" || ch === "?") {
+      if (suffix) return undefined;
+      pattern += ch;
+    } else if (ch === "." && !pattern.includes(".")) {
+      pattern += ch;
+    } else if (ch === "," && pattern) {
+      pattern += ch;
+    } else if (ch === "%") {
+      addLiteral(ch);
+      scale *= 100;
+    } else if (
+      ch === "@" ||
+      /[dmyhs]/i.test(ch) ||
+      /^general/i.test(section.slice(i))
+    ) {
+      return undefined;
+    } else if ((ch === "E" || ch === "e") && (next === "+" || next === "-")) {
+      return undefined;
+    } else if (ch === "/" && /[0#?]$/.test(pattern) && /[0-9#?]/.test(next)) {
+      return undefined;
+    } else {
+      addLiteral(ch);
+    }
+  }
+
+  const [integerPart = "", fractionPart = ""] = pattern.split(".");
+  const integerDigits = integerPart.replace(/,+$/, "");
+  const fractionDigits = fractionPart.replace(/,/g, "");
+  const scalingCommas =
+    integerPart.length -
+    integerDigits.length +
+    (fractionPart.match(/,+$/)?.[0].length ?? 0);
+  const integerPlaceholders = integerDigits.replace(/,/g, "");
+  const firstZero = integerPlaceholders.indexOf("0");
+
+  return {
+    prefix,
+    suffix,
+    hasDigits: /[0#?]/.test(pattern),
+    hasDecimalPoint: pattern.includes("."),
+    minIntegerDigits:
+      firstZero < 0 ? 0 : integerPlaceholders.length - firstZero,
+    minFractionDigits: fractionDigits.lastIndexOf("0") + 1,
+    maxFractionDigits: fractionDigits.length,
+    useGrouping: integerDigits.includes(","),
+    scale: scale / 1000 ** scalingCommas,
+  };
+}
+
+// Office rounds half away from zero on the decimal digits it shows, so 1.005
+// becomes 1.01 where binary rounding gives 1.00.
+function roundToDecimalDigits(value: number, digits: number): number {
+  const precise = Number(value.toPrecision(15));
+  const rounded = Number(
+    `${Math.round(Number(`${precise}e${digits}`))}e-${digits}`,
+  );
+  return Number.isNaN(rounded) ? precise : rounded;
+}
+
+interface FormatCondition {
+  operator: string;
+  limit: number;
+}
+
+function stripFormatLiterals(section: string): string {
+  return section.replace(/"[^"]*"|\\./g, "");
+}
+
+function parseFormatCondition(
+  section: string | undefined,
+): FormatCondition | undefined {
+  const match = /\[(<=|>=|<>|<|>|=)\s*(-?\d*\.?\d+)\]/.exec(
+    stripFormatLiterals(section ?? ""),
+  );
+  return match ? { operator: match[1], limit: Number(match[2]) } : undefined;
+}
+
+function meetsFormatCondition(
+  { operator, limit }: FormatCondition,
+  value: number,
+): boolean {
+  switch (operator) {
+    case "<":
+      return value < limit;
+    case "<=":
+      return value <= limit;
+    case ">":
+      return value > limit;
+    case ">=":
+      return value >= limit;
+    case "=":
+      return value === limit;
+    default:
+      return value !== limit;
+  }
+}
+
+// Only the first two sections take a condition. With none, the first is for
+// positive values, the second for negative ones and the third for zero. A
+// second section without one takes what a conditional first section rejects.
+function chooseFormatSection(
+  sections: string[],
+  value: number,
+): number | undefined {
+  const first = parseFormatCondition(sections[0]);
+  const second = parseFormatCondition(sections[1]);
+  if (!first && !second) {
+    if (value < 0 && sections.length > 1) return 1;
+    return value === 0 && sections.length > 2 ? 2 : 0;
+  }
+  const isPositive = sections.length > 2 ? value > 0 : value >= 0;
+  if (first ? meetsFormatCondition(first, value) : isPositive) return 0;
+  if (sections.length < 2) return undefined;
+  if (!second || meetsFormatCondition(second, value)) return 1;
+  return sections.length > 2 ? 2 : undefined;
+}
+
+function isNegativeOnlySection(sections: string[], index: number): boolean {
+  const limits = sections
+    .slice(0, 2)
+    .map((section) => parseFormatCondition(section)?.limit ?? 0)
+    .filter((limit) => limit >= 0)
+    .sort((a, b) => a - b);
+  const edges = [0, ...limits, (limits.at(-1) ?? 0) + 2];
+  return !edges.some(
+    (edge, i) =>
+      chooseFormatSection(sections, edge) === index ||
+      chooseFormatSection(sections, (edge + (edges[i + 1] ?? edge)) / 2) ===
+        index,
+  );
 }
 
 function formatOfficeNumber(
@@ -159,32 +310,36 @@ function formatOfficeNumber(
   formatCode: string,
 ): string | undefined {
   const sections = splitFormatSections(formatCode);
-  const useNegativeSection = value < 0 && sections.length > 1;
-  const section = useNegativeSection ? sections[1] : sections[0];
-  const normalized = normalizeNumericFormatSection(section);
-
+  // A last section with @ formats text, so numbers never use it.
   if (
-    !/[#0]/.test(normalized) ||
-    (!normalized.includes(",") && sections.length === 1)
+    sections.length > 1 &&
+    stripFormatLiterals(sections[sections.length - 1]).includes("@")
   ) {
-    return undefined;
+    sections.pop();
   }
+  const index = chooseFormatSection(sections, value);
+  if (index === undefined) return undefined;
+  // A section only negative values reach shows them without a minus sign.
+  const isNegativeOnly = value < 0 && isNegativeOnlySection(sections, index);
+  const section = parseNumberFormatSection(sections[index]);
+  if (!section) return undefined;
+  if (!section.hasDigits) return (section.prefix + section.suffix).trim();
 
-  const decimalMatch = normalized.match(/\.(0+|#+)/);
-  const decimals = decimalMatch ? decimalMatch[1].length : 0;
-  const useThousands = normalized.includes(",");
-  const numericValue = useNegativeSection ? Math.abs(value) : value;
-  const formatted = numericValue.toLocaleString("en-US", {
-    useGrouping: useThousands,
-    minimumFractionDigits: decimalMatch?.[1].includes("0") ? decimals : 0,
-    maximumFractionDigits: decimals,
+  const maxFractionDigits = Math.min(section.maxFractionDigits, 20);
+  let digits = roundToDecimalDigits(
+    Math.abs(value) * section.scale,
+    maxFractionDigits,
+  ).toLocaleString("en-US", {
+    useGrouping: section.useGrouping,
+    minimumIntegerDigits: Math.min(Math.max(section.minIntegerDigits, 1), 21),
+    minimumFractionDigits: Math.min(section.minFractionDigits, 20),
+    maximumFractionDigits: maxFractionDigits,
   });
+  if (section.minIntegerDigits === 0) digits = digits.replace(/^0(?=\.|$)/, "");
+  if (section.hasDecimalPoint && !digits.includes(".")) digits += ".";
 
-  if (!useNegativeSection) return formatted;
-  if (normalized.includes("(") && normalized.includes(")"))
-    return `(${formatted})`;
-  if (normalized.includes("-")) return `-${formatted}`;
-  return formatted;
+  const sign = value < 0 && !isNegativeOnly ? "-" : "";
+  return `${sign}${section.prefix}${digits}${section.suffix}`.trim();
 }
 
 export function formatValue(
@@ -194,13 +349,6 @@ export function formatValue(
   if (!formatCode || formatCode === "General") {
     if (Number.isInteger(value)) return String(value);
     return parseFloat(value.toFixed(2)).toString();
-  }
-
-  if (formatCode.includes("%")) {
-    const match = formatCode.match(/0\.(0+)%/);
-    const decimals = match ? match[1].length : 0;
-    const pctValue = value * 100;
-    return `${pctValue.toFixed(decimals)}%`;
   }
 
   const officeNumber = formatOfficeNumber(value, formatCode);

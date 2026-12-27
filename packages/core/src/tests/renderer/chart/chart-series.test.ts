@@ -87,8 +87,8 @@ describe("parseSeries", () => {
     // 7pt × 96/72 = 9.333px.
     expect(s.markerSize).toBeCloseTo(9.333, 3);
     expect(s.smooth).toBe(true);
-    // 28575 EMU / 12700 = 2.25px.
-    expect(s.lineWidth).toBe(2.25);
+    // 28575 EMU is 2.25pt, which is 3px at 9525 EMU per pixel.
+    expect(s.lineWidth).toBe(3);
     expect(s.colorHex).toBe("#00FF00");
   });
 
