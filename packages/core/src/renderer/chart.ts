@@ -341,18 +341,20 @@ function hasManualGrid(
 function mapBarLabelPosition(
   pos: string | undefined,
   isStacked: boolean,
+  isHorizontal: boolean,
 ): string {
+  const outEnd = isHorizontal ? "right" : "top";
   switch (pos) {
     case "outEnd":
-      return "top";
+      return outEnd;
     case "inEnd":
-      return "insideTop";
+      return isHorizontal ? "insideRight" : "insideTop";
     case "ctr":
       return "inside";
     case "inBase":
-      return "insideBottom";
+      return isHorizontal ? "insideLeft" : "insideBottom";
     default:
-      return isStacked ? "inside" : "top";
+      return isStacked ? "inside" : outEnd;
   }
 }
 
@@ -774,9 +776,11 @@ function buildBarChartOption(
       const label = {
         show: true,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        position: mapBarLabelPosition(cfg.position, isStacked) as NonNullable<
-          echarts.BarSeriesOption["label"]
-        >["position"],
+        position: mapBarLabelPosition(
+          cfg.position,
+          isStacked,
+          isHorizontal,
+        ) as NonNullable<echarts.BarSeriesOption["label"]>["position"],
         fontSize: cfg.fontSize ?? 9,
         ...(cfg.color ? { color: cfg.color } : {}),
         ...(cfg.bold === true ? { fontWeight: "bold" as const } : {}),

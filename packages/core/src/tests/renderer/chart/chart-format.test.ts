@@ -34,10 +34,97 @@ describe("formatValue", () => {
     expect(formatValue(-7, "0;-0")).toBe("-7");
   });
 
-  it("drops trailing zeros for plain decimal codes without grouping", () => {
-    // Excel renders 2.5 as "2.50" for the "0.00" format code, but the non-grouped
-    // path re-parses toFixed output and loses trailing zeros.
-    expect(formatValue(2.5, "0.00")).toBe("2.5");
+  it("keeps the zeros a code asks for", () => {
+    expect(formatValue(2.5, "0.00")).toBe("2.50");
+    expect(formatValue(2, "0.0#")).toBe("2.0");
+    expect(formatValue(7, "000")).toBe("007");
+    expect(formatValue(-2.5, "0.00")).toBe("-2.50");
+  });
+
+  it("keeps currency symbols and other literal text", () => {
+    expect(formatValue(1234, '"$"#,##0')).toBe("$1,234");
+    expect(formatValue(-1234, '"$"#,##0')).toBe("-$1,234");
+    expect(formatValue(1234.5, "$#,##0.00")).toBe("$1,234.50");
+    expect(formatValue(1234.5, "[$€-407]#,##0.00")).toBe("€1,234.50");
+    expect(formatValue(1234.5, "\\$0.0")).toBe("$1234.5");
+    expect(formatValue(12, '0" kg"')).toBe("12 kg");
+    expect(formatValue(-1234.5, '"$"#,##0.00;[Red]("$"#,##0.00)')).toBe(
+      "($1,234.50)",
+    );
+  });
+
+  it("formats the accounting code Excel writes", () => {
+    const code = '_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_);_(@_)';
+    expect(formatValue(1234.5, code)).toBe("$1,234.50");
+    expect(formatValue(-1234.5, code)).toBe("$(1,234.50)");
+    expect(formatValue(0, code)).toBe("$-");
+  });
+
+  it("scales by a thousand for each comma after the digits", () => {
+    expect(formatValue(1234567, '#,##0,"K"')).toBe("1,235K");
+    expect(formatValue(1234567, '0.0,,"M"')).toBe("1.2M");
+  });
+
+  it("rounds on the decimal digits shown", () => {
+    expect(formatValue(1.005, "0.00")).toBe("1.01");
+    expect(formatValue(0.285, "0%")).toBe("29%");
+  });
+
+  it.each([
+    [2500000, '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0', "2.5M"],
+    [1500, '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0', "1.5K"],
+    [950, '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0', "950"],
+    [42, '[>999999]#,,"M";[>999]#,"K";#', "42"],
+    [42, '[>=1000]#,##0,"K";0', "42"],
+    [-5, '[>=1000]0,"K";0', "-5"],
+    [5, "[<10]0.0;0", "5.0"],
+    [0, '0.0;[<0]-0.0;"zero"', "zero"],
+  ])(
+    "picks the section whose condition %s meets in %s",
+    (value, code, text) => {
+      expect(formatValue(value, code)).toBe(text);
+    },
+  );
+
+  it.each([
+    [-5, "[<0](0);0", "(5)"],
+    [-5, "[>=0]0.0;(0.0)", "(5.0)"],
+    [-0.05, "[>0]▲0.0%;[<0]▼0.0%;0.0%", "▼5.0%"],
+    [-1500, '[>=1000]0.0,"K";[<=-1000]-0.0,"K";0', "-1.5K"],
+    [-500, '[>=1000]0.0,"K";[<=-1000]-0.0,"K";0', "-500"],
+    [-5, '#,##0;(#,##0);[=0]"-"', "(5)"],
+  ])(
+    "adds no minus to %s in a section of %s only negatives reach",
+    (value, code, text) => {
+      expect(formatValue(value, code)).toBe(text);
+    },
+  );
+
+  it.each([
+    [5, '[>=1000]0,"K"'],
+    [50, "[<1]0.00;[>100]0"],
+  ])(
+    "formats %s like General when no section of %s takes it",
+    (value, code) => {
+      expect(formatValue(value, code)).toBe(formatValue(value, "General"));
+    },
+  );
+
+  it("leaves the text section to text", () => {
+    expect(formatValue(-5, '0" @";(0" @")')).toBe("(5 @)");
+    expect(formatValue(-12, "0.00;@")).toBe("-12.00");
+    expect(formatValue(12, "@")).toBe(formatValue(12, "General"));
+    expect(formatValue(-12, "[$-409]mmm-yy;@")).toBe(
+      formatValue(-12, "General"),
+    );
+  });
+
+  it.each([
+    [1234567, "000-0000"],
+    [930, '0":"00'],
+    [12, "GENERAL"],
+  ])("formats %s like General for the code %s", (value, code) => {
+    expect(formatValue(value, code)).toBe(formatValue(value, "General"));
   });
 
   it("rounds to integers for integer-only codes", () => {

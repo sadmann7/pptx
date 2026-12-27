@@ -276,6 +276,37 @@ ${seriesXml(0, "S", ["A", "B"], [1, 2])}
     expect(option.xAxis.type).toBe("value");
   });
 
+  it.each([
+    ["col", "outEnd", "top"],
+    ["col", "inEnd", "insideTop"],
+    ["col", "inBase", "insideBottom"],
+    ["bar", "outEnd", "right"],
+    ["bar", "inEnd", "insideRight"],
+    ["bar", "inBase", "insideLeft"],
+    ["bar", "ctr", "inside"],
+  ])(
+    "puts %s chart labels at %s on the bar's own axis",
+    (dir, pos, expected) => {
+      const xml = chartSpaceXml(`<c:plotArea>
+<c:barChart><c:barDir val="${dir}"/><c:grouping val="clustered"/>
+${seriesXml(0, "S", ["A", "B"], [1, 2], `<c:dLbls><c:dLblPos val="${pos}"/><c:showVal val="1"/></c:dLbls>`)}
+</c:barChart>
+</c:plotArea>`);
+      const { option } = parseOption(xml) as AnyRecord;
+      expect(option.series[0].label.position).toBe(expected);
+    },
+  );
+
+  it("defaults horizontal bar labels to the end of the bar", () => {
+    const xml = chartSpaceXml(`<c:plotArea>
+<c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/>
+${seriesXml(0, "S", ["A", "B"], [1, 2], `<c:dLbls><c:showVal val="1"/></c:dLbls>`)}
+</c:barChart>
+</c:plotArea>`);
+    const { option } = parseOption(xml) as AnyRecord;
+    expect(option.series[0].label.position).toBe("right");
+  });
+
   it("clusters horizontal bars upward, first series at the bottom, legend to match", () => {
     const xml = chartSpaceXml(`<c:plotArea>
 <c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/>
@@ -336,6 +367,30 @@ ${seriesXml(1, "Second", ["A"], [2])}
       Second: OFFICE_ACCENTS[1],
     });
   });
+});
+
+describe("parseChartXml: manual plot area layout", () => {
+  it.each([
+    ["col", "yAxis", "0.8", "0.2"],
+    ["bar", "xAxis", "0.15", "0.8"],
+  ])(
+    "spaces %s chart ticks without the plot size a manual layout sets",
+    (dir, axis, width, height) => {
+      const xml = chartSpaceXml(`<c:plotArea>
+<c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.1"/><c:w val="${width}"/><c:h val="${height}"/></c:manualLayout></c:layout>
+<c:barChart><c:barDir val="${dir}"/><c:grouping val="clustered"/>
+${seriesXml(0, "S", ["A", "B", "C"], [12, 47, 95])}
+<c:axId val="111111111"/><c:axId val="222222222"/>
+</c:barChart>
+${axesXml()}
+</c:plotArea>`);
+      const { option } = parseChartXml(parseXml(xml), ctx, undefined, {
+        w: 640,
+        h: 400,
+      }) as AnyRecord;
+      expect(option[axis]).toMatchObject({ interval: 10, max: 100 });
+    },
+  );
 });
 
 describe("parseChartXml: titles", () => {

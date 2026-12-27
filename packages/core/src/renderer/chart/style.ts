@@ -1,6 +1,6 @@
 import type { LinearGradientObject } from "echarts";
 
-import { ptToPx } from "../../ooxml/unit";
+import { emuToPx, ptToPx } from "../../ooxml/unit";
 import { SafeXmlNode } from "../../ooxml/xml";
 import { RenderContext } from "../context";
 import { resolveColor, resolveColorToCss, resolveLineStyle } from "../style";
@@ -77,7 +77,7 @@ export function extractSeriesColor(
 export function extractSeriesLineWidth(ser: SafeXmlNode): number | undefined {
   const lnWidthEmu = ser.child("spPr").child("ln").numAttr("w");
   if (lnWidthEmu === undefined || lnWidthEmu <= 0) return undefined;
-  return Math.max(1, Number((lnWidthEmu / 12700).toFixed(3)));
+  return Math.max(1, Number(emuToPx(lnWidthEmu).toFixed(3)));
 }
 
 export function markerSizeToPx(sizePt: number): number {
