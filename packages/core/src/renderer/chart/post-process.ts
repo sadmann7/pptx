@@ -318,13 +318,6 @@ function gridEdgePx(
   return fallback;
 }
 
-function hasFixedPlotSize(grid: unknown, axisDimension: "x" | "y"): boolean {
-  const gridObj = (Array.isArray(grid) ? grid[0] : grid) as
-    | Record<string, unknown>
-    | undefined;
-  return gridObj?.[axisDimension === "x" ? "width" : "height"] !== undefined;
-}
-
 function gridPlotSpanPx(
   grid: unknown,
   chartSize: ChartPixelSize | undefined,
@@ -336,9 +329,6 @@ function gridPlotSpanPx(
     | Record<string, unknown>
     | undefined;
   if (!gridObj) return fullSize;
-
-  const size = gridObj[axisDimension === "x" ? "width" : "height"];
-  if (size !== undefined) return Math.max(0, gridEdgePx(size, fullSize, 0));
 
   const startKey = axisDimension === "x" ? "left" : "top";
   const endKey = axisDimension === "x" ? "right" : "bottom";
@@ -550,16 +540,11 @@ export function applyNiceAxisRange(
 
       if (ax.max === undefined) {
         let max = niceAxisMax(dataMax, dataMin, desiredTicks);
-        // A label above the data needs no more room when a hand-sized plot
-        // spaces its ticks out, so the room comes from the unlimited spacing.
-        const labelRoom =
-          (hasFixedPlotSize(opt.grid, axisDimension)
-            ? Math.min(
-                interval,
-                niceAxisInterval(dataMax, dataMin, defaultDesiredTicks),
-              )
-            : interval) * 0.25;
-        if (desiredTicks > 1 && max > dataMax && max - dataMax < labelRoom) {
+        if (
+          desiredTicks > 1 &&
+          max > dataMax &&
+          max - dataMax < interval * 0.25
+        ) {
           max += interval;
         }
         ax.max = max;
