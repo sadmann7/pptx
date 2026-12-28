@@ -285,3 +285,43 @@ test.describe("slide move shortcuts", () => {
     ).toBe(3);
   });
 });
+
+test.describe("focus after the slide menu", () => {
+  for (const { screen, width } of [
+    { screen: "a narrow", width: 390 },
+    { screen: "a wide", width: 1280 },
+  ]) {
+    for (const name of ["Duplicate", "Delete"]) {
+      test(`takes the next key after ${name} on ${screen} screen`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 800 });
+        await open(page);
+        const readSlideCount = () =>
+          page.evaluate(
+            () => window.__editStore!.getState().presentation!.slides.length,
+          );
+        const count = await readSlideCount();
+        const isNarrow = width === 390;
+        if (isNarrow)
+          await page.getByRole("button", { name: "Toggle thumbnails" }).click();
+
+        await page
+          .getByRole("option", { name: "Slide 2" })
+          .click({ button: "right" });
+        await page.getByRole("menuitem", { name }).click();
+
+        await expect
+          .poll(readSlideCount)
+          .toBe(name === "Delete" ? count - 1 : count + 1);
+        await expect(
+          isNarrow
+            ? page.locator("[data-presentation-selection]")
+            : page.getByRole("option", { selected: true }),
+        ).toBeFocused();
+        await page.keyboard.press("ControlOrMeta+z");
+        await expect.poll(readSlideCount).toBe(count);
+      });
+    }
+  }
+});

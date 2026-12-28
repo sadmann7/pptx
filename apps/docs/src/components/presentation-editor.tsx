@@ -2096,11 +2096,16 @@ type SlideMove = "up" | "down" | "start" | "end";
 
 function focusActiveThumbnail() {
   requestAnimationFrame(() => {
-    document
-      .querySelector<HTMLElement>(
-        "[data-slot=presentation-editor] [role=option][aria-selected=true]",
-      )
-      ?.focus();
+    const thumbnail = document.querySelector<HTMLElement>(
+      "[data-slot=presentation-editor] [role=option][aria-selected=true]",
+    );
+    // On narrow screens the closed thumbnail list can't take focus.
+    const target = thumbnail?.closest("[inert]")
+      ? document.querySelector<HTMLElement>(
+          "[data-slot=presentation-editor] [data-presentation-selection]",
+        )
+      : thumbnail;
+    target?.focus();
   });
 }
 
