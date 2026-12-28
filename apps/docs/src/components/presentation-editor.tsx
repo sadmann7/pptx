@@ -2562,7 +2562,8 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
   const [isMultiSelectMenu, setIsMultiSelectMenu] = React.useState(false);
   const textNode =
     nodes.length === 1 &&
-    (nodes[0]?.nodeType === "shape" || nodes[0]?.nodeType === "table")
+    ((nodes[0]?.nodeType === "shape" && nodes[0].textBody) ||
+      nodes[0]?.nodeType === "table")
       ? nodes[0]
       : null;
 

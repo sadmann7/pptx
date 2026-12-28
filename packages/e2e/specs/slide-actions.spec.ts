@@ -338,3 +338,55 @@ test.describe("focus after the slide menu", () => {
     await expect(button).toBeFocused();
   });
 });
+
+test("offers Edit text only on objects that can hold text", async ({
+  page,
+}) => {
+  const slideId = await open(page, "graphic-frames.pptx");
+  await page.evaluate(async (id) => {
+    const store = window.__editStore!;
+    store.setZoom(0.4);
+    const size = { w: 300, h: 100 };
+    await store.edit({
+      type: "addShape",
+      slideId: id,
+      geometry: "rect",
+      size,
+      position: { x: 60, y: 60 },
+    });
+    await store.edit({
+      type: "addTable",
+      slideId: id,
+      rows: 1,
+      columns: 1,
+      size,
+      position: { x: 420, y: 60 },
+    });
+  }, slideId);
+
+  const overlay = page.locator("[data-presentation-selection]");
+  await overlay.evaluate((element) =>
+    element.scrollIntoView({ block: "center" }),
+  );
+
+  const menu = page.getByRole("menu", { name: "Shape" });
+  for (const { id, count } of [
+    { id: "5", count: 0 },
+    { id: "7", count: 1 },
+    { id: "8", count: 1 },
+  ]) {
+    const box = (await page
+      .locator(`[data-presentation-slide] [data-pptx-node-id="${id}"]`)
+      .boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, {
+      button: "right",
+    });
+    await expect(menu.getByRole("menuitem", { name: "Delete" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Edit text" })).toHaveCount(
+      count,
+    );
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(overlay).toBeFocused();
+  }
+});
