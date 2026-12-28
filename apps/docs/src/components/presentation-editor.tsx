@@ -2099,13 +2099,18 @@ function focusActiveThumbnail() {
     const thumbnail = document.querySelector<HTMLElement>(
       "[data-slot=presentation-editor] [role=option][aria-selected=true]",
     );
-    // On narrow screens the closed thumbnail list can't take focus.
-    const target = thumbnail?.closest("[inert]")
-      ? document.querySelector<HTMLElement>(
-          "[data-slot=presentation-editor] [data-presentation-selection]",
-        )
-      : thumbnail;
-    target?.focus();
+    if (!thumbnail?.closest("[inert]")) {
+      thumbnail?.focus();
+      return;
+    }
+    // On narrow screens the closed list can't take focus, so the slide does,
+    // unless a toolbar button still has it.
+    if (document.activeElement?.closest("[role=toolbar]")) return;
+    document
+      .querySelector<HTMLElement>(
+        "[data-slot=presentation-editor] [data-presentation-selection]",
+      )
+      ?.focus({ preventScroll: true });
   });
 }
 

@@ -292,9 +292,7 @@ test.describe("focus after the slide menu", () => {
     { screen: "a wide", width: 1280 },
   ]) {
     for (const name of ["Duplicate", "Delete"]) {
-      test(`survives ${name} on ${screen} screen`, async ({
-        page,
-      }) => {
+      test(`survives ${name} on ${screen} screen`, async ({ page }) => {
         await page.setViewportSize({ width, height: 800 });
         await open(page);
         const readSlideCount = () =>
@@ -322,4 +320,21 @@ test.describe("focus after the slide menu", () => {
       });
     }
   }
+
+  test("stays on the toolbar's New slide button on a narrow screen", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    const firstId = await open(page);
+    const button = page.getByRole("button", { name: "New slide" });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__editStore!.getState().activeSlideId),
+      )
+      .not.toBe(firstId);
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await expect(button).toBeFocused();
+  });
 });
