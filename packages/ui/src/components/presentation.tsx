@@ -75,7 +75,7 @@ function PresentationSlide({
   return (
     <PresentationPrimitive.Slide
       data-slot="presentation-slide"
-      className={cn("border", className)}
+      className={cn("p-px *:*:ring-1 *:*:ring-border", className)}
       {...props}
     />
   );
