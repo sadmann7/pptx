@@ -2096,11 +2096,21 @@ type SlideMove = "up" | "down" | "start" | "end";
 
 function focusActiveThumbnail() {
   requestAnimationFrame(() => {
+    const thumbnail = document.querySelector<HTMLElement>(
+      "[data-slot=presentation-editor] [role=option][aria-selected=true]",
+    );
+    if (!thumbnail?.closest("[inert]")) {
+      thumbnail?.focus();
+      return;
+    }
+    // On narrow screens the closed list can't take focus, so the slide does,
+    // unless a toolbar button still has it.
+    if (document.activeElement?.closest("[role=toolbar]")) return;
     document
       .querySelector<HTMLElement>(
-        "[data-slot=presentation-editor] [role=option][aria-selected=true]",
+        "[data-slot=presentation-editor] [data-presentation-selection]",
       )
-      ?.focus();
+      ?.focus({ preventScroll: true });
   });
 }
 
