@@ -2560,6 +2560,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
     canUngroup,
     ungroup,
     anchor,
+    textStyle,
     isMultiSelect,
     setMultiSelect,
   } = useSelection();
@@ -2666,6 +2667,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
         >
           {textNode && !isTextMenu && (
             <ContextMenuItem
+              disabled={textStyle === null}
               onClick={() => {
                 returnFocusRef.current = null;
                 editText(textNode.id);

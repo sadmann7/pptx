@@ -14,6 +14,7 @@
  * - text-box.pptx      a link, highlighted text, and each autofit mode
  * - lists.pptx          bullets from a list style, nested numbers, right-to-left bullets
  * - graphic-frames.pptx  a chart, SmartArt and an embedded sheet, SmartArt on slide two
+ * - word-art.pptx      text on an arch, and the same text without one
  * - groups.pptx        three loose shapes, a scaled and turned group, a group in a group
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -524,6 +525,25 @@ ${children}
   });
 }
 
+async function buildWordArt(): Promise<ArrayBuffer> {
+  const textBox = (id: number, name: string, offY: number, warp: string) =>
+    `<p:sp>
+<p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+<p:spPr><a:xfrm><a:off x="914400" y="${offY}"/><a:ext cx="4572000" cy="1828800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+<p:txBody><a:bodyPr wrap="none">${warp}</a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="4000"/><a:t>${name}</a:t></a:r></a:p></p:txBody>
+</p:sp>`;
+  return buildCustomPptx({
+    slides: [
+      textBox(
+        2,
+        "Arched",
+        914400,
+        `<a:prstTxWarp prst="textArchUp"><a:avLst/></a:prstTxWarp>`,
+      ) + textBox(3, "Straight", 3657600, ""),
+    ],
+  });
+}
+
 async function buildPictures(): Promise<ArrayBuffer> {
   return buildCustomPptx({
     slides: [picture(2, "rId2")],
@@ -592,6 +612,7 @@ async function main(): Promise<void> {
     ["lists.pptx", buildLists()],
     ["text-box.pptx", buildTextBox()],
     ["groups.pptx", buildGroups()],
+    ["word-art.pptx", buildWordArt()],
   ];
 
   for (const [name, bufferPromise] of decks) {
