@@ -84,6 +84,15 @@ interface MergedRefNode {
 
 const mergedRefs: MergedRefNode = {};
 
+function setRef<T>(
+  ref: React.Ref<T> | null | undefined,
+  value: T | null,
+): (() => void) | undefined {
+  if (typeof ref === "function") return ref(value) || undefined;
+  if (ref != null) (ref as React.RefObject<unknown>).current = value;
+  return undefined;
+}
+
 // React re-attaches a ref whose identity changes, so the same refs share one callback.
 export function mergeRefs<T>(
   ...refs: (React.Ref<T> | null | undefined)[]
@@ -100,13 +109,16 @@ export function mergeRefs<T>(
     node = child;
   }
   node.merged ??= (value) => {
-    for (const ref of refs) {
-      if (typeof ref === "function") {
-        ref(value as T);
-      } else if (ref != null) {
-        (ref as React.RefObject<unknown>).current = value;
-      }
-    }
+    const cleanups = refs.map((ref) => setRef(ref, value as T));
+    // React 18 warns about any returned function, so only pass on one a ref returned.
+    if (!cleanups.some(Boolean)) return;
+    return () => {
+      refs.forEach((ref, index) => {
+        const cleanup = cleanups[index];
+        if (cleanup) cleanup();
+        else setRef(ref, null);
+      });
+    };
   };
   return node.merged as React.RefCallback<T>;
 }

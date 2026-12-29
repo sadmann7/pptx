@@ -45,6 +45,23 @@ describe("mergeRefs", () => {
     expect(callback).toHaveBeenCalledWith(node);
   });
 
+  it("runs a callback ref's cleanup instead of calling it with null", () => {
+    const objectRef = React.createRef<HTMLDivElement>();
+    const cleanup = vi.fn();
+    const withCleanup = vi.fn(() => cleanup);
+    const withoutCleanup = vi.fn();
+    const { unmount } = render(
+      <div ref={mergeRefs(objectRef, withCleanup, withoutCleanup)} />,
+    );
+    const node = objectRef.current;
+
+    unmount();
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(withCleanup.mock.calls).toEqual([[node]]);
+    expect(withoutCleanup.mock.calls).toEqual([[node], [null]]);
+    expect(objectRef.current).toBeNull();
+  });
+
   it("returns the same callback for the same refs", () => {
     const objectRef = React.createRef<HTMLDivElement>();
     const callback = vi.fn();
