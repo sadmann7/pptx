@@ -2100,8 +2100,7 @@ interface SlideActions {
 
 type SlideMove = "up" | "down" | "start" | "end";
 
-function focusActiveThumbnail() {
-  const { activeElement } = document;
+function focusActiveThumbnail(activeElement = document.activeElement) {
   requestAnimationFrame(() => {
     const hasFocusMoved =
       document.activeElement !== activeElement &&
@@ -2166,8 +2165,9 @@ function useSlideActions(store: PresentationStore): SlideActions {
       duplicate: (slideId) =>
         goToCreated(store.edit({ type: "duplicateSlide", slideId })),
       async remove(slideId) {
+        const { activeElement } = document;
         await store.edit({ type: "deleteSlide", slideId });
-        focusActiveThumbnail();
+        focusActiveThumbnail(activeElement);
       },
       async move(slideId, to) {
         const toIndex = targetIndex(slideId, to);
@@ -2626,8 +2626,11 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
             (nativeEvent instanceof PointerEvent &&
               nativeEvent.pointerType !== "" &&
               nativeEvent.pointerType !== "mouse");
+          const view = event.currentTarget
+            .querySelector("[data-slot=presentation-viewport]")
+            ?.getBoundingClientRect();
           // From the keyboard, the event is at the middle of the slide, which has focus.
-          if (!anchor || mode === "text" || isPointer) return;
+          if (!anchor || !view || mode === "text" || isPointer) return;
           event.preventBaseUIHandler();
           event.preventDefault();
           const { x, y, width, height } = anchor.getBoundingClientRect();
@@ -2636,8 +2639,11 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
               bubbles: true,
               cancelable: true,
               button: 2,
-              clientX: x + width / 2,
-              clientY: y + height / 2,
+              clientX: Math.min(Math.max(x + width / 2, view.left), view.right),
+              clientY: Math.min(
+                Math.max(y + height / 2, view.top),
+                view.bottom,
+              ),
             }),
           );
         }}

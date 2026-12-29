@@ -43,6 +43,39 @@ test("Shift+F10 opens the menu at the selected shape", async ({
   await expect(overlay(page)).toBeFocused();
 });
 
+test("Shift+F10 opens the menu in view when the shape is scrolled away", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "Playwright's keys open no context menu in the others",
+  );
+  await open(page, "word-art.pptx");
+  await page.addStyleTag({
+    content:
+      "[data-slot=presentation-viewport] { width: 500px; height: 300px; overflow: auto }",
+  });
+  await overlay(page).focus();
+  await page.keyboard.press("Tab");
+  await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+  const viewport = page.locator("[data-slot=presentation-viewport]");
+  await page.evaluate(() => window.__editStore!.setZoom(3));
+  await viewport.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    element.scrollLeft = element.scrollWidth;
+  });
+  await page.keyboard.press("Shift+F10");
+  await expect(menu(page)).toBeVisible();
+
+  const box = (await viewport.boundingBox())!;
+  const { x, y } = (await menu(page).boundingBox())!;
+  expect(x).toBeGreaterThanOrEqual(box.x);
+  expect(x).toBeLessThanOrEqual(box.x + box.width);
+  expect(y).toBeGreaterThanOrEqual(box.y);
+  expect(y).toBeLessThanOrEqual(box.y + box.height + 10);
+});
+
 test("choosing a shape from the keyboard moves focus to the slide", async ({
   page,
 }) => {
