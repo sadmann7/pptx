@@ -2095,7 +2095,12 @@ interface SlideActions {
 type SlideMove = "up" | "down" | "start" | "end";
 
 function focusActiveThumbnail() {
+  const { activeElement } = document;
   requestAnimationFrame(() => {
+    const hasFocusMoved =
+      document.activeElement !== activeElement &&
+      document.activeElement !== document.body;
+    if (hasFocusMoved) return;
     const thumbnail = document.querySelector<HTMLElement>(
       "[data-slot=presentation-editor] [role=option][aria-selected=true]",
     );

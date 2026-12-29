@@ -229,6 +229,28 @@ test.describe("keys after undo and redo", () => {
     await expect(thumbnail(page, second)).toBeFocused();
   });
 
+  test("leaves focus on the slide when it moves there right after a delete", async ({
+    page,
+  }) => {
+    await open(page);
+    const [, second] = await readSlideIds(page);
+    await thumbnail(page, second).click();
+    await page.evaluate(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Delete", bubbles: true }),
+      );
+      await window.__editsSettled!();
+      document
+        .querySelector<HTMLElement>("[data-presentation-selection]")!
+        .focus();
+      // The editor moves focus in an animation frame after the delete.
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+    });
+    await expect(page.locator("[data-presentation-selection]")).toBeFocused();
+  });
+
   test("leaves focus on the toolbar's undo button", async ({ page }) => {
     await open(page);
     const [, second] = await readSlideIds(page);
