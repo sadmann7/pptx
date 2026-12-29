@@ -13,6 +13,7 @@ import { useCreatePresentationStore } from "@diceui/pptx";
 import { createRoot } from "react-dom/client";
 
 import { PresentationEditor } from "../../../apps/docs/src/components/presentation-editor";
+import { Toaster } from "../../ui/src/components/sonner";
 
 const file = new URLSearchParams(location.search).get("file") ?? "basic.pptx";
 
@@ -52,7 +53,12 @@ function App() {
       });
   }, [store]);
 
-  return <PresentationEditor store={store} className="h-screen" />;
+  return (
+    <>
+      <PresentationEditor store={store} className="h-screen" />
+      <Toaster />
+    </>
+  );
 }
 
 createRoot(document.getElementById("slide-editor-root")!).render(<App />);
