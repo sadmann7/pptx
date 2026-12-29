@@ -12,6 +12,7 @@ const menu = (page: Page) => page.getByRole("menu", { name: "Shape" });
 async function open(page: Page, deck: string): Promise<void> {
   await page.goto(`/slide-editor.html?file=${deck}`);
   await page.waitForFunction(() => window.__editingReady === true);
+  await page.evaluate(() => window.__editStore!.setZoom(0.4));
   await expect(overlay(page)).toHaveAttribute("data-mode", "idle");
 }
 
