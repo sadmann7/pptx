@@ -2615,7 +2615,34 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
             : null);
       }}
     >
-      <ContextMenuTrigger className="contents">{children}</ContextMenuTrigger>
+      <ContextMenuTrigger
+        className="contents"
+        onContextMenu={(event) => {
+          const { nativeEvent } = event;
+          const isPointer =
+            event.button === 2 ||
+            event.ctrlKey ||
+            (nativeEvent instanceof PointerEvent &&
+              nativeEvent.pointerType !== "" &&
+              nativeEvent.pointerType !== "mouse");
+          // From the keyboard, the event is at the middle of the slide, which has focus.
+          if (!anchor || mode === "text" || isPointer) return;
+          event.preventBaseUIHandler();
+          event.preventDefault();
+          const { x, y, width, height } = anchor.getBoundingClientRect();
+          event.target.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              button: 2,
+              clientX: x + width / 2,
+              clientY: y + height / 2,
+            }),
+          );
+        }}
+      >
+        {children}
+      </ContextMenuTrigger>
       {isShapeMenu ? (
         <ContextMenuContent
           data-presentation-controls=""
