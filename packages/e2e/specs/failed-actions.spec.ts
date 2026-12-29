@@ -1,6 +1,7 @@
 /** The message the docs show when an action can't be done. */
 import { expect, test, type Page } from "@playwright/test";
 
+const CHART = "2";
 const RECTANGLE = "5";
 const SLIDE_LINK = "6";
 
@@ -65,6 +66,23 @@ test.describe("copying what can't be copied", () => {
     await expect(messages(page)).toHaveCount(1);
   });
 });
+
+for (const key of ["ControlOrMeta+x", "Delete"]) {
+  test(`${key} says so when the objects can't be removed`, async ({ page }) => {
+    await open(page);
+    const all = await readNodes(page);
+    await select(page, [RECTANGLE, CHART]);
+    await page.evaluate(() => {
+      const unread = new Blob();
+      unread.arrayBuffer = () => new Promise(() => {});
+      void window.__editStore!.load(unread, { readOnly: false });
+    });
+    await page.keyboard.press(key);
+    await expect(messages(page)).toHaveCount(1);
+    await expect(messages(page)).toHaveText("Couldn't delete the selection");
+    expect(await readNodes(page)).toEqual(all);
+  });
+}
 
 test("undo and redo say so when they fail, and can be tried again", async ({
   page,

@@ -443,6 +443,12 @@ export function PresentationEditor({
                     onRedo={(_status, error) => {
                       if (error) onHistoryError("redo", error);
                     }}
+                    onNodeDelete={(_nodeId, error) => {
+                      if (error && !getIsAbortError(error))
+                        toast.error("Couldn't delete the selection", {
+                          id: "delete-error",
+                        });
+                    }}
                   />
                 </PresentationSlide>
               </PresentationViewport>
@@ -2479,7 +2485,7 @@ function CopyErrors() {
           : `${omittedNodeIds.length} of ${nodes.length} objects`;
       toast.error(`Couldn't ${event.type} ${objects}`, {
         description:
-          "Videos and objects that link to another slide can't be copied.",
+          "Some objects, like videos and links to other slides, can't be copied.",
       });
     }
 
