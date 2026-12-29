@@ -1445,7 +1445,13 @@ function ShapeMenu({
       <DropdownMenuContent
         aria-label="Shape"
         // The armed slide takes focus, so Escape disarms it.
-        finalFocus={false}
+        finalFocus={() =>
+          active
+            ? document.querySelector<HTMLElement>(
+                "[data-slot=presentation-editor] [data-presentation-selection]",
+              )
+            : true
+        }
         className="w-auto"
       >
         <div className="grid grid-cols-4 gap-0.5">
