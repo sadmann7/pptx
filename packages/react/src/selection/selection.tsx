@@ -4590,7 +4590,6 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       if (
         !presentation ||
         !slideId ||
-        !slide ||
         nodes.length === 0 ||
         !event.clipboardData
       )
@@ -4600,7 +4599,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       const nodeIds = nodes.map((node) => node.id);
       const copied = copyNodes(presentation, slideId, nodeIds);
-      const token = stashNodes(slide, copied);
+      const token = stashNodes(presentation, slideId, copied);
       const text = nodes
         .flatMap((node) =>
           node.nodeType === "shape"
@@ -4616,7 +4615,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function pasteClipboard(event: ClipboardEvent): void {
       const data = event.clipboardData;
-      if (!slide || !slideId || !data || !getIsDeckClipboardEvent(event))
+      if (!presentation || !slideId || !data || !getIsDeckClipboardEvent(event))
         return;
       const selectCreated = (result: EditResult) => {
         selectCopies(result.createdNodeIds, isMultiSelect);
@@ -4624,7 +4623,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       };
 
       const token = readClipboardToken(data);
-      const stashed = token ? takeStash(token, slide) : null;
+      const stashed = token ? takeStash(token, presentation, slideId) : null;
       if (stashed) {
         event.preventDefault();
         commitEdit(async () => {

@@ -1,4 +1,4 @@
-import type { NodeClipboard, SlideData } from "@diceui/pptx-core";
+import type { NodeClipboard, PresentationData } from "@diceui/pptx-core";
 
 // Carries only a token: packaging images is async, and a copy event sets its data synchronously.
 const CLIPBOARD_TYPE = "application/x-diceui-pptx";
@@ -9,9 +9,9 @@ export const PASTE_OFFSET = 10;
 interface Stash {
   token: string;
   clipboard: Promise<NodeClipboard>;
-  slide: SlideData;
-  // By slide rather than by id, since a new slide can take a deleted one's id.
-  pastesBySlide: WeakMap<SlideData, number>;
+  presentation: PresentationData;
+  slideId: string;
+  pastesBySlide: WeakMap<PresentationData, Map<string, number>>;
 }
 
 let stash: Stash | null = null;
@@ -50,14 +50,16 @@ export function readClipboardToken(data: DataTransfer): string | null {
 }
 
 export function stashNodes(
-  slide: SlideData,
+  presentation: PresentationData,
+  slideId: string,
   clipboard: Promise<NodeClipboard>,
 ): string {
   const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   stash = {
     token,
     clipboard,
-    slide,
+    presentation,
+    slideId,
     pastesBySlide: new WeakMap(),
   };
   return token;
@@ -65,11 +67,18 @@ export function stashNodes(
 
 export function takeStash(
   token: string,
-  slide: SlideData,
+  presentation: PresentationData,
+  slideId: string,
 ): { clipboard: Promise<NodeClipboard>; offset: number } | null {
   if (!stash || stash.token !== token) return null;
-  const steps =
-    stash.pastesBySlide.get(slide) ?? (stash.slide === slide ? 1 : 0);
-  stash.pastesBySlide.set(slide, steps + 1);
+  let pastes = stash.pastesBySlide.get(presentation);
+  if (!pastes) {
+    pastes = new Map();
+    stash.pastesBySlide.set(presentation, pastes);
+  }
+  const isSourceSlide =
+    stash.presentation === presentation && stash.slideId === slideId;
+  const steps = pastes.get(slideId) ?? (isSourceSlide ? 1 : 0);
+  pastes.set(slideId, steps + 1);
   return { clipboard: stash.clipboard, offset: steps * PASTE_OFFSET };
 }
