@@ -100,6 +100,42 @@ test.describe("pasting while a thumbnail has focus", () => {
       .toEqual([first, [original, x, x + 10, x + 20]]);
   });
 
+  test("pastes in place on a new slide that takes a deleted one's id", async ({
+    page,
+  }) => {
+    await copyToSecondSlide(page, "Tab");
+    await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+    const addSlide = () =>
+      page.evaluate(async () => {
+        const store = window.__editStore!;
+        const { createdSlideId } = await store.edit({ type: "addSlide" });
+        store.goTo(createdSlideId!);
+        return createdSlideId!;
+      });
+    const readPasted = () =>
+      page.evaluate(
+        () => window.__editStore!.getActiveSlide()!.nodes.at(-1)!.position.x,
+      );
+    const [first] = await readSlides(page);
+
+    const slideId = await addSlide();
+    await overlay(page).focus();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+    expect(await readPasted()).toBe(first[0]);
+    await page.evaluate(
+      (id) => window.__editStore!.edit({ type: "deleteSlide", slideId: id }),
+      slideId,
+    );
+
+    expect(await addSlide()).toBe(slideId);
+    await expect(overlay(page)).toHaveAttribute("data-mode", "idle");
+    await overlay(page).focus();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+    expect(await readPasted()).toBe(first[0]);
+  });
+
   test("still deletes the slide when nothing was pasted", async ({ page }) => {
     // The last object links to another slide, so it can't be copied.
     await copyToSecondSlide(page, "Shift+Tab");
