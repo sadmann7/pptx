@@ -9,6 +9,7 @@ import {
   useSlide,
 } from "@diceui/pptx";
 import { cn } from "@pptx/ui/lib/utils";
+import { toast } from "sonner";
 
 import { PresentationEditor } from "@/components/presentation-editor";
 import type { SearchParams } from "@/types";
@@ -87,21 +88,28 @@ function DataToggle({
 
   React.useEffect(() => {
     if (!dataset) return;
-    const src = DATASETS.find((option) => option.value === dataset)?.src;
-    if (!src) {
+    const option = DATASETS.find(({ value }) => value === dataset);
+    if (!option?.src) {
       store.reset();
       return;
     }
     let cancelled = false;
-    fetch(src)
-      .then((response) => response.blob())
-      .then((blob) => {
-        if (!cancelled)
-          return store.load(blob, { defaultSlideIndex: 0, readOnly: false });
+    fetch(option.src)
+      .then((response) => {
+        if (!response.ok) throw new Error(`${option.src}: ${response.status}.`);
+        return response.blob();
       })
+      .then(
+        (blob) => {
+          if (!cancelled)
+            return store.load(blob, { defaultSlideIndex: 0, readOnly: false });
+        },
+        () => {
+          if (!cancelled) toast.error(`Couldn't open ${option.label}`);
+        },
+      )
       .catch(() => {
-        // Load failures show through the store's error state, and a failed
-        // fetch keeps the current deck.
+        // Load failures show through the store's error state.
       });
     return () => {
       cancelled = true;

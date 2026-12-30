@@ -1037,10 +1037,11 @@ export function createStore(): Store {
 
   function applyQueuedUndo(): boolean {
     const previousHistory = historySnapshot();
-    const entry = undoStack.pop();
+    const entry = undoStack.at(-1);
     if (!entry) return false;
     const prevActiveIndex = getActiveSlideIndex();
     entry.result.undo();
+    undoStack.pop();
     redoStack.push(entry);
     // Undoing a duplicate removes the created slide, so its views need invalidating.
     const affected = entry.result.createdSlideId
@@ -1067,7 +1068,7 @@ export function createStore(): Store {
   }
 
   async function applyQueuedRedo(): Promise<boolean> {
-    const entry = redoStack.pop();
+    const entry = redoStack.at(-1);
     if (!entry) return false;
     const { presentation } = state;
     if (!presentation) return false;
@@ -1078,6 +1079,7 @@ export function createStore(): Store {
     if (generation !== deckGeneration) throw ABORT_ERROR;
 
     const previousHistory = historySnapshot();
+    redoStack.pop();
     undoStack.push({ ...entry, result });
     commitEdit(
       result.affectedSlideIds,

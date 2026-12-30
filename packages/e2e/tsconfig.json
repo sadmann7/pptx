@@ -10,7 +10,10 @@
     "skipLibCheck": true,
     "noEmit": true,
     "esModuleInterop": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+    "paths": {
+      "@/*": ["../../apps/docs/src/*"]
+    }
   },
   "include": [
     "harness",

@@ -16,6 +16,7 @@ import {
 import { cn } from "@pptx/ui/lib/utils";
 import { useCopyButton } from "fumadocs-ui/utils/use-copy-button";
 import { Check, ChevronDown, Copy, TextIcon } from "lucide-react";
+import { toast } from "sonner";
 
 import { SITE_URL } from "@/lib/site";
 
@@ -46,19 +47,23 @@ function CopyPageButton({
   }, [markdownUrl]);
 
   const [checked, onClick] = useCopyButton(async () => {
-    const cached = markdownCache.get(markdownUrl);
-    if (cached) {
-      return navigator.clipboard.writeText(cached);
-    }
-
-    setIsLoading(true);
     try {
+      const cached = markdownCache.get(markdownUrl);
+      if (cached) {
+        await navigator.clipboard.writeText(cached);
+        return;
+      }
+
+      setIsLoading(true);
       const response = await fetch(markdownUrl);
       if (!response.ok) throw new Error(`${markdownUrl}: ${response.status}.`);
       const content = await response.text();
       markdownCache.set(markdownUrl, content);
 
-      return navigator.clipboard.writeText(content);
+      await navigator.clipboard.writeText(content);
+    } catch (error) {
+      toast.error("Couldn't copy the page");
+      throw error;
     } finally {
       setIsLoading(false);
     }

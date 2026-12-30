@@ -22,6 +22,7 @@ import type {
   UseSelectionResult,
 } from "@diceui/pptx";
 import {
+  copyNodes,
   getLayoutGroups,
   getPresentationFonts,
   getPresetShapePath,
@@ -342,8 +343,18 @@ function onEditError(error: unknown) {
   toast.error(error instanceof Error ? error.message : "Edit failed");
 }
 
+function onHistoryError(action: "undo" | "redo", error: unknown) {
+  if (getIsAbortError(error)) return;
+  toast.error(`Couldn't ${action} the last change`);
+}
+
 function run(action: () => Promise<unknown>) {
   action().catch(onEditError);
+}
+
+// A failure shows through the selection's `onNodeDelete`.
+function runDelete(remove: () => Promise<unknown>) {
+  remove().catch(() => {});
 }
 
 interface PresentationEditorProps {
@@ -429,10 +440,25 @@ export function PresentationEditor({
             <CanvasContextMenu store={store}>
               <PresentationViewport autoFit autoFitPadding={12} scrollZoom>
                 <PresentationSlide className="empty:hidden!">
-                  <PresentationSelection undoRedoShortcuts />
+                  <PresentationSelection
+                    undoRedoShortcuts
+                    onUndo={(_status, error) => {
+                      if (error) onHistoryError("undo", error);
+                    }}
+                    onRedo={(_status, error) => {
+                      if (error) onHistoryError("redo", error);
+                    }}
+                    onNodeDelete={(_nodeId, error) => {
+                      if (error && !getIsAbortError(error))
+                        toast.error("Couldn't delete the selection", {
+                          id: "delete-error",
+                        });
+                    }}
+                  />
                 </PresentationSlide>
               </PresentationViewport>
             </CanvasContextMenu>
+            <CopyErrors />
             <MultiSelectBar />
             {floatingToolbar && <FloatingToolbar store={store} />}
           </PresentationContent>
@@ -1092,7 +1118,9 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
             label="Undo"
             shortcut={["mod", "Z"]}
             disabled={!canUndo || status === "loading"}
-            onClick={() => run(undo)}
+            onClick={() =>
+              undo().catch((error) => onHistoryError("undo", error))
+            }
           >
             <Undo2Icon />
           </ToolbarIconButton>
@@ -1100,7 +1128,9 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
             label="Redo"
             shortcut={["mod", "shift", "Z"]}
             disabled={!canRedo || status === "loading"}
-            onClick={() => run(redo)}
+            onClick={() =>
+              redo().catch((error) => onHistoryError("redo", error))
+            }
           >
             <Redo2Icon />
           </ToolbarIconButton>
@@ -1380,7 +1410,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant="destructive"
-                    onClick={() => run(remove)}
+                    onClick={() => runDelete(remove)}
                   >
                     Delete
                     <DropdownMenuShortcut>
@@ -2446,6 +2476,51 @@ function FloatingToolbar({ store }: { store: PresentationStore }) {
   );
 }
 
+function CopyErrors() {
+  const { presentation } = usePresentation();
+  const { slideId } = useSlide();
+  const { mode, nodes } = useSelection();
+
+  React.useEffect(() => {
+    if (!presentation || !slideId || mode === "text") return;
+    const deck = presentation;
+    const copiedSlideId = slideId;
+
+    async function onCopy(event: ClipboardEvent) {
+      // The selection prevents the default only for the objects it copies.
+      if (!event.defaultPrevented || nodes.length === 0) return;
+      const { omittedNodeIds } = await copyNodes(
+        deck,
+        copiedSlideId,
+        nodes.map((node) => node.id),
+      );
+      if (omittedNodeIds.length === 0) return;
+      const objects =
+        nodes.length === 1
+          ? "this object"
+          : `${omittedNodeIds.length} of ${nodes.length} objects`;
+      toast.error(`Couldn't ${event.type} ${objects}`, {
+        description:
+          "Some objects, like videos and links to other slides, can't be copied.",
+      });
+    }
+
+    function onClipboardEvent(event: ClipboardEvent) {
+      run(() => onCopy(event));
+    }
+
+    // On the window, so the selection's own handlers on the document run first.
+    window.addEventListener("copy", onClipboardEvent);
+    window.addEventListener("cut", onClipboardEvent);
+    return () => {
+      window.removeEventListener("copy", onClipboardEvent);
+      window.removeEventListener("cut", onClipboardEvent);
+    };
+  }, [presentation, slideId, mode, nodes]);
+
+  return null;
+}
+
 // Below the slide rather than over it, so no shape hides behind it at any zoom.
 function MultiSelectBar() {
   const {
@@ -2498,7 +2573,7 @@ function MultiSelectBar() {
       </ToolbarButton>
       <ToolbarButton
         disabled={isEmpty}
-        onClick={() => run(remove)}
+        onClick={() => runDelete(remove)}
         render={
           <Button
             variant="ghost"
@@ -2771,7 +2846,10 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
             </ContextMenuItem>
           )}
           <ContextMenuSeparator />
-          <ContextMenuItem variant="destructive" onClick={() => run(remove)}>
+          <ContextMenuItem
+            variant="destructive"
+            onClick={() => runDelete(remove)}
+          >
             <Trash2Icon />
             Delete
           </ContextMenuItem>

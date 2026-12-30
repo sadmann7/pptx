@@ -185,6 +185,40 @@ describe("undo / redo", () => {
     await expect(store.redo()).resolves.toBe(false);
   });
 
+  it("keeps an undo or redo that fails, so it can be tried again", async () => {
+    const store = await editableStore();
+    const slideId = store.getState().presentation!.slides[0].id;
+    const editOf = (text: string) => ({
+      type: "setTextRun" as const,
+      slideId,
+      nodeId: "2",
+      paragraphIndex: 0,
+      runIndex: 0,
+      text,
+    });
+    await store.edit(editOf("First"));
+    const op = editOf("Second");
+    const result = await store.edit(op);
+
+    const { undo } = result;
+    result.undo = () => {
+      throw new Error("undo failed");
+    };
+    await expect(store.undo()).rejects.toThrow("undo failed");
+    expect(store.canRedo()).toBe(false);
+    result.undo = undo;
+    expect(await store.undo()).toBe(true);
+    expect(slideText(store, 0)).toBe("First");
+
+    op.nodeId = "missing";
+    await expect(store.redo()).rejects.toThrow();
+    expect(store.canRedo()).toBe(true);
+    op.nodeId = "2";
+    expect(await store.redo()).toBe(true);
+    expect(slideText(store, 0)).toBe("Second");
+    expect(store.canRedo()).toBe(false);
+  });
+
   it("a new edit clears the redo stack", async () => {
     const store = await editableStore();
     const slideId = store.getState().presentation!.slides[0].id;

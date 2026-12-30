@@ -74,6 +74,11 @@ export default defineConfig({
   // The thumbnail harness is the only JSX here and needs no refresh tooling,
   // so esbuild's automatic runtime replaces @vitejs/plugin-react.
   esbuild: { jsx: "automatic" },
+  resolve: {
+    alias: {
+      "@/": `${resolve(import.meta.dirname, "../../apps/docs/src")}/`,
+    },
+  },
   server: {
     fs: {
       // Paths are relative to the "harness" root. ".." covers this package
