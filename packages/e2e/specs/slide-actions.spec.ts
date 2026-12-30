@@ -3,8 +3,14 @@ import { expect, test, type Page } from "@playwright/test";
 
 const DECK = "geometry-of-attention-cartesian.pptx";
 
-async function open(page: Page, deck = DECK): Promise<string> {
-  await page.goto(`/slide-editor.html?file=${deck}`);
+async function open(
+  page: Page,
+  deck = DECK,
+  isStyled = false,
+): Promise<string> {
+  await page.goto(
+    `/slide-editor.html?file=${deck}${isStyled ? "&styled" : ""}`,
+  );
   await page.waitForFunction(
     () => window.__editingReady === true || window.__renderError !== undefined,
   );
@@ -385,6 +391,22 @@ test.describe("focus after the slide menu", () => {
     });
   }
 
+  test("shows a ring on the slide until something on it is selected", async ({
+    page,
+  }) => {
+    await open(page, DECK, true);
+    const slide = page.locator("[data-presentation-slide]");
+    const overlay = page.locator("[data-presentation-selection]");
+    const ring = /0px 0px 0px 2px/;
+    await page.getByRole("option", { name: "Slide 1" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(overlay).toBeFocused();
+    await expect(slide).toHaveCSS("box-shadow", ring);
+    await page.keyboard.press("Tab");
+    await expect(overlay).toHaveAttribute("data-mode", "selected");
+    await expect(slide).not.toHaveCSS("box-shadow", ring);
+  });
+
   test("stays on the toolbar's New slide button on a narrow screen", async ({
     page,
   }) => {
@@ -453,4 +475,17 @@ test("offers Edit text only on objects that can hold text", async ({
     await expect(menu).toBeHidden();
     await expect(overlay).toBeFocused();
   }
+});
+
+test("keeps the Layout list on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await open(page, DECK, true);
+  await page.getByRole("button", { name: "Toggle thumbnails" }).click();
+  await page
+    .getByRole("option", { name: "Slide 2" })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Layout" }).click();
+  await expect(page.getByRole("menu", { name: "Layout" })).toBeInViewport({
+    ratio: 1,
+  });
 });

@@ -2218,8 +2218,9 @@ function useSlideActions(store: PresentationStore): SlideActions {
         focusActiveThumbnail();
       },
       async setLayout(slideId, layoutId) {
+        const { activeElement } = document;
         await store.edit({ type: "setSlideLayout", slideId, layoutId });
-        focusActiveThumbnail();
+        focusActiveThumbnail(activeElement);
       },
       canMove(slideId, to) {
         const index = targetIndex(slideId, to);

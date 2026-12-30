@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/postcss";
 import { createReadStream, existsSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { defineConfig, type Plugin } from "vite";
@@ -74,6 +75,13 @@ export default defineConfig({
   // The thumbnail harness is the only JSX here and needs no refresh tooling,
   // so esbuild's automatic runtime replaces @vitejs/plugin-react.
   esbuild: { jsx: "automatic" },
+  css: {
+    postcss: {
+      plugins: [
+        tailwindcss({ base: resolve(import.meta.dirname, "../../apps/docs") }),
+      ],
+    },
+  },
   resolve: {
     alias: {
       "@/": `${resolve(import.meta.dirname, "../../apps/docs/src")}/`,

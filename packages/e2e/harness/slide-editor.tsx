@@ -4,7 +4,8 @@
  * `__editStore` and waits on `__editsSettled`.
  *
  * Query params:
- *   file  deck to load, served from fixtures/ (default basic.pptx)
+ *   file    deck to load, served from fixtures/ (default basic.pptx)
+ *   styled  load the docs' Tailwind styles
  */
 import * as React from "react";
 
@@ -15,7 +16,9 @@ import { createRoot } from "react-dom/client";
 import { PresentationEditor } from "../../../apps/docs/src/components/presentation-editor";
 import { Toaster } from "../../ui/src/components/sonner";
 
-const file = new URLSearchParams(location.search).get("file") ?? "basic.pptx";
+const params = new URLSearchParams(location.search);
+const file = params.get("file") ?? "basic.pptx";
+if (params.has("styled")) await import("../../ui/src/styles/globals.css");
 
 function trackEdits(store: PresentationStore): void {
   const pending = new Set<Promise<unknown>>();
