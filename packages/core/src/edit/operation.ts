@@ -2574,16 +2574,21 @@ export function readImageSize(data: Uint8Array): NodeSize | undefined {
   return undefined;
 }
 
-// An undone image frees its media path in the package, but a renderer may
+// An undone image or a deleted slide frees media paths in the package, but a renderer may
 // still cache a blob URL under it, so a new image must not take it over.
 const issuedMediaPaths = new WeakMap<PresentationData, Set<string>>();
 
-function nextMediaPath(pres: PresentationData, extension: string): string {
+function getIssuedMediaPaths(pres: PresentationData): Set<string> {
   let issued = issuedMediaPaths.get(pres);
   if (!issued) {
     issued = new Set();
     issuedMediaPaths.set(pres, issued);
   }
+  return issued;
+}
+
+function nextMediaPath(pres: PresentationData, extension: string): string {
+  const issued = getIssuedMediaPaths(pres);
   const taken = new Set([
     ...requirePkg(pres).paths(),
     ...pres.media.keys(),
@@ -2652,9 +2657,11 @@ function appendRel(root: Element, id: string, entry: RelEntry): void {
   insertChild(root, element, null);
 }
 
+type RelsOwner = Pick<SlideData, "id" | "rels">;
+
 async function addSlideRels(
   pres: PresentationData,
-  slide: SlideData,
+  slide: RelsOwner,
   entries: RelEntry[],
 ): Promise<PartChange & { ids: string[] }> {
   const sourcePackage = requirePkg(pres);
@@ -2734,7 +2741,7 @@ function getHasAttributeValue(element: Element, value: string): boolean {
 
 async function removeSlideRels(
   pres: PresentationData,
-  slide: SlideData,
+  slide: RelsOwner,
   ids: string[],
 ): Promise<PartChange> {
   const sourcePackage = requirePkg(pres);
@@ -3083,7 +3090,12 @@ function nextPartPaths(
 ): Map<string, string> {
   const split = (path: string) => /^(.*?)(\d{0,6})(\.[^./]*)?$/.exec(path)!;
   let next = 1;
-  for (const path of requirePkg(pres).paths())
+  // A deleted slide's charts and diagrams stay in the model for undo.
+  for (const path of [
+    ...requirePkg(pres).paths(),
+    ...pres.charts.keys(),
+    ...(pres.diagramDrawings?.keys() ?? []),
+  ])
     next = Math.max(next, Number(split(path)[2]) + 1);
   const numbers = new Map<string, number>();
   const taken = new Set<string>();
@@ -4997,50 +5009,150 @@ function applySetSlideBackground(
   };
 }
 
-const LINK_LOCAL_NAMES = ["hlinkClick", "hlinkHover", "hlinkMouseOver"];
+// Part names that differ only in case are the same part.
+function getIsRelTo({ id }: RelsOwner, rel: RelEntry, path: string): boolean {
+  return (
+    !isExternalTargetMode(rel.targetMode) &&
+    resolveRelTarget(containingDir(id), rel.target).toLowerCase() ===
+      path.toLowerCase()
+  );
+}
 
-// A link to a part that has left the package makes PowerPoint repair the file.
-async function removeLinksToSlide(
+// The parts `paths` lead to, themselves included, keyed by lowercase path.
+async function findParts(
   pres: PresentationData,
-  target: SlideData,
-): Promise<PartChange & { slideIds: string[] }> {
-  const undos: (() => void)[] = [];
-  const slideIds: string[] = [];
-  for (const slide of pres.slides) {
-    if (slide === target) continue;
-    const dir = containingDir(slide.id);
-    const ids = [...slide.rels].flatMap(([id, rel]) =>
-      rel.type === SLIDE_REL_TYPE &&
-      !isExternalTargetMode(rel.targetMode) &&
-      resolveRelTarget(dir, rel.target) === target.id
-        ? [id]
-        : [],
+  paths: string[],
+  skipped: Iterable<string>,
+): Promise<Map<string, RelsOwner>> {
+  const sourcePackage = requirePkg(pres);
+  const models = new Map<string, { rels?: Map<string, RelEntry> }>([
+    ...pres.masters,
+    ...pres.layouts,
+    ...pres.slides.map((slide) => [slide.id, slide] as const),
+  ]);
+  const parts = new Map<string, RelsOwner>();
+  const seen = new Set(skipped);
+  let next = paths;
+  while (next.length > 0) {
+    const found = await Promise.all(
+      next.map(async (id) => {
+        const relsPath = id ? relsPathFor(id) : "_rels/.rels";
+        const rels =
+          models.get(id)?.rels ??
+          parseRels((await sourcePackage.readText(relsPath)) ?? "");
+        return { id, rels };
+      }),
     );
-    if (ids.length === 0) continue;
-
-    materializeSlide(pres, slide);
-    const root = requireSpTree(pres, slide).ownerDocument.documentElement;
-    for (const link of LINK_LOCAL_NAMES.flatMap((name) =>
-      descendantsNamed(root, name),
-    )) {
-      if (ids.includes(link.getAttributeNS(R_NS, "id") ?? ""))
-        undos.push(detachElement(link));
+    next = [];
+    for (const part of found) {
+      parts.set(part.id.toLowerCase(), part);
+      seen.add(part.id.toLowerCase());
     }
-    const linked = slide.nodes.filter((node) =>
-      ids.includes(node.hlinkClick?.rId ?? ""),
-    );
-    const actions = linked.map((node) => node.hlinkClick);
-    for (const node of linked) node.hlinkClick = undefined;
-    requirePkg(pres).markDirty(slide.id);
-    undos.push(() => {
-      for (const [i, node] of linked.entries()) node.hlinkClick = actions[i];
-    });
-
-    const unused = ids.filter((id) => !getHasAttributeValue(root, id));
-    undos.push((await removeSlideRels(pres, slide, unused)).undo);
-    slideIds.push(slide.id);
+    for (const { id, rels } of found) {
+      for (const { target, targetMode } of rels.values()) {
+        if (isExternalTargetMode(targetMode)) continue;
+        const path = resolveRelTarget(containingDir(id), target);
+        if (seen.has(path.toLowerCase()) || !sourcePackage.has(path)) continue;
+        seen.add(path.toLowerCase());
+        next.push(path);
+      }
+    }
   }
-  return { slideIds, undo: undoAll(undos) };
+  return parts;
+}
+
+// Links, and the slide lists of the deck, its custom shows and its outline view.
+const SLIDE_REFERENCE_NAMES = [
+  "hlinkClick",
+  "hlinkHover",
+  "hlinkMouseOver",
+  "sldId",
+  "sld",
+];
+
+// A reference to a part that has left the package makes PowerPoint repair the file.
+async function removeSlideReferences(
+  pres: PresentationData,
+  part: RelsOwner,
+  target: SlideData,
+  slideNumber: string | null,
+): Promise<(() => void)[]> {
+  const ids = [...part.rels].flatMap(([id, rel]) =>
+    getIsRelTo(part, rel, target.id) ? [id] : [],
+  );
+  if (ids.length === 0) return [];
+
+  const sourcePackage = requirePkg(pres);
+  const undos: (() => void)[] = [];
+  const slide = pres.slides.find(({ id }) => id === part.id);
+  if (slide) materializeSlide(pres, slide);
+  const liveRoot = sourcePackage.getXmlRoot(part.id);
+  const text = liveRoot ? "" : ((await sourcePackage.readText(part.id)) ?? "");
+  const root = (liveRoot ?? parseXml(text)).element;
+  if (!root) return [(await removeSlideRels(pres, part, ids)).undo];
+
+  const linkedIds = new Set<string>();
+  for (const element of SLIDE_REFERENCE_NAMES.flatMap((name) =>
+    descendantsNamed(root, name),
+  )) {
+    const id = new SafeXmlNode(element).attr("r:id") ?? "";
+    // Sections list slides by number instead of by relationship.
+    const isInSection =
+      element.localName === "sldId" &&
+      element.parentElement?.parentElement?.localName === "section" &&
+      element.getAttribute("id") === slideNumber;
+    if (!ids.includes(id) && !isInSection) continue;
+    linkedIds.add(id);
+    undos.push(detachElement(element));
+  }
+  // A slide zoom turns into the picture it shows where zooms aren't supported.
+  for (const zoom of descendantsNamed(root, "sldZmObj")) {
+    if (zoom.getAttribute("sldId") !== slideNumber) continue;
+    let content = zoom.parentElement;
+    while (content && content.localName !== "AlternateContent")
+      content = content.parentElement;
+    const picture =
+      content && childNamed(content, "Fallback")?.firstElementChild;
+    if (picture)
+      undos.push(replaceElement(content!, picture.cloneNode(true) as Element));
+  }
+
+  if (undos.length > 0) {
+    if (liveRoot) {
+      sourcePackage.markDirty(part.id);
+    } else {
+      sourcePackage.setEntry(part.id, serializePartText(root, text));
+      undos.push(() => sourcePackage.setEntry(part.id, text));
+    }
+  }
+  for (const node of slide?.nodes ?? []) {
+    const { hlinkClick } = node;
+    if (!ids.includes(hlinkClick?.rId ?? "")) continue;
+    node.hlinkClick = undefined;
+    undos.push(() => {
+      node.hlinkClick = hlinkClick;
+    });
+  }
+
+  const unused = ids.filter((id) => !getHasAttributeValue(root, id));
+  undos.push((await removeSlideRels(pres, part, unused)).undo);
+
+  // A duplicated slide shares its notes, which have to name a slide that's left.
+  const notesOwner = pres.slides.find(
+    (other) =>
+      other !== target &&
+      [...other.rels.values()].some(
+        (rel) =>
+          rel.type.endsWith("/notesSlide") && getIsRelTo(other, rel, part.id),
+      ),
+  );
+  if (notesOwner && unused.some((id) => !linkedIds.has(id))) {
+    const { undo } = await addSlideRels(pres, part, [
+      { type: SLIDE_REL_TYPE, target: encodeURI(`/${notesOwner.id}`) },
+    ]);
+    undos.push(undo);
+  }
+  return undos;
 }
 
 async function applyDeleteSlide(
@@ -5055,67 +5167,63 @@ async function applyDeleteSlide(
   const { sourcePackage } = ctx;
   const slide = findSlide(pres, op.slideId);
   const slideIndex = pres.slides.indexOf(slide);
-  const { element: sldIdElement, rId } = findSldIdEntry(ctx, op.slideId);
-  const slideRelsPath = relsPathFor(slide.id);
-
-  // Unsaved edits live in the XML root, which undo attaches again.
-  const slideBytes = await sourcePackage.snapshot().readBytes(slide.id);
-  const slideRelsBytes = await sourcePackage.readBytes(slideRelsPath);
-  const slideXmlRoot = sourcePackage.getXmlRoot(slide.id);
-  const ctText = (await sourcePackage.readText(CONTENT_TYPES_PATH)) ?? "";
-  const links = await removeLinksToSlide(pres, slide);
-
-  const sldIdRef = sldIdElement.nextElementSibling;
-  removeChild(sldIdElement);
-  sourcePackage.markDirty(PRESENTATION_PATH);
-
-  const relsRoot = parseXml(ctx.relsText);
-  const relsRootElement = requireElement(relsRoot, "presentation rels root");
-  const relNode = relsRoot
-    .children("Relationship")
-    .find((r) => r.attr("Id") === rId);
-  if (relNode?.element) {
-    removeChild(relNode.element);
-  }
-  sourcePackage.setEntry(
-    PRESENTATION_RELS_PATH,
-    serializePartText(relsRootElement, ctx.relsText),
+  const slideNumber = findSldIdEntry(ctx, op.slideId).element.getAttribute(
+    "id",
   );
 
-  const ctRoot = parseXml(ctText);
-  const ctRootElement = requireElement(ctRoot, "[Content_Types].xml root");
-  const overrideNode = ctRoot
-    .children("Override")
-    .find((o) => o.attr("PartName") === `/${slide.id}`);
-  if (overrideNode?.element) {
-    removeChild(overrideNode.element);
-    sourcePackage.setEntry(
-      CONTENT_TYPES_PATH,
-      serializePartText(ctRootElement, ctText),
+  const keptParts = await findParts(
+    pres,
+    [
+      "",
+      PRESENTATION_PATH,
+      ...pres.layouts.keys(),
+      ...pres.slides.flatMap(({ id }) => (id === slide.id ? [] : [id])),
+    ],
+    [slide.id.toLowerCase()],
+  );
+  const removedParts = await findParts(pres, [slide.id], keptParts.keys());
+
+  const undos: (() => void)[] = [];
+  const affectedSlideIds = [slide.id];
+  for (const part of keptParts.values()) {
+    const undoPart = await removeSlideReferences(
+      pres,
+      part,
+      slide,
+      slideNumber,
     );
+    undos.push(...undoPart);
+    if (undoPart.length > 0 && pres.slides.some(({ id }) => id === part.id))
+      affectedSlideIds.push(part.id);
   }
 
-  // Media parts stay: they may be shared, and orphans are harmless.
-  sourcePackage.deleteEntry(slide.id);
-  sourcePackage.deleteEntry(slideRelsPath);
+  const ctText = (await sourcePackage.readText(CONTENT_TYPES_PATH)) ?? "";
+  const ctRoot = parseXml(ctText);
+  for (const override of ctRoot.children("Override")) {
+    const path = resolveRelTarget("", override.attr("PartName") ?? "");
+    if (removedParts.has(path.toLowerCase())) removeChild(override.element!);
+  }
+  sourcePackage.setEntry(
+    CONTENT_TYPES_PATH,
+    serializePartText(
+      requireElement(ctRoot, "[Content_Types].xml root"),
+      ctText,
+    ),
+  );
+  undos.push(() => sourcePackage.setEntry(CONTENT_TYPES_PATH, ctText));
+
+  for (const { id } of removedParts.values()) {
+    if (id.startsWith("ppt/media/")) getIssuedMediaPaths(pres).add(id);
+    undos.push(sourcePackage.detachEntry(id));
+    undos.push(sourcePackage.detachEntry(relsPathFor(id)));
+  }
 
   pres.slides.splice(slideIndex, 1);
   reindexSlides(pres);
+  undos.push(() => {
+    pres.slides.splice(slideIndex, 0, slide);
+    reindexSlides(pres);
+  });
 
-  return {
-    affectedSlideIds: [slide.id, ...links.slideIds],
-    undo: () => {
-      links.undo();
-      if (slideBytes) sourcePackage.setEntry(slide.id, slideBytes);
-      if (slideRelsBytes) sourcePackage.setEntry(slideRelsPath, slideRelsBytes);
-      // Re-attach the live XML document so the restored slide stays editable.
-      if (slideXmlRoot) sourcePackage.registerXmlRoot(slide.id, slideXmlRoot);
-      sourcePackage.setEntry(PRESENTATION_RELS_PATH, ctx.relsText);
-      sourcePackage.setEntry(CONTENT_TYPES_PATH, ctText);
-      insertChild(ctx.lstElement, sldIdElement, sldIdRef);
-      sourcePackage.markDirty(PRESENTATION_PATH);
-      pres.slides.splice(slideIndex, 0, slide);
-      reindexSlides(pres);
-    },
-  };
+  return { affectedSlideIds, undo: undoAll(undos) };
 }

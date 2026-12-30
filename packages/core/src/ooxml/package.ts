@@ -155,6 +155,24 @@ export class PptxPackage {
     return existed;
   }
 
+  /**
+   * Removes a part, returning a function that puts it back with its unsaved edits.
+   *
+   * @internal
+   */
+  detachEntry(path: string): () => void {
+    if (!this.has(path)) return () => {};
+    const key = this.canonical(path);
+    const content = this.overrides.get(key);
+    const root = this.xmlRoots.get(key);
+    this.deleteEntry(key);
+    return () => {
+      this.deleted.delete(key);
+      if (content) this.overrides.set(key, content);
+      if (root) this.xmlRoots.set(key, root);
+    };
+  }
+
   /** Reads a part's content as save would write it. */
   async readBytes(path: string): Promise<Uint8Array | undefined> {
     const key = this.canonical(path);
