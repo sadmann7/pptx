@@ -190,6 +190,128 @@ function deleteSecond(pres: Deck) {
   });
 }
 
+function duplicateSlide(pres: Deck, number: number) {
+  return applyEdit(pres, {
+    type: "duplicateSlide",
+    slideId: `ppt/slides/slide${number}.xml`,
+  });
+}
+
+// Decks duplicated by earlier versions have two slides on one notes part.
+async function shareNotes(pres: Deck, number: number, owner: number) {
+  const path = `ppt/slides/_rels/slide${number}.xml.rels`;
+  const target = `../notesSlides/notesSlide${owner}.xml`;
+  const text = await pres.sourcePackage!.readText(path);
+  pres.sourcePackage!.setEntry(
+    path,
+    text!.replace(`../notesSlides/notesSlide${number}.xml`, target),
+  );
+  pres.slides[number - 1].rels.get("rId2")!.target = target;
+}
+
+function relTargets(
+  parts: Map<string, string>,
+  path: string,
+  type: string,
+): string[] {
+  const relsPath = path.replace(/([^/]+)$/, "_rels/$1.rels");
+  return [...parseRels(parts.get(relsPath)!).values()].flatMap((rel) =>
+    rel.type.endsWith(`/${type}`)
+      ? [resolveRelTarget(path.replace(/\/[^/]+$/, ""), rel.target)]
+      : [],
+  );
+}
+
+function normalizeParts(parts: Map<string, string>) {
+  return [...parts]
+    .map(([path, text]) => [
+      path,
+      /\.(xml|rels)$/.test(path) ? parseXml(text).element!.outerHTML : text,
+    ])
+    .sort(([a], [b]) => a.localeCompare(b));
+}
+
+describe("duplicateSlide notes", () => {
+  it("gives the copy its own notes that name it", async () => {
+    const pres = await openReferencedDeck();
+    const before = await savedParts(pres);
+
+    const { createdSlideId } = await duplicateSlide(pres, 2);
+
+    const parts = await savedParts(pres);
+    expect(findDangling(parts)).toEqual([]);
+    const [notes, ...others] = relTargets(parts, createdSlideId!, "notesSlide");
+    expect(others).toEqual([]);
+    expect(before.has(notes)).toBe(false);
+    expect(parts.get(notes)).toBe(
+      before.get("ppt/notesSlides/notesSlide2.xml"),
+    );
+    expect(relTargets(parts, notes, "slide")).toEqual([createdSlideId]);
+    expect(parts.get("[Content_Types].xml")).toContain(
+      `<Override PartName="/${notes}" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`,
+    );
+    for (const path of [
+      "ppt/slides/_rels/slide2.xml.rels",
+      "ppt/notesSlides/_rels/notesSlide2.xml.rels",
+    ])
+      expect(parts.get(path)).toBe(before.get(path));
+  });
+
+  it("keeps links in the notes to other slides", async () => {
+    const pres = await openReferencedDeck();
+    const { createdSlideId } = await duplicateSlide(pres, 1);
+    const parts = await savedParts(pres);
+    const [notes] = relTargets(parts, createdSlideId!, "notesSlide");
+    expect(relTargets(parts, notes, "slide")).toEqual([
+      createdSlideId,
+      "ppt/slides/slide2.xml",
+    ]);
+  });
+
+  it("gives a copy of a slide with shared notes its own", async () => {
+    const pres = await openReferencedDeck();
+    await shareNotes(pres, 2, 3);
+    const { createdSlideId } = await duplicateSlide(pres, 2);
+    const parts = await savedParts(pres);
+    const [notes] = relTargets(parts, createdSlideId!, "notesSlide");
+    expect(notes).not.toBe("ppt/notesSlides/notesSlide3.xml");
+    expect(relTargets(parts, notes, "slide")).toEqual([createdSlideId]);
+  });
+
+  it("takes only the copy's notes out when the copy is deleted", async () => {
+    const pres = await openReferencedDeck();
+    const before = await savedParts(pres);
+    const { createdSlideId } = await duplicateSlide(pres, 2);
+    await applyEdit(pres, { type: "deleteSlide", slideId: createdSlideId! });
+    expect(normalizeParts(await savedParts(pres))).toEqual(
+      normalizeParts(before),
+    );
+  });
+
+  it("takes only the original's notes out when the original is deleted", async () => {
+    const pres = await openReferencedDeck();
+    const { createdSlideId } = await duplicateSlide(pres, 2);
+    await deleteSecond(pres);
+    const parts = await savedParts(pres);
+    expect(findDangling(parts)).toEqual([]);
+    const [notes] = relTargets(parts, createdSlideId!, "notesSlide");
+    expect(parts.has(notes)).toBe(true);
+    expect(parts.has("ppt/notesSlides/notesSlide2.xml")).toBe(false);
+  });
+
+  it("undo restores the saved deck, and redo adds the same notes", async () => {
+    const pres = await openReferencedDeck();
+    const before = await savedParts(pres);
+    const result = await duplicateSlide(pres, 2);
+    const duplicated = await savedParts(pres);
+    expect(duplicated.size).toBe(before.size + 4);
+    result.undo();
+    expect(await savedParts(pres)).toEqual(before);
+    await duplicateSlide(pres, 2);
+    expect(await savedParts(pres)).toEqual(duplicated);
+  });
+});
+
 describe("deleteSlide references", () => {
   it("leaves nothing in the saved deck that refers to the slide", async () => {
     const pres = await openReferencedDeck();
@@ -261,19 +383,16 @@ describe("deleteSlide references", () => {
     expect(await savedParts(pres)).toEqual(deleted);
   });
 
-  it("keeps the notes a duplicated slide shares with the deleted one", async () => {
+  it("keeps notes another slide shares with the deleted one", async () => {
     const pres = await openReferencedDeck();
-    await applyEdit(pres, {
-      type: "duplicateSlide",
-      slideId: "ppt/slides/slide2.xml",
-    });
+    await shareNotes(pres, 3, 2);
 
     const result = await deleteSecond(pres);
 
     const parts = await savedParts(pres);
     expect(findDangling(parts)).toEqual([]);
     const notesRels = "ppt/notesSlides/_rels/notesSlide2.xml.rels";
-    expect(parts.get(notesRels)).toContain('Target="/ppt/slides/slide4.xml"');
+    expect(parts.get(notesRels)).toContain('Target="/ppt/slides/slide3.xml"');
     result.undo();
     expect((await savedParts(pres)).get(notesRels)).toContain(
       'Target="../slides/slide2.xml"',
