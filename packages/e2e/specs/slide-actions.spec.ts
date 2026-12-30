@@ -412,13 +412,14 @@ test.describe("focus after the slide menu", () => {
     await expect(overlay).toBeFocused();
     await expect(slide).not.toHaveCSS("box-shadow", ring);
 
+    // WebKit's Shift+Tab stays on a button whose text was clicked, so this is a field.
     await page.evaluate(() => {
-      const button = document.createElement("button");
-      button.textContent = "After the editor";
-      Object.assign(button.style, { position: "fixed", right: 0, bottom: 0 });
-      document.body.append(button);
+      const input = document.createElement("input");
+      input.ariaLabel = "After the editor";
+      Object.assign(input.style, { position: "fixed", right: 0, bottom: 0 });
+      document.body.append(input);
     });
-    await page.getByRole("button", { name: "After the editor" }).click();
+    await page.getByRole("textbox", { name: "After the editor" }).click();
     await page.keyboard.press("Shift+Tab");
     await expect(overlay).toBeFocused();
     await expect(slide).toHaveCSS("box-shadow", ring);
