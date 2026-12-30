@@ -380,6 +380,23 @@ export function PresentationEditor({
   const fileInputId = React.useId();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const openedFileRef = React.useRef(false);
+  const editorRef = React.useRef<HTMLDivElement>(null);
+
+  // Focus moved by script after a click matches :focus-visible too.
+  React.useEffect(() => {
+    function onInput({ type }: Event) {
+      editorRef.current?.toggleAttribute(
+        "data-pointer",
+        type === "pointerdown",
+      );
+    }
+    document.addEventListener("pointerdown", onInput, true);
+    document.addEventListener("keydown", onInput, true);
+    return () => {
+      document.removeEventListener("pointerdown", onInput, true);
+      document.removeEventListener("keydown", onInput, true);
+    };
+  }, []);
 
   const takeOpenedFileFocus = React.useCallback(() => {
     const opened = openedFileRef.current;
@@ -406,18 +423,12 @@ export function PresentationEditor({
 
   return (
     <div
+      ref={editorRef}
       data-slot="presentation-editor"
       className={cn(
         "group/editor flex flex-col overflow-hidden rounded-md border",
         className,
       )}
-      // Focus moved by script after a click matches :focus-visible too.
-      onPointerDownCapture={(event) => {
-        event.currentTarget.dataset.pointer = "";
-      }}
-      onKeyDownCapture={(event) => {
-        delete event.currentTarget.dataset.pointer;
-      }}
     >
       <input
         ref={fileInputRef}

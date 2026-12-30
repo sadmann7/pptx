@@ -411,6 +411,17 @@ test.describe("focus after the slide menu", () => {
     await overlay.click({ position: { x: 4, y: 4 } });
     await expect(overlay).toBeFocused();
     await expect(slide).not.toHaveCSS("box-shadow", ring);
+
+    await page.evaluate(() => {
+      const button = document.createElement("button");
+      button.textContent = "After the editor";
+      Object.assign(button.style, { position: "fixed", right: 0, bottom: 0 });
+      document.body.append(button);
+    });
+    await page.getByRole("button", { name: "After the editor" }).click();
+    await page.keyboard.press("Shift+Tab");
+    await expect(overlay).toBeFocused();
+    await expect(slide).toHaveCSS("box-shadow", ring);
   });
 
   test("stays on the toolbar's New slide button on a narrow screen", async ({
