@@ -4,6 +4,7 @@ import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 
 import { applyEdit } from "../../edit/operation";
+import { removeChild } from "../../edit/xml-mutation";
 import { buildPresentation } from "../../model/presentation";
 import {
   isExternalTargetMode,
@@ -365,11 +366,8 @@ describe("sections", () => {
 
   it("doesn't give a new slide the id of one still listed in a section", async () => {
     const pres = await openReferencedDeck();
-    pres
-      .sourcePackage!.getXmlRoot("ppt/presentation.xml")!
-      .child("sldIdLst")
-      .children("sldId")[2]
-      .element!.remove();
+    const root = pres.sourcePackage!.getXmlRoot("ppt/presentation.xml")!;
+    removeChild(root.child("sldIdLst").children("sldId")[2].element!);
     pres.slides.pop();
     await duplicateSlide(pres, 1);
     expect(await savedSections(pres)).toEqual([
