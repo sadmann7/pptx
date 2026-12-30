@@ -5018,10 +5018,10 @@ function getIsRelTo({ id }: RelsOwner, rel: RelEntry, path: string): boolean {
   );
 }
 
-// The parts `paths` lead to, themselves included, keyed by lowercase path.
+// The parts `startPaths` lead to, themselves included, keyed by lowercase path.
 async function findParts(
   pres: PresentationData,
-  paths: string[],
+  startPaths: string[],
   skipped: Iterable<string>,
 ): Promise<Map<string, RelsOwner>> {
   const sourcePackage = requirePkg(pres);
@@ -5030,9 +5030,12 @@ async function findParts(
     ...pres.layouts,
     ...pres.slides.map((slide) => [slide.id, slide] as const),
   ]);
+  const paths = new Map(
+    sourcePackage.paths().map((path) => [path.toLowerCase(), path]),
+  );
   const parts = new Map<string, RelsOwner>();
   const seen = new Set(skipped);
-  let next = paths;
+  let next = startPaths;
   while (next.length > 0) {
     const found = await Promise.all(
       next.map(async (id) => {
@@ -5051,8 +5054,11 @@ async function findParts(
     for (const { id, rels } of found) {
       for (const { target, targetMode } of rels.values()) {
         if (isExternalTargetMode(targetMode)) continue;
-        const path = resolveRelTarget(containingDir(id), target);
-        if (seen.has(path.toLowerCase()) || !sourcePackage.has(path)) continue;
+        const targetPath = resolveRelTarget(containingDir(id), target);
+        const path = sourcePackage.has(targetPath)
+          ? targetPath
+          : paths.get(targetPath.toLowerCase());
+        if (!path || seen.has(path.toLowerCase())) continue;
         seen.add(path.toLowerCase());
         next.push(path);
       }
@@ -5091,7 +5097,6 @@ async function removeSlideReferences(
   const root = (liveRoot ?? parseXml(text)).element;
   if (!root) return [(await removeSlideRels(pres, part, ids)).undo];
 
-  const linkedIds = new Set<string>();
   for (const element of SLIDE_REFERENCE_NAMES.flatMap((name) =>
     descendantsNamed(root, name),
   )) {
@@ -5102,7 +5107,6 @@ async function removeSlideReferences(
       element.parentElement?.parentElement?.localName === "section" &&
       element.getAttribute("id") === slideNumber;
     if (!ids.includes(id) && !isInSection) continue;
-    linkedIds.add(id);
     undos.push(detachElement(element));
   }
   // A slide zoom turns into the picture it shows where zooms aren't supported.
@@ -5121,8 +5125,13 @@ async function removeSlideReferences(
     if (liveRoot) {
       sourcePackage.markDirty(part.id);
     } else {
-      sourcePackage.setEntry(part.id, serializePartText(root, text));
-      undos.push(() => sourcePackage.setEntry(part.id, text));
+      const write = (content: string) => {
+        sourcePackage.setEntry(part.id, content);
+        if (pres.diagramDrawings?.has(part.id))
+          pres.diagramDrawings.set(part.id, content);
+      };
+      write(serializePartText(root, text));
+      undos.push(() => write(text));
     }
   }
   for (const node of slide?.nodes ?? []) {
@@ -5138,7 +5147,7 @@ async function removeSlideReferences(
   undos.push((await removeSlideRels(pres, part, unused)).undo);
 
   // A duplicated slide shares its notes, which have to name a slide that's left.
-  const notesOwner = pres.slides.find(
+  const notesOwners = pres.slides.filter(
     (other) =>
       other !== target &&
       [...other.rels.values()].some(
@@ -5146,9 +5155,12 @@ async function removeSlideReferences(
           rel.type.endsWith("/notesSlide") && getIsRelTo(other, rel, part.id),
       ),
   );
-  if (notesOwner && unused.some((id) => !linkedIds.has(id))) {
+  const hasOwner = notesOwners.some(({ id }) =>
+    [...part.rels.values()].some((rel) => getIsRelTo(part, rel, id)),
+  );
+  if (notesOwners.length > 0 && !hasOwner) {
     const { undo } = await addSlideRels(pres, part, [
-      { type: SLIDE_REL_TYPE, target: encodeURI(`/${notesOwner.id}`) },
+      { type: SLIDE_REL_TYPE, target: encodeURI(`/${notesOwners[0].id}`) },
     ]);
     undos.push(undo);
   }

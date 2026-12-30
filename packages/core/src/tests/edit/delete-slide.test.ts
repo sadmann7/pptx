@@ -95,7 +95,7 @@ async function openReferencedDeck() {
         ["rId1", "slide", "../slides/slide1.xml"],
         ["rId2", "slide", "../slides/slide2.xml"],
       ),
-      "ppt/notesSlides/notesSlide2.xml": notesXml(),
+      "ppt/notesSlides/notesSlide2.xml": notesXml(linkedShape(2, "rId1")),
       "ppt/notesSlides/_rels/notesSlide2.xml.rels": relsXml([
         "rId1",
         "slide",
@@ -280,5 +280,58 @@ describe("deleteSlide references", () => {
     expect((await savedParts(pres)).get(notesRels)).toContain(
       'Target="../slides/slide2.xml"',
     );
+  });
+
+  it("keeps a part another slide names in different case", async () => {
+    const buffer = await buildCustomPptx({
+      slides: [picture(2, "rId2"), picture(2, "rId2")],
+      extraFiles: {
+        "ppt/media/image1.png": fakePngBytes(),
+        "ppt/slides/_rels/slide1.xml.rels": relsXml(
+          ["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"],
+          ["rId2", "image", "../media/Image1.png"],
+        ),
+        "ppt/slides/_rels/slide2.xml.rels": relsXml(
+          ["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"],
+          ["rId2", "image", "../media/image1.png"],
+        ),
+      },
+    });
+    const pres = buildPresentation(
+      await readPptx(buffer, { keepSourcePackage: true }),
+    );
+    await deleteSecond(pres);
+    expect((await savedParts(pres)).has("ppt/media/image1.png")).toBe(true);
+  });
+
+  it("takes links out of a diagram's drawing, and undo puts them back", async () => {
+    const path = "ppt/diagrams/drawing1.xml";
+    const buffer = await buildCustomPptx({
+      slides: ["", ""],
+      extraFiles: {
+        "ppt/slides/_rels/slide1.xml.rels": relsXml(
+          ["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"],
+          [
+            "rId2",
+            "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing",
+            "../diagrams/drawing1.xml",
+          ],
+        ),
+        [path]: `<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" ${NAMESPACES}><dsp:spTree>${linkedShape(2, "rId1")}</dsp:spTree></dsp:drawing>`,
+        "ppt/diagrams/_rels/drawing1.xml.rels": relsXml([
+          "rId1",
+          "slide",
+          "../slides/slide2.xml",
+        ]),
+      },
+    });
+    const pres = buildPresentation(
+      await readPptx(buffer, { keepSourcePackage: true }),
+    );
+    const result = await deleteSecond(pres);
+    expect(findDangling(await savedParts(pres))).toEqual([]);
+    expect(pres.diagramDrawings!.get(path)).not.toContain("hlinkClick");
+    result.undo();
+    expect(pres.diagramDrawings!.get(path)).toContain("hlinkClick");
   });
 });
