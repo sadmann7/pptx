@@ -391,7 +391,7 @@ test.describe("focus after the slide menu", () => {
     });
   }
 
-  test("shows a ring on the slide until something on it is selected", async ({
+  test("shows a ring on the slide only for the keyboard, with nothing selected", async ({
     page,
   }) => {
     await open(page, DECK, true);
@@ -404,6 +404,12 @@ test.describe("focus after the slide menu", () => {
     await expect(slide).toHaveCSS("box-shadow", ring);
     await page.keyboard.press("Tab");
     await expect(overlay).toHaveAttribute("data-mode", "selected");
+    await expect(slide).not.toHaveCSS("box-shadow", ring);
+
+    await page.keyboard.press("Escape");
+    await expect(slide).toHaveCSS("box-shadow", ring);
+    await overlay.click({ position: { x: 4, y: 4 } });
+    await expect(overlay).toBeFocused();
     await expect(slide).not.toHaveCSS("box-shadow", ring);
   });
 

@@ -408,9 +408,16 @@ export function PresentationEditor({
     <div
       data-slot="presentation-editor"
       className={cn(
-        "flex flex-col overflow-hidden rounded-md border",
+        "group/editor flex flex-col overflow-hidden rounded-md border",
         className,
       )}
+      // Focus moved by script after a click matches :focus-visible too.
+      onPointerDownCapture={(event) => {
+        event.currentTarget.dataset.pointer = "";
+      }}
+      onKeyDownCapture={(event) => {
+        delete event.currentTarget.dataset.pointer;
+      }}
     >
       <input
         ref={fileInputRef}
@@ -440,7 +447,7 @@ export function PresentationEditor({
             <EditorEmpty fileInputId={fileInputId} />
             <CanvasContextMenu store={store}>
               <PresentationViewport autoFit autoFitPadding={12} scrollZoom>
-                <PresentationSlide className="empty:hidden! has-[[data-mode=idle]:focus-visible]:ring-2 has-[[data-mode=idle]:focus-visible]:ring-ring">
+                <PresentationSlide className="ring-ring empty:hidden! group-not-data-pointer/editor:has-[[data-mode=idle]:focus-visible]:ring-2">
                   <PresentationSelection
                     undoRedoShortcuts
                     onUndo={(_status, error) => {
