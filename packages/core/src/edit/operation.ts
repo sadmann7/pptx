@@ -5019,7 +5019,6 @@ function getIsRelTo({ id }: RelsOwner, rel: RelEntry, path: string): boolean {
   );
 }
 
-// The parts `startPaths` lead to, themselves included, keyed by lowercase path.
 async function findParts(
   pres: PresentationData,
   startPaths: string[],
@@ -5071,7 +5070,6 @@ async function findParts(
   return parts;
 }
 
-// Links, and the slide lists of the deck, its custom shows and its outline view.
 const SLIDE_REFERENCE_NAMES = [
   "hlinkClick",
   "hlinkHover",
@@ -5113,7 +5111,6 @@ async function removeSlideReferences(
     if (!ids.includes(id) && !isInSection) continue;
     undos.push(detachElement(element));
   }
-  // A slide zoom turns into the picture it shows where zooms aren't supported.
   for (const zoom of descendantsNamed(root, "sldZmObj")) {
     if (zoom.getAttribute("sldId") !== slideNumber) continue;
     let content = zoom.parentElement;

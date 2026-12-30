@@ -44,7 +44,6 @@ function notesXml(shape = ""): string {
   return `<p:notes ${NAMESPACES}><p:cSld><p:spTree>${shape}</p:spTree></p:cSld></p:notes>`;
 }
 
-// Slide 2 is reachable every way a deck can refer to a slide.
 async function openReferencedDeck() {
   const slide = (number: number, ...rels: [string, string, string][]) => ({
     [`ppt/slides/_rels/slide${number}.xml.rels`]: relsXml(
@@ -160,7 +159,6 @@ async function savedParts(pres: Deck): Promise<Map<string, string>> {
   return parts;
 }
 
-// Every relationship leads to a part, every `r:` attribute to a relationship, and every override to a part.
 function findDangling(parts: Map<string, string>): string[] {
   const dangling: string[] = [];
   for (const [path, text] of parts) {
