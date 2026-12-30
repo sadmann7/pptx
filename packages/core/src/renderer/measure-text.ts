@@ -35,6 +35,8 @@ export function measureShapeText(
   const ctx = createRenderContext(presentation, slide);
   ctx.thumbnail = true;
   ctx.isMeasuring = true;
+  const disposal = new AbortController();
+  ctx.signal = disposal.signal;
   const root = document.createElement("div");
   resetTypography(root);
   const element = renderShape({ ...shape, textBody }, ctx);
@@ -61,6 +63,7 @@ export function measureShapeText(
     };
   } finally {
     unmount();
+    disposal.abort();
     for (const url of ctx.mediaUrlCache.values()) URL.revokeObjectURL(url);
   }
 }

@@ -1445,7 +1445,13 @@ function ShapeMenu({
       <DropdownMenuContent
         aria-label="Shape"
         // The armed slide takes focus, so Escape disarms it.
-        finalFocus={false}
+        finalFocus={() =>
+          active
+            ? document.querySelector<HTMLElement>(
+                "[data-slot=presentation-editor] [data-presentation-selection]",
+              )
+            : true
+        }
         className="w-auto"
       >
         <div className="grid grid-cols-4 gap-0.5">
@@ -2094,8 +2100,12 @@ interface SlideActions {
 
 type SlideMove = "up" | "down" | "start" | "end";
 
-function focusActiveThumbnail() {
+function focusActiveThumbnail(activeElement = document.activeElement) {
   requestAnimationFrame(() => {
+    const hasFocusMoved =
+      document.activeElement !== activeElement &&
+      document.activeElement !== document.body;
+    if (hasFocusMoved) return;
     const thumbnail = document.querySelector<HTMLElement>(
       "[data-slot=presentation-editor] [role=option][aria-selected=true]",
     );
@@ -2155,8 +2165,9 @@ function useSlideActions(store: PresentationStore): SlideActions {
       duplicate: (slideId) =>
         goToCreated(store.edit({ type: "duplicateSlide", slideId })),
       async remove(slideId) {
+        const { activeElement } = document;
         await store.edit({ type: "deleteSlide", slideId });
-        focusActiveThumbnail();
+        focusActiveThumbnail(activeElement);
       },
       async move(slideId, to) {
         const toIndex = targetIndex(slideId, to);
@@ -2549,6 +2560,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
     canUngroup,
     ungroup,
     anchor,
+    textStyle,
     isMultiSelect,
     setMultiSelect,
   } = useSelection();
@@ -2604,7 +2616,40 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
             : null);
       }}
     >
-      <ContextMenuTrigger className="contents">{children}</ContextMenuTrigger>
+      <ContextMenuTrigger
+        className="contents"
+        onContextMenu={(event) => {
+          const { nativeEvent } = event;
+          const isPointer =
+            event.button === 2 ||
+            event.ctrlKey ||
+            (nativeEvent instanceof PointerEvent &&
+              nativeEvent.pointerType !== "" &&
+              nativeEvent.pointerType !== "mouse");
+          const view = event.currentTarget
+            .querySelector("[data-slot=presentation-viewport]")
+            ?.getBoundingClientRect();
+          // From the keyboard, the event is at the middle of the slide, which has focus.
+          if (!anchor || !view || mode === "text" || isPointer) return;
+          event.preventBaseUIHandler();
+          event.preventDefault();
+          const { x, y, width, height } = anchor.getBoundingClientRect();
+          event.target.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              button: 2,
+              clientX: Math.min(Math.max(x + width / 2, view.left), view.right),
+              clientY: Math.min(
+                Math.max(y + height / 2, view.top),
+                view.bottom,
+              ),
+            }),
+          );
+        }}
+      >
+        {children}
+      </ContextMenuTrigger>
       {isShapeMenu ? (
         <ContextMenuContent
           data-presentation-controls=""
@@ -2628,6 +2673,7 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
         >
           {textNode && !isTextMenu && (
             <ContextMenuItem
+              disabled={textStyle === null}
               onClick={() => {
                 returnFocusRef.current = null;
                 editText(textNode.id);
