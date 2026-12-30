@@ -138,6 +138,7 @@ import {
   TooltipTrigger,
 } from "@pptx/ui/components/tooltip";
 import { useIsMac } from "@pptx/ui/hooks/use-is-mac";
+import { useIsMobile } from "@pptx/ui/hooks/use-mobile";
 import { cn } from "@pptx/ui/lib/utils";
 import {
   AlignVerticalJustifyCenterIcon,
@@ -439,7 +440,7 @@ export function PresentationEditor({
             <EditorEmpty fileInputId={fileInputId} />
             <CanvasContextMenu store={store}>
               <PresentationViewport autoFit autoFitPadding={12} scrollZoom>
-                <PresentationSlide className="empty:hidden!">
+                <PresentationSlide className="empty:hidden! has-[[data-mode=idle]:focus-visible]:ring-2 has-[[data-mode=idle]:focus-visible]:ring-ring">
                   <PresentationSelection
                     undoRedoShortcuts
                     onUndo={(_status, error) => {
@@ -2218,6 +2219,7 @@ function useSlideActions(store: PresentationStore): SlideActions {
       },
       async setLayout(slideId, layoutId) {
         await store.edit({ type: "setSlideLayout", slideId, layoutId });
+        focusActiveThumbnail();
       },
       canMove(slideId, to) {
         const index = targetIndex(slideId, to);
@@ -2272,6 +2274,8 @@ function SlideMenuContent({
   onAction,
   ...props
 }: SlideMenuContentProps & React.ComponentProps<typeof ContextMenuContent>) {
+  const isMobile = useIsMobile();
+
   function runAction(action: () => Promise<unknown>) {
     onAction();
     run(action);
@@ -2302,7 +2306,11 @@ function SlideMenuContent({
               <LayoutTemplateIcon />
               Layout
             </ContextMenuSubTrigger>
-            <ContextMenuSubContent aria-label="Layout" className="w-104 p-2">
+            <ContextMenuSubContent
+              aria-label="Layout"
+              side={isMobile ? "bottom" : "right"}
+              className="w-104 max-w-(--available-width) p-2"
+            >
               <SlideLayoutGrid
                 slideId={slideId}
                 onSelect={(layoutId) =>

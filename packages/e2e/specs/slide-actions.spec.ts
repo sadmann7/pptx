@@ -347,6 +347,44 @@ test.describe("focus after the slide menu", () => {
     }
   }
 
+  for (const { screen, width, input, target } of [
+    { screen: "a narrow", width: 390, input: "a tap", target: "slide" },
+    { screen: "a narrow", width: 390, input: "keys", target: "thumbnail" },
+    { screen: "a wide", width: 1280, input: "a tap", target: "thumbnail" },
+    { screen: "a wide", width: 1280, input: "keys", target: "thumbnail" },
+  ]) {
+    test(`moves to the ${target} after choosing a layout with ${input} on ${screen} screen`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await open(page);
+      if (width === 390)
+        await page.getByRole("button", { name: "Toggle thumbnails" }).click();
+
+      await page
+        .getByRole("option", { name: "Slide 2" })
+        .click({ button: "right" });
+      const trigger = page.getByRole("menuitem", { name: "Layout" });
+      const layout = page.getByRole("menuitemradio").first();
+      if (input === "keys") {
+        await trigger.focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(layout).toBeFocused();
+        await page.keyboard.press("Enter");
+      } else {
+        await trigger.click();
+        await layout.click();
+      }
+
+      await page.waitForFunction(() => window.__editStore!.canUndo());
+      await expect(
+        target === "slide"
+          ? page.locator("[data-presentation-selection]")
+          : page.getByRole("option", { selected: true }),
+      ).toBeFocused();
+    });
+  }
+
   test("stays on the toolbar's New slide button on a narrow screen", async ({
     page,
   }) => {
