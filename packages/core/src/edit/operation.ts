@@ -49,6 +49,7 @@ import { parseOoxmlBool } from "../ooxml/boolean";
 import type { PptxPackage } from "../ooxml/package";
 import {
   containingDir,
+  decodeZipPath,
   isExternalTargetMode,
   parseRels,
   RelEntry,
@@ -5031,7 +5032,10 @@ async function findParts(
     ...pres.slides.map((slide) => [slide.id, slide] as const),
   ]);
   const paths = new Map(
-    sourcePackage.paths().map((path) => [path.toLowerCase(), path]),
+    sourcePackage.paths().map((path) => {
+      const decoded = decodeZipPath(path);
+      return [decoded.toLowerCase(), decoded];
+    }),
   );
   const parts = new Map<string, RelsOwner>();
   const seen = new Set(skipped);
@@ -5143,7 +5147,8 @@ async function removeSlideReferences(
     });
   }
 
-  const unused = ids.filter((id) => !getHasAttributeValue(root, id));
+  const usedIds = relationshipIdsIn(root);
+  const unused = ids.filter((id) => !usedIds.includes(id));
   undos.push((await removeSlideRels(pres, part, unused)).undo);
 
   // A duplicated slide shares its notes, which have to name a slide that's left.

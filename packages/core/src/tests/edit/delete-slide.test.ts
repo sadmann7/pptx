@@ -286,14 +286,14 @@ describe("deleteSlide references", () => {
     const buffer = await buildCustomPptx({
       slides: [picture(2, "rId2"), picture(2, "rId2")],
       extraFiles: {
-        "ppt/media/image1.png": fakePngBytes(),
+        "ppt/media/my%20image.png": fakePngBytes(),
         "ppt/slides/_rels/slide1.xml.rels": relsXml(
           ["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"],
-          ["rId2", "image", "../media/Image1.png"],
+          ["rId2", "image", "../media/My%20Image.png"],
         ),
         "ppt/slides/_rels/slide2.xml.rels": relsXml(
           ["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"],
-          ["rId2", "image", "../media/image1.png"],
+          ["rId2", "image", "../media/my%20image.png"],
         ),
       },
     });
@@ -301,7 +301,7 @@ describe("deleteSlide references", () => {
       await readPptx(buffer, { keepSourcePackage: true }),
     );
     await deleteSecond(pres);
-    expect((await savedParts(pres)).has("ppt/media/image1.png")).toBe(true);
+    expect((await savedParts(pres)).has("ppt/media/my%20image.png")).toBe(true);
   });
 
   it("takes links out of a diagram's drawing, and undo puts them back", async () => {
@@ -317,7 +317,7 @@ describe("deleteSlide references", () => {
             "../diagrams/drawing1.xml",
           ],
         ),
-        [path]: `<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" ${NAMESPACES}><dsp:spTree>${linkedShape(2, "rId1")}</dsp:spTree></dsp:drawing>`,
+        [path]: `<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" ${NAMESPACES}><dsp:spTree>${linkedShape(2, "rId1")}</dsp:spTree><dsp:dataModelExt relId="rId1"/></dsp:drawing>`,
         "ppt/diagrams/_rels/drawing1.xml.rels": relsXml([
           "rId1",
           "slide",
