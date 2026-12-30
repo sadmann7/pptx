@@ -28,6 +28,13 @@ const readNodes = (page: Page) =>
     window.__editStore!.getActiveSlide()!.nodes.map((node) => node.id),
   );
 
+const stallLoad = (page: Page) =>
+  page.evaluate(() => {
+    const unread = new Blob();
+    unread.arrayBuffer = () => new Promise(() => {});
+    void window.__editStore!.load(unread, { readOnly: false });
+  });
+
 test.describe("copying what can't be copied", () => {
   for (const { key, action } of [
     { key: "c", action: "copy" },
@@ -72,17 +79,27 @@ for (const key of ["ControlOrMeta+x", "Delete"]) {
     await open(page);
     const all = await readNodes(page);
     await select(page, [RECTANGLE, CHART]);
-    await page.evaluate(() => {
-      const unread = new Blob();
-      unread.arrayBuffer = () => new Promise(() => {});
-      void window.__editStore!.load(unread, { readOnly: false });
-    });
+    await stallLoad(page);
     await page.keyboard.press(key);
     await expect(messages(page)).toHaveCount(1);
     await expect(messages(page)).toHaveText("Couldn't delete the selection");
     expect(await readNodes(page)).toEqual(all);
   });
 }
+
+test("Delete in the shape menu says so once when it fails", async ({
+  page,
+}) => {
+  await open(page);
+  await select(page, [RECTANGLE]);
+  await stallLoad(page);
+  await page
+    .locator(`[data-presentation-slide] [data-pptx-node-id="${RECTANGLE}"]`)
+    .click({ button: "right", force: true });
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(messages(page)).toHaveCount(1);
+  await expect(messages(page)).toHaveText("Couldn't delete the selection");
+});
 
 test("undo and redo say so when they fail, and can be tried again", async ({
   page,

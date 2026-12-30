@@ -352,6 +352,11 @@ function run(action: () => Promise<unknown>) {
   action().catch(onEditError);
 }
 
+// A failure shows through the selection's `onNodeDelete`.
+function runDelete(remove: () => Promise<unknown>) {
+  remove().catch(() => {});
+}
+
 interface PresentationEditorProps {
   store: PresentationStore;
   className?: string;
@@ -1405,7 +1410,7 @@ function EditorToolbar({ store, onOpen }: EditorToolbarProps) {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant="destructive"
-                    onClick={() => run(remove)}
+                    onClick={() => runDelete(remove)}
                   >
                     Delete
                     <DropdownMenuShortcut>
@@ -2557,7 +2562,7 @@ function MultiSelectBar() {
       </ToolbarButton>
       <ToolbarButton
         disabled={isEmpty}
-        onClick={() => run(remove)}
+        onClick={() => runDelete(remove)}
         render={
           <Button
             variant="ghost"
@@ -2795,7 +2800,10 @@ function CanvasContextMenu({ store, children }: CanvasContextMenuProps) {
             </ContextMenuItem>
           )}
           <ContextMenuSeparator />
-          <ContextMenuItem variant="destructive" onClick={() => run(remove)}>
+          <ContextMenuItem
+            variant="destructive"
+            onClick={() => runDelete(remove)}
+          >
             <Trash2Icon />
             Delete
           </ContextMenuItem>
