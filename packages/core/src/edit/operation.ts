@@ -4478,7 +4478,7 @@ async function applyDuplicateSlide(
   }
   let slideRelsText = await sourcePackage.readText(relsPathFor(source.id));
 
-  const slideRels = parseXml(slideRelsText ?? "");
+  const slideRels = parseXml(slideRelsText ?? EMPTY_RELS);
   const notesRel = slideRels
     .children("Relationship")
     .find((rel) => rel.attr("Type")?.endsWith("/notesSlide"));
@@ -4486,11 +4486,10 @@ async function applyDuplicateSlide(
     containingDir(source.id),
     notesRel?.attr("Target") ?? "",
   );
-  const notesText =
-    (notesRel && (await sourcePackage.readText(notesPath))) ?? "";
-  const notesRoot = parseXml(notesText).element;
+  const notesText = notesRel && (await sourcePackage.readText(notesPath));
+  const notesRoot = notesText ? parseXml(notesText).element : null;
   let notes: InsertSlidePartOptions["notes"];
-  if (slideRelsText && notesRel && notesRoot) {
+  if (slideRelsText && notesText && notesRoot) {
     const path = nextPartPaths(pres, [notesPath]).get(notesPath)!;
     notesRel.element!.setAttribute("Target", `/${path}`);
     slideRelsText = serializePartText(slideRels.element!, slideRelsText);
