@@ -1,4 +1,8 @@
-import type { NodeClipboard, PresentationData } from "@diceui/pptx-core";
+import {
+  findSlideNode,
+  type NodeClipboard,
+  type PresentationData,
+} from "@diceui/pptx-core";
 
 // Carries only a token: packaging images is async, and a copy event sets its data synchronously.
 const CLIPBOARD_TYPE = "application/x-diceui-pptx";
@@ -17,8 +21,7 @@ interface Stash {
 
 export interface Cut {
   isPending: boolean;
-  // A new shape can take a cut shape's id, but an undo puts the same element back.
-  elements: (Element | null)[];
+  nodes: { id: string; position: { x: number; y: number } }[];
 }
 
 let stash: Stash | null = null;
@@ -86,9 +89,17 @@ export function takeStash(
     stash.pastesBySlide.set(presentation, pastes);
   }
   const { cut } = stash;
+  // A new shape can take a cut shape's id, but only undo and redo put it back in place.
   const isCutAway =
     cut !== undefined &&
-    (cut.isPending || !cut.elements.some((element) => element?.isConnected));
+    (cut.isPending ||
+      !cut.nodes.some(({ id, position }) => {
+        const match = findSlideNode(presentation, slideId, id);
+        return (
+          match?.node.position.x === position.x &&
+          match.node.position.y === position.y
+        );
+      }));
   const isOnOriginal =
     stash.presentation === presentation &&
     stash.slideId === slideId &&

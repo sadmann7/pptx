@@ -45,7 +45,15 @@ describe("clipboard token", () => {
 });
 
 describe("paste offset", () => {
-  const deck = {} as PresentationData;
+  const deck = {
+    slides: [
+      {
+        id: "slide1",
+        nodes: [{ id: "2", position: { x: 5, y: 5 } }],
+        nodesMaterialized: true,
+      },
+    ],
+  } as PresentationData;
   const otherDeck = {} as PresentationData;
   const copy = (cut?: Cut) =>
     stashNodes(deck, "slide1", Promise.resolve({} as NodeClipboard), cut);
@@ -56,16 +64,21 @@ describe("paste offset", () => {
     expect(offsets(copy(), deck, "slide1")).toEqual([10, 20, 30]);
   });
 
-  it("shifts every paste after the first on the slide of a cut", () => {
-    const element = document.createElement("div");
-    for (const isPending of [true, false]) {
-      const token = copy({ isPending, elements: [element] });
+  it.each([
+    ["is still running", true, { id: "2", position: { x: 5, y: 5 } }],
+    ["has landed", false, { id: "3", position: { x: 5, y: 5 } }],
+    ["had its id reused", false, { id: "2", position: { x: 9, y: 5 } }],
+  ])(
+    "shifts every paste after the first when the cut %s",
+    (_, isPending, node) => {
+      const token = copy({ isPending, nodes: [node] });
       expect(offsets(token, deck, "slide1")).toEqual([0, 10, 20]);
-    }
-  });
+    },
+  );
 
   it("shifts every paste once a cut has failed or been undone", () => {
-    const token = copy({ isPending: false, elements: [document.body] });
+    const nodes = [{ id: "2", position: { x: 5, y: 5 } }];
+    const token = copy({ isPending: false, nodes });
     expect(offsets(token, deck, "slide1")).toEqual([10, 20, 30]);
   });
 

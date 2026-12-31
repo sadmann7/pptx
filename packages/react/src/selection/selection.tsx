@@ -4559,7 +4559,10 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         ({ id }) => !omittedNodeIds.includes(id),
       );
       const copiedIds = copiedNodes.map(({ id }) => id);
-      cut.elements = copiedNodes.map(({ source }) => source.element);
+      cut.nodes = copiedNodes.map(({ id, position }) => ({
+        id,
+        position: { ...position },
+      }));
       try {
         await deleteNodes(copiedIds);
       } finally {
@@ -4609,7 +4612,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       const nodeIds = nodes.map((node) => node.id);
       const copied = copyNodes(presentation, slideId, nodeIds);
-      const cut = isCut ? { isPending: true, elements: [] } : undefined;
+      const cut = isCut ? { isPending: true, nodes: [] } : undefined;
       const token = stashNodes(presentation, slideId, copied, cut);
       const text = nodes
         .flatMap((node) =>

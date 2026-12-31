@@ -165,6 +165,8 @@ test("pastes a cut shape where it was after a new shape takes its id", async ({
 }) => {
   await open(page);
   await page.getByTestId("text-box").click();
+  await expect(overlay(page)).toHaveAttribute("data-mode", "text");
+  await page.keyboard.type("Text");
   await page.keyboard.press("Escape");
   await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
   const [cutId] = await readSelected(page);
@@ -186,4 +188,35 @@ test("pastes a cut shape where it was after a new shape takes its id", async ({
   await page.keyboard.press("ControlOrMeta+v");
   await expect.poll(() => readNodes(page)).toHaveLength(nodeIds.length + 1);
   expect((await readX(page)).at(-1)).toBe(x);
+});
+
+test("pastes beside a cut shape that undo and redo brought back", async ({
+  page,
+}) => {
+  await open(page);
+  const all = await readNodes(page);
+  await page.evaluate(async () => {
+    const store = window.__editStore!;
+    await store.edit({
+      type: "addShape",
+      slideId: store.getActiveSlide()!.id,
+      geometry: "rect",
+      position: { x: 40, y: 40 },
+    });
+  });
+  const id = (await readNodes(page)).at(-1)!;
+  await select(page, [id]);
+  await page.keyboard.press("ControlOrMeta+x");
+  await expect.poll(() => readNodes(page)).toEqual(all);
+  await page.evaluate(async () => {
+    const store = window.__editStore!;
+    await store.undo();
+    await store.undo();
+    await store.redo();
+  });
+  await expect.poll(() => readNodes(page)).toEqual([...all, id]);
+
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect.poll(() => readNodes(page)).toHaveLength(all.length + 2);
+  expect((await readX(page)).at(-1)).toBe(50);
 });
