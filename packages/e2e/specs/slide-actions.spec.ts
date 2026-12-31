@@ -3,8 +3,14 @@ import { expect, test, type Page } from "@playwright/test";
 
 const DECK = "geometry-of-attention-cartesian.pptx";
 
-async function open(page: Page, deck = DECK): Promise<string> {
-  await page.goto(`/slide-editor.html?file=${deck}`);
+async function open(
+  page: Page,
+  deck = DECK,
+  isStyled = false,
+): Promise<string> {
+  await page.goto(
+    `/slide-editor.html?file=${deck}${isStyled ? "&styled" : ""}`,
+  );
   await page.waitForFunction(
     () => window.__editingReady === true || window.__renderError !== undefined,
   );
@@ -347,6 +353,78 @@ test.describe("focus after the slide menu", () => {
     }
   }
 
+  for (const { screen, width, input, target } of [
+    { screen: "a narrow", width: 390, input: "a tap", target: "slide" },
+    { screen: "a narrow", width: 390, input: "keys", target: "thumbnail" },
+    { screen: "a wide", width: 1280, input: "a tap", target: "thumbnail" },
+    { screen: "a wide", width: 1280, input: "keys", target: "thumbnail" },
+  ]) {
+    test(`moves to the ${target} after choosing a layout with ${input} on ${screen} screen`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await open(page);
+      if (width === 390)
+        await page.getByRole("button", { name: "Toggle thumbnails" }).click();
+
+      await page
+        .getByRole("option", { name: "Slide 2" })
+        .click({ button: "right" });
+      const trigger = page.getByRole("menuitem", { name: "Layout" });
+      const layout = page.getByRole("menuitemradio").first();
+      if (input === "keys") {
+        await trigger.focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(layout).toBeFocused();
+        await page.keyboard.press("Enter");
+      } else {
+        await trigger.click();
+        await layout.click();
+      }
+
+      await page.waitForFunction(() => window.__editStore!.canUndo());
+      await expect(
+        target === "slide"
+          ? page.locator("[data-presentation-selection]")
+          : page.getByRole("option", { selected: true }),
+      ).toBeFocused();
+    });
+  }
+
+  test("shows a ring on the slide only for the keyboard, with nothing selected", async ({
+    page,
+  }) => {
+    await open(page, DECK, true);
+    const slide = page.locator("[data-presentation-slide]");
+    const overlay = page.locator("[data-presentation-selection]");
+    const ring = /0px 0px 0px 2px/;
+    await page.getByRole("option", { name: "Slide 1" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(overlay).toBeFocused();
+    await expect(slide).toHaveCSS("box-shadow", ring);
+    await page.keyboard.press("Tab");
+    await expect(overlay).toHaveAttribute("data-mode", "selected");
+    await expect(slide).not.toHaveCSS("box-shadow", ring);
+
+    await page.keyboard.press("Escape");
+    await expect(slide).toHaveCSS("box-shadow", ring);
+    await overlay.click({ position: { x: 4, y: 4 } });
+    await expect(overlay).toBeFocused();
+    await expect(slide).not.toHaveCSS("box-shadow", ring);
+
+    // WebKit's Shift+Tab stays on a button whose text was clicked, so this is a field.
+    await page.evaluate(() => {
+      const input = document.createElement("input");
+      input.ariaLabel = "After the editor";
+      Object.assign(input.style, { position: "fixed", right: 0, bottom: 0 });
+      document.body.append(input);
+    });
+    await page.getByRole("textbox", { name: "After the editor" }).click();
+    await page.keyboard.press("Shift+Tab");
+    await expect(overlay).toBeFocused();
+    await expect(slide).toHaveCSS("box-shadow", ring);
+  });
+
   test("stays on the toolbar's New slide button on a narrow screen", async ({
     page,
   }) => {
@@ -415,4 +493,17 @@ test("offers Edit text only on objects that can hold text", async ({
     await expect(menu).toBeHidden();
     await expect(overlay).toBeFocused();
   }
+});
+
+test("keeps the Layout list on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await open(page, DECK, true);
+  await page.getByRole("button", { name: "Toggle thumbnails" }).click();
+  await page
+    .getByRole("option", { name: "Slide 2" })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Layout" }).click();
+  await expect(page.getByRole("menu", { name: "Layout" })).toBeInViewport({
+    ratio: 1,
+  });
 });

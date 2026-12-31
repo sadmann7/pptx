@@ -138,6 +138,7 @@ import {
   TooltipTrigger,
 } from "@pptx/ui/components/tooltip";
 import { useIsMac } from "@pptx/ui/hooks/use-is-mac";
+import { useIsMobile } from "@pptx/ui/hooks/use-mobile";
 import { cn } from "@pptx/ui/lib/utils";
 import {
   AlignVerticalJustifyCenterIcon,
@@ -379,6 +380,23 @@ export function PresentationEditor({
   const fileInputId = React.useId();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const openedFileRef = React.useRef(false);
+  const editorRef = React.useRef<HTMLDivElement>(null);
+
+  // Focus moved by script after a click matches :focus-visible too.
+  React.useEffect(() => {
+    function onInput({ type }: Event) {
+      editorRef.current?.toggleAttribute(
+        "data-pointer",
+        type === "pointerdown",
+      );
+    }
+    document.addEventListener("pointerdown", onInput, true);
+    document.addEventListener("keydown", onInput, true);
+    return () => {
+      document.removeEventListener("pointerdown", onInput, true);
+      document.removeEventListener("keydown", onInput, true);
+    };
+  }, []);
 
   const takeOpenedFileFocus = React.useCallback(() => {
     const opened = openedFileRef.current;
@@ -405,9 +423,10 @@ export function PresentationEditor({
 
   return (
     <div
+      ref={editorRef}
       data-slot="presentation-editor"
       className={cn(
-        "flex flex-col overflow-hidden rounded-md border",
+        "group/editor flex flex-col overflow-hidden rounded-md border",
         className,
       )}
     >
@@ -439,7 +458,7 @@ export function PresentationEditor({
             <EditorEmpty fileInputId={fileInputId} />
             <CanvasContextMenu store={store}>
               <PresentationViewport autoFit autoFitPadding={12} scrollZoom>
-                <PresentationSlide className="empty:hidden!">
+                <PresentationSlide className="ring-ring empty:hidden! group-not-data-pointer/editor:has-[[data-mode=idle]:focus-visible]:ring-2">
                   <PresentationSelection
                     undoRedoShortcuts
                     onUndo={(_status, error) => {
@@ -2217,7 +2236,9 @@ function useSlideActions(store: PresentationStore): SlideActions {
         focusActiveThumbnail();
       },
       async setLayout(slideId, layoutId) {
+        const { activeElement } = document;
         await store.edit({ type: "setSlideLayout", slideId, layoutId });
+        focusActiveThumbnail(activeElement);
       },
       canMove(slideId, to) {
         const index = targetIndex(slideId, to);
@@ -2272,6 +2293,8 @@ function SlideMenuContent({
   onAction,
   ...props
 }: SlideMenuContentProps & React.ComponentProps<typeof ContextMenuContent>) {
+  const isMobile = useIsMobile();
+
   function runAction(action: () => Promise<unknown>) {
     onAction();
     run(action);
@@ -2302,7 +2325,11 @@ function SlideMenuContent({
               <LayoutTemplateIcon />
               Layout
             </ContextMenuSubTrigger>
-            <ContextMenuSubContent aria-label="Layout" className="w-104 p-2">
+            <ContextMenuSubContent
+              aria-label="Layout"
+              side={isMobile ? "bottom" : "right"}
+              className="w-104 max-w-(--available-width) p-2"
+            >
               <SlideLayoutGrid
                 slideId={slideId}
                 onSelect={(layoutId) =>
