@@ -408,8 +408,8 @@ describe("sections", () => {
     const after = await savedParts(pres);
     expect(await savedSections(pres)).toEqual(expected);
 
-    const buffer = await writePptx(pres);
-    const reopened = await readPptx(buffer, { keepSourcePackage: true });
+    const saved = await writePptx(pres);
+    const reopened = await readPptx(saved.slice().buffer);
     const slideIds = [
       ...reopened.presentation.matchAll(/<p:sldId [^>]*\bid="(\d+)"/g),
     ].map(([, id]) => id);
