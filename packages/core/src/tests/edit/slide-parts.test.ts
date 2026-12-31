@@ -364,6 +364,86 @@ describe("sections", () => {
     expect(await savedSections(pres)).toEqual([["256"], ["257", "259"], []]);
   });
 
+  // Slides 256 and 257 in the first section, none in the second, 258 and 259 in the third.
+  async function openPairedDeck() {
+    const pres = await openReferencedDeck();
+    const root = pres.sourcePackage!.getXmlRoot("ppt/presentation.xml")!;
+    const [first, second] = [
+      ...root.element!.getElementsByTagName("p14:sldId"),
+    ];
+    first.after(second);
+    await duplicateSlide(pres, 3);
+    return pres;
+  }
+
+  function moveSlide(pres: Deck, number: number, toIndex: number) {
+    return applyEdit(pres, {
+      type: "moveSlide",
+      slideId: `ppt/slides/slide${number}.xml`,
+      toIndex,
+    });
+  }
+
+  it.each([
+    ["within its section", 1, 1, [["257", "256"], [], ["258", "259"]]],
+    ["into the middle of another", 1, 2, [["257"], [], ["258", "256", "259"]]],
+    ["to the start of the deck", 4, 0, [["259", "256", "257"], [], ["258"]]],
+    ["to the end of the deck", 1, 3, [["257"], [], ["258", "259", "256"]]],
+    [
+      "to the first place in its own",
+      4,
+      2,
+      [["256", "257"], [], ["259", "258"]],
+    ],
+    [
+      "past the last slide of the one above",
+      3,
+      1,
+      [["256", "258", "257"], [], ["259"]],
+    ],
+  ])("moves a slide %s", async (_, number, toIndex, expected) => {
+    const pres = await openPairedDeck();
+    const before = await savedParts(pres);
+    const moved = await moveSlide(pres, number, toIndex);
+    const after = await savedParts(pres);
+    expect(await savedSections(pres)).toEqual(expected);
+
+    const buffer = await writePptx(pres);
+    const reopened = await readPptx(buffer, { keepSourcePackage: true });
+    const slideIds = [
+      ...reopened.presentation.matchAll(/<p:sldId [^>]*\bid="(\d+)"/g),
+    ].map(([, id]) => id);
+    expect(slideIds).toEqual(expected.flat());
+
+    moved.undo();
+    expect(await savedParts(pres)).toEqual(before);
+    await moveSlide(pres, number, toIndex);
+    expect(await savedParts(pres)).toEqual(after);
+  });
+
+  it("puts a slide moved between two other sections in the first", async () => {
+    const pres = await openReferencedDeck();
+    await moveSlide(pres, 3, 1);
+    expect(await savedSections(pres)).toEqual([["256", "258"], ["257"], []]);
+  });
+
+  it.each([
+    [1, 0, [["257", "256"], [], ["258"]]],
+    [1, 2, [["256"], [], ["258", "257"]]],
+  ])(
+    "puts slide %i, which was in no section, in one when it moves to %i",
+    async (index, toIndex, expected) => {
+      const pres = await openReferencedDeck();
+      const root = pres.sourcePackage!.getXmlRoot("ppt/presentation.xml")!;
+      root.element!.getElementsByTagName("p14:sldId")[index].remove();
+      const before = await savedParts(pres);
+      const moved = await moveSlide(pres, index + 1, toIndex);
+      expect(await savedSections(pres)).toEqual(expected);
+      moved.undo();
+      expect(await savedParts(pres)).toEqual(before);
+    },
+  );
+
   it("doesn't give a new slide the id of one still listed in a section", async () => {
     const pres = await openReferencedDeck();
     const root = pres.sourcePackage!.getXmlRoot("ppt/presentation.xml")!;
