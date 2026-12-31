@@ -2,6 +2,7 @@ import type { NodeClipboard, PresentationData } from "@diceui/pptx-core";
 import { describe, expect, it } from "vitest";
 
 import {
+  type Cut,
   readClipboardToken,
   stashNodes,
   takeStash,
@@ -46,13 +47,26 @@ describe("clipboard token", () => {
 describe("paste offset", () => {
   const deck = {} as PresentationData;
   const otherDeck = {} as PresentationData;
-  const copy = () =>
-    stashNodes(deck, "slide1", Promise.resolve({} as NodeClipboard));
+  const copy = (cut?: Cut) =>
+    stashNodes(deck, "slide1", Promise.resolve({} as NodeClipboard), cut);
   const offsets = (token: string, target: PresentationData, slideId: string) =>
     [1, 2, 3].map(() => takeStash(token, target, slideId)?.offset);
 
   it("shifts every paste on the copied slide, where the original is in the way", () => {
     expect(offsets(copy(), deck, "slide1")).toEqual([10, 20, 30]);
+  });
+
+  it("shifts every paste after the first on the slide of a cut", () => {
+    const element = document.createElement("div");
+    for (const isPending of [true, false]) {
+      const token = copy({ isPending, elements: [element] });
+      expect(offsets(token, deck, "slide1")).toEqual([0, 10, 20]);
+    }
+  });
+
+  it("shifts every paste once a cut has failed or been undone", () => {
+    const token = copy({ isPending: false, elements: [document.body] });
+    expect(offsets(token, deck, "slide1")).toEqual([10, 20, 30]);
   });
 
   it("shifts every paste after the first on another slide", () => {

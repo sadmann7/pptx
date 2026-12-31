@@ -128,3 +128,62 @@ test("cutting and pasting nothing leaves no undo step", async ({ page }) => {
   await expect.poll(() => readNodes(page)).toEqual(all);
   expect(await canUndo(page)).toBe(false);
 });
+
+const readX = (page: Page) =>
+  page.evaluate(() =>
+    window.__editStore!.getActiveSlide()!.nodes.map((node) => node.position.x),
+  );
+
+for (const isUndone of [false, true]) {
+  test(`pastes a cut shape ${isUndone ? "beside the original once the cut is undone" : "where it was, and the next one beside it"}`, async ({
+    page,
+  }) => {
+    await open(page);
+    const all = await readNodes(page);
+    const x = (await readX(page))[all.indexOf(RECTANGLE)];
+    await select(page, [RECTANGLE]);
+    await page.keyboard.press("ControlOrMeta+x");
+    await expect.poll(() => readNodes(page)).toHaveLength(all.length - 1);
+    if (isUndone) {
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect.poll(() => readNodes(page)).toEqual(all);
+    }
+
+    await page.keyboard.press("ControlOrMeta+v");
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect
+      .poll(() => readX(page))
+      .toHaveLength(all.length + (isUndone ? 2 : 1));
+    expect((await readX(page)).slice(-2)).toEqual(
+      isUndone ? [x + 10, x + 20] : [x, x + 10],
+    );
+  });
+}
+
+test("pastes a cut shape where it was after a new shape takes its id", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByTestId("text-box").click();
+  await page.keyboard.press("Escape");
+  await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+  const [cutId] = await readSelected(page);
+  const x = (await readX(page)).at(-1);
+
+  await page.keyboard.press("ControlOrMeta+x");
+  await expect.poll(() => readNodes(page)).not.toContain(cutId);
+  await page.evaluate(async () => {
+    const store = window.__editStore!;
+    await store.edit({
+      type: "addShape",
+      slideId: store.getActiveSlide()!.id,
+      geometry: "rect",
+      position: { x: 5, y: 5 },
+    });
+  });
+  const nodeIds = await readNodes(page);
+  expect(nodeIds).toContain(cutId);
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect.poll(() => readNodes(page)).toHaveLength(nodeIds.length + 1);
+  expect((await readX(page)).at(-1)).toBe(x);
+});

@@ -12,6 +12,13 @@ interface Stash {
   presentation: PresentationData;
   slideId: string;
   pastesBySlide: WeakMap<PresentationData, Map<string, number>>;
+  cut?: Cut;
+}
+
+export interface Cut {
+  isPending: boolean;
+  // A new shape can take a cut shape's id, but an undo puts the same element back.
+  elements: (Element | null)[];
 }
 
 let stash: Stash | null = null;
@@ -53,6 +60,7 @@ export function stashNodes(
   presentation: PresentationData,
   slideId: string,
   clipboard: Promise<NodeClipboard>,
+  cut?: Cut,
 ): string {
   const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   stash = {
@@ -61,6 +69,7 @@ export function stashNodes(
     presentation,
     slideId,
     pastesBySlide: new WeakMap(),
+    cut,
   };
   return token;
 }
@@ -76,9 +85,15 @@ export function takeStash(
     pastes = new Map();
     stash.pastesBySlide.set(presentation, pastes);
   }
-  const isSourceSlide =
-    stash.presentation === presentation && stash.slideId === slideId;
-  const steps = pastes.get(slideId) ?? (isSourceSlide ? 1 : 0);
+  const { cut } = stash;
+  const isCutAway =
+    cut !== undefined &&
+    (cut.isPending || !cut.elements.some((element) => element?.isConnected));
+  const isOnOriginal =
+    stash.presentation === presentation &&
+    stash.slideId === slideId &&
+    !isCutAway;
+  const steps = pastes.get(slideId) ?? (isOnOriginal ? 1 : 0);
   pastes.set(slideId, steps + 1);
   return { clipboard: stash.clipboard, offset: steps * PASTE_OFFSET };
 }
