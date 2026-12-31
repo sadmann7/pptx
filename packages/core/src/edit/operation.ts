@@ -4457,8 +4457,14 @@ async function applyMoveSlide(
       section !== previousEntry.parentElement &&
       section === nextEntry?.parentElement);
   const neighborEntry = isFirstInSection ? nextEntry : previousEntry;
+  const entryOrder = [previousEntry, currentEntry, nextEntry].flatMap((entry) =>
+    entry ? [sectionEntries.indexOf(entry)] : [],
+  );
+  const isInPlace =
+    currentEntry &&
+    entryOrder.every((value, i) => i === 0 || value > entryOrder[i - 1]);
   const sectionUndos: (() => void)[] = [];
-  if (neighborEntry) {
+  if (neighborEntry && !isInPlace) {
     if (currentEntry) sectionUndos.push(detachElement(currentEntry));
     const entry = currentEntry ?? (neighborEntry.cloneNode() as Element);
     entry.setAttribute("id", id);

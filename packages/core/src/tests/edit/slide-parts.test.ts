@@ -444,6 +444,16 @@ describe("sections", () => {
     },
   );
 
+  it("keeps a slide in its section when moving it back matches the list", async () => {
+    const pres = await openReferencedDeck();
+    const root = pres.sourcePackage!.getXmlRoot("ppt/presentation.xml")!;
+    const [first, second] = root.child("sldIdLst").children("sldId");
+    second.element!.after(first.element!);
+    pres.slides.splice(1, 0, pres.slides.shift()!);
+    await moveSlide(pres, 1, 0);
+    expect(await savedSections(pres)).toEqual([["256"], ["257"], ["258"]]);
+  });
+
   it("doesn't give a new slide the id of one still listed in a section", async () => {
     const pres = await openReferencedDeck();
     const root = pres.sourcePackage!.getXmlRoot("ppt/presentation.xml")!;
