@@ -1,13 +1,17 @@
-import type { NodeClipboard, PresentationData } from "@diceui/pptx-core";
+import {
+  materializeSlide,
+  type NodeClipboard,
+  type PresentationData,
+} from "@diceui/pptx-core";
 import { describe, expect, it } from "vitest";
 
 import {
-  type Cut,
   readClipboardToken,
   stashNodes,
   takeStash,
   writeClipboardToken,
 } from "../selection/clipboard";
+import { editableStore } from "./test-utils";
 
 function fakeDataTransfer(keep?: Set<string>) {
   const data = new Map<string, string>();
@@ -45,18 +49,10 @@ describe("clipboard token", () => {
 });
 
 describe("paste offset", () => {
-  const deck = {
-    slides: [
-      {
-        id: "slide1",
-        nodes: [{ id: "2", position: { x: 5, y: 5 } }],
-        nodesMaterialized: true,
-      },
-    ],
-  } as PresentationData;
+  const deck = {} as PresentationData;
   const otherDeck = {} as PresentationData;
-  const copy = (cut?: Cut) =>
-    stashNodes(deck, "slide1", Promise.resolve({} as NodeClipboard), cut);
+  const copy = () =>
+    stashNodes(deck, "slide1", Promise.resolve({} as NodeClipboard));
   const offsets = (token: string, target: PresentationData, slideId: string) =>
     [1, 2, 3].map(() => takeStash(token, target, slideId)?.offset);
 
@@ -65,22 +61,38 @@ describe("paste offset", () => {
   });
 
   it.each([
-    ["is still running", true, { id: "2", position: { x: 5, y: 5 } }],
-    ["has landed", false, { id: "3", position: { x: 5, y: 5 } }],
-    ["had its id reused", false, { id: "2", position: { x: 9, y: 5 } }],
+    { cut: "is still running", isPending: true, id: "", dx: 0, first: 0 },
+    { cut: "has landed", isPending: false, id: "99", dx: 0, first: 0 },
+    { cut: "had its id reused", isPending: false, id: "", dx: 5, first: 0 },
+    { cut: "failed or was undone", isPending: false, id: "", dx: 0, first: 10 },
   ])(
-    "shifts every paste after the first when the cut %s",
-    (_, isPending, node) => {
-      const token = copy({ isPending, nodes: [node] });
-      expect(offsets(token, deck, "slide1")).toEqual([0, 10, 20]);
+    "starts at $first when the cut $cut",
+    async ({ isPending, id, dx, first }) => {
+      const { presentation } = (await editableStore()).getState();
+      const [slide] = presentation!.slides;
+      materializeSlide(presentation!, slide);
+      const [node] = slide.nodes;
+      const token = stashNodes(
+        presentation!,
+        slide.id,
+        Promise.resolve({} as NodeClipboard),
+        {
+          isPending,
+          nodes: [
+            {
+              id: id || node.id,
+              position: { x: node.position.x + dx, y: node.position.y },
+            },
+          ],
+        },
+      );
+      expect(offsets(token, presentation!, slide.id)).toEqual([
+        first,
+        first + 10,
+        first + 20,
+      ]);
     },
   );
-
-  it("shifts every paste once a cut has failed or been undone", () => {
-    const nodes = [{ id: "2", position: { x: 5, y: 5 } }];
-    const token = copy({ isPending: false, nodes });
-    expect(offsets(token, deck, "slide1")).toEqual([10, 20, 30]);
-  });
 
   it("shifts every paste after the first on another slide", () => {
     const token = copy();

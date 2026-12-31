@@ -164,30 +164,28 @@ test("pastes a cut shape where it was after a new shape takes its id", async ({
   page,
 }) => {
   await open(page);
-  await page.getByTestId("text-box").click();
-  await expect(overlay(page)).toHaveAttribute("data-mode", "text");
-  await page.keyboard.type("Text");
-  await page.keyboard.press("Escape");
-  await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
-  const [cutId] = await readSelected(page);
-  const x = (await readX(page)).at(-1);
+  const addShape = (position: { x: number; y: number }) =>
+    page.evaluate(async (position) => {
+      const store = window.__editStore!;
+      await store.edit({
+        type: "addShape",
+        slideId: store.getActiveSlide()!.id,
+        geometry: "rect",
+        position,
+      });
+    }, position);
+  await addShape({ x: 40, y: 40 });
+  const cutId = (await readNodes(page)).at(-1)!;
+  await select(page, [cutId]);
 
   await page.keyboard.press("ControlOrMeta+x");
   await expect.poll(() => readNodes(page)).not.toContain(cutId);
-  await page.evaluate(async () => {
-    const store = window.__editStore!;
-    await store.edit({
-      type: "addShape",
-      slideId: store.getActiveSlide()!.id,
-      geometry: "rect",
-      position: { x: 5, y: 5 },
-    });
-  });
+  await addShape({ x: 5, y: 5 });
   const nodeIds = await readNodes(page);
   expect(nodeIds).toContain(cutId);
   await page.keyboard.press("ControlOrMeta+v");
   await expect.poll(() => readNodes(page)).toHaveLength(nodeIds.length + 1);
-  expect((await readX(page)).at(-1)).toBe(x);
+  expect((await readX(page)).at(-1)).toBe(40);
 });
 
 test("pastes beside a cut shape that undo and redo brought back", async ({

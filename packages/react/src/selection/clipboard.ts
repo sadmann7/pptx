@@ -88,9 +88,12 @@ export function takeStash(
     pastes = new Map();
     stash.pastesBySlide.set(presentation, pastes);
   }
+  const isSourceSlide =
+    stash.presentation === presentation && stash.slideId === slideId;
   const { cut } = stash;
   // A new shape can take a cut shape's id, but only undo and redo put it back in place.
   const isCutAway =
+    isSourceSlide &&
     cut !== undefined &&
     (cut.isPending ||
       !cut.nodes.some(({ id, position }) => {
@@ -100,11 +103,7 @@ export function takeStash(
           match.node.position.y === position.y
         );
       }));
-  const isOnOriginal =
-    stash.presentation === presentation &&
-    stash.slideId === slideId &&
-    !isCutAway;
-  const steps = pastes.get(slideId) ?? (isOnOriginal ? 1 : 0);
+  const steps = pastes.get(slideId) ?? (isSourceSlide && !isCutAway ? 1 : 0);
   pastes.set(slideId, steps + 1);
   return { clipboard: stash.clipboard, offset: steps * PASTE_OFFSET };
 }
