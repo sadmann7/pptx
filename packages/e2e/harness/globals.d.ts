@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 /**
  * Globals the harness pages assign and the specs and scripts poll.
  */
