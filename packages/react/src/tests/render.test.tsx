@@ -194,6 +194,29 @@ describe("renderElement", () => {
     expect(paramRef.current).toBe(renderRef.current);
   });
 
+  it.each([
+    ["18.3.1", ""],
+    ["19.0.0", true],
+  ])("passes `inert` the way React %s reads it", async (version, expected) => {
+    vi.resetModules();
+    vi.doMock("react", async (importOriginal) => ({
+      ...(await importOriginal<typeof React>()),
+      version,
+    }));
+    try {
+      const { renderElement } = await import("../render");
+      const element = renderElement(
+        "div",
+        {},
+        { state: {}, props: { inert: true } },
+      );
+      expect(element.props).toHaveProperty("inert", expected);
+    } finally {
+      vi.doUnmock("react");
+      vi.resetModules();
+    }
+  });
+
   it("keeps refs attached across re-renders", () => {
     const objectRef = React.createRef<HTMLDivElement>();
     const merged = vi.fn();
