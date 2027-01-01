@@ -4591,11 +4591,13 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function getIsDeckClipboardEvent(event: ClipboardEvent): boolean {
+      const boundary = rootContext?.current ?? rootRef.current;
+      const { activeElement } = document;
+      // Firefox targets the element holding the caret, which can be outside the focused slide.
+      if (activeElement?.hasAttribute("data-presentation-selection"))
+        return boundary?.contains(activeElement) ?? false;
       if (getIsNativeUndoTarget(event.target)) return false;
-      return getIsPresentationEvent(
-        event,
-        rootContext?.current ?? rootRef.current,
-      );
+      return getIsPresentationEvent(event, boundary);
     }
 
     function copySelection(event: ClipboardEvent, isCut: boolean): void {

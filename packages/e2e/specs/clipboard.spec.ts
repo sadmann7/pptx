@@ -218,3 +218,30 @@ test("pastes beside a cut shape that undo and redo brought back", async ({
   await expect.poll(() => readNodes(page)).toHaveLength(all.length + 2);
   expect((await readX(page)).at(-1)).toBe(50);
 });
+
+for (const { name, key, offset } of [
+  { name: "copies", key: "c", offset: 10 },
+  { name: "cuts", key: "x", offset: 0 },
+]) {
+  test(`${name} a shape after Escape ends editing its text`, async ({
+    page,
+  }) => {
+    await open(page);
+    const all = await readNodes(page);
+    await page.getByTestId("text-box").click();
+    await expect(overlay(page)).toHaveAttribute("data-mode", "text");
+    await page.keyboard.type("Text");
+    await page.keyboard.press("Escape");
+    await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+    await expect(overlay(page)).toBeFocused();
+    const edited = await readNodes(page);
+    const x = (await readX(page)).at(-1)!;
+
+    await page.keyboard.press(`ControlOrMeta+${key}`);
+    const rest = key === "x" ? all : edited;
+    await expect.poll(() => readNodes(page)).toEqual(rest);
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect.poll(() => readNodes(page)).toHaveLength(rest.length + 1);
+    expect((await readX(page)).at(-1)).toBe(x + offset);
+  });
+}
