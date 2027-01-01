@@ -312,3 +312,48 @@ for (const contentEditable of ["true", "false"]) {
     expect(await readNodes(page)).toEqual(all);
   });
 }
+
+test("reports where WebKit sends a cut after focus leaves selected page text", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "webkit");
+  await open(page);
+  await select(page, [RECTANGLE]);
+  const seen: unknown[] = [];
+  for (const order of ["select, focus", "focus, select"]) {
+    await page.evaluate((order) => {
+      document.querySelector("#notes")?.remove();
+      const notes = document.createElement("div");
+      notes.id = "notes";
+      notes.textContent = "Notes";
+      document.body.append(notes);
+      const italic = document.querySelector<HTMLElement>(
+        "[data-testid=italic]",
+      )!;
+      const describe = (target: EventTarget | null) =>
+        target instanceof HTMLElement
+          ? `${target.tagName}#${target.id || target.dataset.testid}`
+          : String(target);
+      if (order === "focus, select") italic.focus();
+      getSelection()!.selectAllChildren(notes);
+      if (order === "select, focus") italic.focus();
+      window.addEventListener(
+        "copy",
+        (event) => {
+          const selection = getSelection()!;
+          notes.dataset.seen = [
+            `target ${describe(event.target)}`,
+            `active ${describe(document.activeElement)}`,
+            `selection ${selection.type} ${selection.anchorNode?.nodeName} "${selection}"`,
+          ].join(", ");
+        },
+        { capture: true, once: true },
+      );
+    }, order);
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect(page.locator("#notes")).toHaveAttribute("data-seen", /.+/);
+    seen.push([order, await page.locator("#notes").getAttribute("data-seen")]);
+  }
+  expect(seen).toEqual([]);
+});
