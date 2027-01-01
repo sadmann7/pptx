@@ -288,6 +288,28 @@ it("pastes SmartArt as it was copied when the original changes", async () => {
   ]);
 });
 
+it("resizes duplicated SmartArt without the original", async () => {
+  const pres = await open();
+  const slideId = pres.slides[0].id;
+  const { createdNodeIds } = await applyEdit(pres, {
+    type: "duplicateNode",
+    slideId,
+    nodeId: "3",
+    offset: { x: 0, y: 0 },
+  });
+  await applyEdit(pres, {
+    type: "setNodeTransform",
+    slideId,
+    nodeId: createdNodeIds![0],
+    size: { w: 960, h: 200 },
+  });
+  const diagrams = describeSlide((await save(pres)).reopened, 0).slice(1, 3);
+  expect(diagrams).toEqual([
+    OBJECTS[1].shown,
+    ["group", [80, 400, 960, 200], 280, 280, 280],
+  ]);
+});
+
 it("keeps workbooks apart when their names differ only in letters it replaces", async () => {
   const names = ["工作表1", "工作簿1"].map(
     (name) => `ppt/embeddings/${name}.xlsx`,
