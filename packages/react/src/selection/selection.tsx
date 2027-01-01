@@ -167,8 +167,8 @@ function getIsNativeUndoTarget(target: EventTarget | null): boolean {
 function getIsPresentationEvent(
   event: Event,
   boundary: HTMLElement | null,
+  target = event.target,
 ): boolean {
-  const target = event.target;
   if (!(target instanceof Node)) return true;
   if (
     target === document ||
@@ -179,7 +179,7 @@ function getIsPresentationEvent(
   }
   // An editor toolbar is part of the deck's UI: undo after pressing Bold
   // undoes the bold.
-  if (getIsControlsEvent(event)) return true;
+  if (getIsControlsEvent(event) || getIsControlsTarget(target)) return true;
   return boundary?.contains(target) ?? false;
 }
 
@@ -4591,10 +4591,25 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     function getIsDeckClipboardEvent(event: ClipboardEvent): boolean {
-      if (getIsNativeUndoTarget(event.target)) return false;
+      const { activeElement } = document;
+      const slideElement = rootRef.current?.closest(
+        "[data-presentation-slide]",
+      );
+      const hasTextSelectedElsewhere =
+        window.getSelection()?.isCollapsed === false &&
+        !slideElement?.contains(event.target as Node);
+      // Firefox targets the element holding the caret, which can be outside the focused one.
+      const target =
+        !hasTextSelectedElsewhere &&
+        (activeElement?.hasAttribute("data-presentation-selection") ||
+          getIsControlsTarget(activeElement))
+          ? activeElement
+          : event.target;
+      if (getIsNativeUndoTarget(target)) return false;
       return getIsPresentationEvent(
         event,
         rootContext?.current ?? rootRef.current,
+        target,
       );
     }
 
