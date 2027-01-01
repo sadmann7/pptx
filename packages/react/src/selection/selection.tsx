@@ -53,6 +53,7 @@ import {
   getSelectionChannel,
 } from "./channel";
 import {
+  type Cut,
   readClipboardToken,
   stashNodes,
   takeStash,
@@ -4548,13 +4549,25 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     }
 
     async function cutNodes(
-      nodeIds: string[],
+      nodes: SlideNode[],
       copied: Promise<NodeClipboard>,
+      cut: Cut,
     ): Promise<void> {
       const { omittedNodeIds } = await copied;
       if (store.getState().presentation !== presentation) return;
-      const copiedIds = nodeIds.filter((id) => !omittedNodeIds.includes(id));
-      await deleteNodes(copiedIds);
+      const copiedNodes = nodes.filter(
+        ({ id }) => !omittedNodeIds.includes(id),
+      );
+      const copiedIds = copiedNodes.map(({ id }) => id);
+      cut.nodes = copiedNodes.map(({ id, position }) => ({
+        id,
+        position: { ...position },
+      }));
+      try {
+        await deleteNodes(copiedIds);
+      } finally {
+        cut.isPending = false;
+      }
       if (
         copiedIds.length > 0 &&
         omittedNodeIds.length > 0 &&
@@ -4585,7 +4598,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       );
     }
 
-    function copySelection(event: ClipboardEvent, cut: boolean): void {
+    function copySelection(event: ClipboardEvent, isCut: boolean): void {
       const nodes = selectedNodesRef.current;
       if (
         !presentation ||
@@ -4599,7 +4612,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
       const nodeIds = nodes.map((node) => node.id);
       const copied = copyNodes(presentation, slideId, nodeIds);
-      const token = stashNodes(presentation, slideId, copied);
+      const cut = isCut ? { isPending: true, nodes: [] } : undefined;
+      const token = stashNodes(presentation, slideId, copied, cut);
       const text = nodes
         .flatMap((node) =>
           node.nodeType === "shape"
@@ -4610,7 +4624,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
         )
         .join("\n");
       writeClipboardToken(event.clipboardData, token, text);
-      if (cut) runEdit(() => cutNodes(nodeIds, copied));
+      if (cut) runEdit(() => cutNodes(nodes, copied, cut));
     }
 
     function pasteClipboard(event: ClipboardEvent): void {
