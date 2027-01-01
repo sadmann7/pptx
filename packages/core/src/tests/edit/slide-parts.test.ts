@@ -4,6 +4,7 @@ import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 
 import { applyEdit } from "../../edit/operation";
+import { removeChild } from "../../edit/xml-mutation";
 import { buildPresentation } from "../../model/presentation";
 import {
   isExternalTargetMode,
@@ -309,6 +310,83 @@ describe("duplicateSlide notes", () => {
     expect(await savedParts(pres)).toEqual(before);
     await duplicateSlide(pres, 2);
     expect(await savedParts(pres)).toEqual(duplicated);
+  });
+});
+
+async function savedSections(pres: Deck): Promise<string[][]> {
+  const text = (await savedParts(pres)).get("ppt/presentation.xml")!;
+  return [...text.matchAll(/<p14:section .*?<\/p14:section>/g)].map(
+    ([section]) =>
+      [...section.matchAll(/<p14:sldId id="(\d+)"\/>/g)].map(([, id]) => id),
+  );
+}
+
+describe("sections", () => {
+  it("puts a duplicated slide after the original in its section", async () => {
+    const pres = await openReferencedDeck();
+    const before = await savedParts(pres);
+
+    const first = await duplicateSlide(pres, 2);
+    const second = await duplicateSlide(pres, 2);
+
+    expect(await savedSections(pres)).toEqual([
+      ["256"],
+      ["257", "260", "259"],
+      ["258"],
+    ]);
+    second.undo();
+    first.undo();
+    expect(await savedParts(pres)).toEqual(before);
+  });
+
+  it("puts an added slide in the section of the slide it follows", async () => {
+    const pres = await openReferencedDeck();
+    await applyEdit(pres, {
+      type: "addSlide",
+      afterSlideId: "ppt/slides/slide1.xml",
+    });
+    await applyEdit(pres, { type: "addSlide" });
+    expect(await savedSections(pres)).toEqual([
+      ["256", "259"],
+      ["257"],
+      ["258", "260"],
+    ]);
+  });
+
+  it("uses the nearest section when the slide it follows is in none", async () => {
+    const pres = await openReferencedDeck();
+    const root = pres.sourcePackage!.getXmlRoot("ppt/presentation.xml")!;
+    const [last] = [...root.element!.getElementsByTagName("p14:sldId")].slice(
+      -1,
+    );
+    last.remove();
+    await applyEdit(pres, { type: "addSlide" });
+    expect(await savedSections(pres)).toEqual([["256"], ["257", "259"], []]);
+  });
+
+  it("doesn't give a new slide the id of one still listed in a section", async () => {
+    const pres = await openReferencedDeck();
+    const root = pres.sourcePackage!.getXmlRoot("ppt/presentation.xml")!;
+    removeChild(root.child("sldIdLst").children("sldId")[2].element!);
+    pres.slides.pop();
+    await duplicateSlide(pres, 1);
+    expect(await savedSections(pres)).toEqual([
+      ["256", "259"],
+      ["257"],
+      ["258"],
+    ]);
+  });
+
+  it("leaves a deck without sections without them", async () => {
+    const buffer = await buildCustomPptx({ slides: ["", ""] });
+    const pres = buildPresentation(
+      await readPptx(buffer, { keepSourcePackage: true }),
+    );
+    await duplicateSlide(pres, 1);
+    await applyEdit(pres, { type: "addSlide" });
+    expect((await savedParts(pres)).get("ppt/presentation.xml")).not.toContain(
+      "section",
+    );
   });
 });
 

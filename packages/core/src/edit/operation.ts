@@ -4453,8 +4453,12 @@ function nextRelId(rels: Map<string, RelEntry>): string {
 function nextSldIdNumber(ctx: SlideListContext): number {
   // Slide ids must be >= 256 per the spec.
   let max = 255;
-  for (const sldId of ctx.lstNode.children("sldId")) {
-    const num = Number(sldId.attr("id"));
+  // Sections can still list slides another tool removed.
+  for (const sldId of descendantsNamed(
+    ctx.lstElement.ownerDocument.documentElement,
+    "sldId",
+  )) {
+    const num = Number(sldId.getAttribute("id"));
     if (Number.isFinite(num)) max = Math.max(max, num);
   }
   return max + 1;
@@ -4625,6 +4629,30 @@ async function insertSlidePart(
     sldIdElement,
     afterSldIdElement?.nextElementSibling ?? null,
   );
+
+  const sectionEntries = descendantsNamed(
+    ctx.lstElement.ownerDocument.documentElement,
+    "sldId",
+  ).filter((el) => el.parentElement?.parentElement?.localName === "section");
+  let previousEntry: Element | undefined;
+  // Slides added by earlier versions can be in no section.
+  for (
+    let el = afterSldIdElement;
+    el && !previousEntry;
+    el = el.previousElementSibling
+  ) {
+    const id = el.getAttribute("id");
+    previousEntry = sectionEntries.find((e) => e.getAttribute("id") === id);
+  }
+  const sectionEntry = previousEntry?.cloneNode() as Element | undefined;
+  if (previousEntry && sectionEntry) {
+    sectionEntry.setAttribute("id", sldIdElement.getAttribute("id")!);
+    insertChild(
+      previousEntry.parentElement!,
+      sectionEntry,
+      previousEntry.nextElementSibling,
+    );
+  }
   sourcePackage.markDirty(PRESENTATION_PATH);
 
   const newRoot = parseXml(slideText);
@@ -4657,6 +4685,7 @@ async function insertSlidePart(
       sourcePackage.setEntry(CONTENT_TYPES_PATH, ctText);
       sourcePackage.setEntry(PRESENTATION_RELS_PATH, ctx.relsText);
       removeChild(sldIdElement);
+      if (sectionEntry) removeChild(sectionEntry);
       sourcePackage.markDirty(PRESENTATION_PATH);
       pres.slides.splice(pres.slides.indexOf(newSlide), 1);
       reindexSlides(pres);
