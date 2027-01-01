@@ -486,6 +486,40 @@ describe("sections", () => {
   });
 });
 
+describe("slide ids", () => {
+  it("aren't reused after a delete, and undo and redo give the same ones", async () => {
+    const pres = await openReferencedDeck();
+    const ids = () => pres.slides.map(({ id }) => id);
+    const edits = [
+      () => duplicateSlide(pres, 3),
+      () =>
+        applyEdit(pres, {
+          type: "deleteSlide",
+          slideId: "ppt/slides/slide4.xml",
+        }),
+      () => applyEdit(pres, { type: "addSlide" }),
+    ];
+    const run = async () => {
+      const states = [ids()];
+      const undos: (() => void)[] = [];
+      for (const edit of edits) {
+        undos.unshift((await edit()).undo);
+        states.push(ids());
+      }
+      return { states, undos };
+    };
+
+    const first = await run();
+    expect(first.states[1]).toContain("ppt/slides/slide4.xml");
+    expect(first.states[3].at(-1)).toBe("ppt/slides/slide5.xml");
+    expect(findDangling(await savedParts(pres))).toEqual([]);
+
+    first.undos.forEach((undo) => undo());
+    expect(ids()).toEqual(first.states[0]);
+    expect((await run()).states).toEqual(first.states);
+  });
+});
+
 describe("deleteSlide references", () => {
   it("leaves nothing in the saved deck that refers to the slide", async () => {
     const pres = await openReferencedDeck();

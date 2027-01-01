@@ -309,3 +309,88 @@ test("leaves selected page text to the browser with a toolbar button focused", a
   );
   expect(await readNodes(page)).toEqual(all);
 });
+
+test.describe("the first paste on a new slide", () => {
+  const addSlide = (page: Page) =>
+    page.evaluate(async () => {
+      const store = window.__editStore!;
+      const { createdSlideId } = await store.edit({ type: "addSlide" });
+      store.goTo(createdSlideId!);
+    });
+  const deleteActiveSlide = (page: Page) =>
+    page.evaluate(async () => {
+      const store = window.__editStore!;
+      await store.edit({
+        type: "deleteSlide",
+        slideId: store.getActiveSlide()!.id,
+      });
+    });
+  const undo = (page: Page, steps: number) =>
+    page.evaluate(async (steps) => {
+      for (let i = 0; i < steps; i++) await window.__editStore!.undo();
+    }, steps);
+  const redo = (page: Page, steps: number) =>
+    page.evaluate(async (steps) => {
+      for (let i = 0; i < steps; i++) await window.__editStore!.redo();
+    }, steps);
+
+  // Ends on an added slide that holds one paste.
+  async function pasteOnAddedSlide(page: Page) {
+    await open(page);
+    const x = (await readX(page))[(await readNodes(page)).indexOf(RECTANGLE)];
+    await select(page, [RECTANGLE]);
+    await page.keyboard.press("ControlOrMeta+c");
+    await addSlide(page);
+    return { x, paste: await paste(page) };
+  }
+
+  async function paste(page: Page) {
+    const count = (await readNodes(page)).length;
+    await overlay(page).focus();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect.poll(() => readNodes(page)).toHaveLength(count + 1);
+    return (await readX(page)).at(-1)!;
+  }
+
+  test("lands in place after a slide with pastes is deleted", async ({
+    page,
+  }) => {
+    const { x, paste: first } = await pasteOnAddedSlide(page);
+    expect(first).toBe(x);
+
+    await deleteActiveSlide(page);
+    await addSlide(page);
+
+    expect(await paste(page)).toBe(x);
+    expect(await paste(page)).toBe(x + 10);
+  });
+
+  test("leaves the deleted slide's next paste beside its copies", async ({
+    page,
+  }) => {
+    const { x } = await pasteOnAddedSlide(page);
+    await deleteActiveSlide(page);
+    await addSlide(page);
+    await paste(page);
+
+    await undo(page, 3);
+
+    expect(await paste(page)).toBe(x + 10);
+  });
+
+  test("leaves the next paste beside the copies redo brings back", async ({
+    page,
+  }) => {
+    const { x } = await pasteOnAddedSlide(page);
+    await undo(page, 2);
+    await redo(page, 2);
+    expect(await paste(page)).toBe(x + 10);
+
+    await deleteActiveSlide(page);
+    await addSlide(page);
+    await paste(page);
+    await undo(page, 6);
+    await redo(page, 6);
+    expect(await paste(page)).toBe(x + 10);
+  });
+});

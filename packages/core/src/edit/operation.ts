@@ -4556,9 +4556,15 @@ async function applyMoveSlide(
   };
 }
 
-function nextSlidePartPath(sourcePackage: PptxPackage): string {
+// Apps key state by slide id, so a new slide must not take a deleted one's.
+const deletedSlideIds = new WeakMap<PresentationData, Set<string>>();
+
+function nextSlidePartPath(pres: PresentationData): string {
   let max = 0;
-  for (const path of sourcePackage.paths()) {
+  for (const path of [
+    ...requirePkg(pres).paths(),
+    ...(deletedSlideIds.get(pres) ?? []),
+  ]) {
     const match = /^ppt\/slides\/slide(\d+)\.xml$/.exec(path);
     if (match) max = Math.max(max, Number(match[1]));
   }
@@ -4615,7 +4621,7 @@ async function applyDuplicateSlide(
     parseRels(slideRelsText ?? ""),
   );
   if (slideRelsText && Object.keys(copied.relationships).length > 0) {
-    renameNotesOwner(copied, source.id, nextSlidePartPath(sourcePackage));
+    renameNotesOwner(copied, source.id, nextSlidePartPath(pres));
     await renewPartIds(ctx, copied, changes);
     const partPaths = nextPartPaths(pres, Object.keys(copied.parts));
     await addParts(pres, copied, partPaths, new Map(), changes);
@@ -4759,7 +4765,7 @@ async function insertSlidePart(
     index,
   } = options;
 
-  const newPath = nextSlidePartPath(sourcePackage);
+  const newPath = nextSlidePartPath(pres);
   const newRelsPath = relsPathFor(newPath);
   const ctText = (await sourcePackage.readText(CONTENT_TYPES_PATH)) ?? "";
 
@@ -5500,9 +5506,12 @@ async function applyDeleteSlide(
     undos.push(sourcePackage.detachEntry(relsPathFor(id)));
   }
 
+  const deletedIds = deletedSlideIds.get(pres) ?? new Set();
+  deletedSlideIds.set(pres, deletedIds.add(slide.id));
   pres.slides.splice(slideIndex, 1);
   reindexSlides(pres);
   undos.push(() => {
+    deletedIds.delete(slide.id);
     pres.slides.splice(slideIndex, 0, slide);
     reindexSlides(pres);
   });
