@@ -114,6 +114,16 @@ export function resolveSlideNavigationIndex(
   return undefined;
 }
 
+// Resolved on use, since moving or deleting a slide doesn't redraw the links to it.
+export function followSlideLink(
+  ctx: RenderContext,
+  action: string | undefined,
+  rel?: RelEntry,
+): void {
+  const slideIndex = resolveSlideNavigationIndex(ctx, action, rel);
+  if (slideIndex !== undefined) ctx.onNavigate?.({ slideIndex });
+}
+
 export function slideJumpTitle(slideIndex: number): string {
   return `Go to slide ${slideIndex + 1}`;
 }

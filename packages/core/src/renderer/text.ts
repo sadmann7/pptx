@@ -10,7 +10,11 @@ import { PPTX_ATTRS, PPTX_DATASET } from "./dom-attributes";
 import { cssFontFamilyStack, resolveThemeFont } from "./font";
 import { setLineSpacing } from "./line-height";
 import { updateListMarkers } from "./list-marker";
-import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
+import {
+  followSlideLink,
+  resolveSlideNavigationIndex,
+  slideJumpTitle,
+} from "./navigation";
 import type { MergedParagraphStyle } from "./paragraph-style";
 import {
   findStyleAtLevel,
@@ -31,6 +35,7 @@ interface MergedRunStyle {
   fontFamilyStack?: string[];
   hlinkClick?: string;
   hlinkSlideIndex?: number;
+  onSlideLink?: () => void;
   hlinkTooltip?: string;
   letterSpacingPt?: number;
   // Minimum font size in points to kern at; 0 always kerns.
@@ -163,6 +168,7 @@ function mergeRunProps(
     const slideIndex = resolveSlideNavigationIndex(ctx, action, rel);
     if (slideIndex !== undefined && ctx.onNavigate) {
       target.hlinkSlideIndex = slideIndex;
+      target.onSlideLink = () => followSlideLink(ctx, action, rel);
       target.hlinkTooltip = hlinkClick.attr("tooltip");
       if (target.underline === undefined) target.underline = true;
     } else if (
@@ -791,13 +797,13 @@ export function renderTextBody(
         span.style.cursor = "pointer";
         span.addEventListener("click", (e) => {
           e.stopPropagation();
-          ctx.onNavigate?.({ slideIndex });
+          runStyle.onSlideLink?.();
         });
         span.addEventListener("keydown", (e) => {
           if (e.key !== "Enter" && e.key !== " ") return;
           e.preventDefault();
           e.stopPropagation();
-          ctx.onNavigate?.({ slideIndex });
+          runStyle.onSlideLink?.();
         });
         element = span;
       } else if (runStyle.hlinkClick) {
