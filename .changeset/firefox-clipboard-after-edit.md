@@ -2,4 +2,4 @@
 "@diceui/pptx": patch
 ---
 
-Copy, cut and paste work in Firefox after Escape ends text editing. Without `Presentation.Root` around the slide, they did nothing until the caret left the slide's text.
+Copy, cut and paste act on the selected shape in Firefox after Escape ends text editing, with the slide or a toolbar button focused. Without `Presentation.Root` around the slide, they did nothing.

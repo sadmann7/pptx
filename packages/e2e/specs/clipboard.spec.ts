@@ -245,3 +245,20 @@ for (const { name, key, offset } of [
     expect((await readX(page)).at(-1)).toBe(x + offset);
   });
 }
+
+test("copies a shape from a toolbar button after Escape ends editing its text", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByTestId("text-box").click();
+  await expect(overlay(page)).toHaveAttribute("data-mode", "text");
+  await page.keyboard.type("Text");
+  await page.keyboard.press("Escape");
+  await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+  const edited = await readNodes(page);
+
+  await page.getByTestId("italic").focus();
+  await page.keyboard.press("ControlOrMeta+c");
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect.poll(() => readNodes(page)).toHaveLength(edited.length + 1);
+});
