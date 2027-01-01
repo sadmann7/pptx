@@ -630,6 +630,7 @@ describe("deleteSlide references", () => {
 const MS_REL = "http://schemas.microsoft.com/office";
 const COMMENT_ID = "{58E48DB1-C255-42C5-833E-26BE17624FE5}";
 const REPLY_ID = "{A7499343-5459-44E1-B54D-4071EFDBBD66}";
+const CREATION_ID = "109857222";
 const AUTHOR_ID = "{720ED06B-9B19-35B8-20A1-29290B871DB7}";
 
 // One slide that uses every kind of part, and an empty one.
@@ -660,7 +661,7 @@ async function openFullDeck() {
       "comments",
     ],
     "ppt/comments/modernComment_100_0.xml": [
-      `<p188:cmLst xmlns:p188="urn:p188"><p188:cm id="${COMMENT_ID}" authorId="${AUTHOR_ID}"><pc:sldMk xmlns:pc="urn:pc" cId="7" sldId="256"/><p188:replyLst><p188:reply id="${REPLY_ID}" authorId="${AUTHOR_ID}"/></p188:replyLst></p188:cm></p188:cmLst>`,
+      `<p188:cmLst xmlns:p188="urn:p188"><p188:cm id="${COMMENT_ID}" authorId="${AUTHOR_ID}"><pc:sldMk xmlns:pc="urn:pc" cId="${CREATION_ID}" sldId="256"/><p188:replyLst><p188:reply id="${REPLY_ID}" authorId="${AUTHOR_ID}"/></p188:replyLst></p188:cm></p188:cmLst>`,
       "comments",
     ],
     "ppt/commentAuthors.xml": [
@@ -780,6 +781,14 @@ async function openFullDeck() {
     },
   });
   const zip = await JSZip.loadAsync(base);
+  const slideFile = await zip.file(FULL_SLIDE)!.async("string");
+  zip.file(
+    FULL_SLIDE,
+    slideFile.replace(
+      "</p:cSld>",
+      `<p:extLst><p:ext uri="{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}"><p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="${CREATION_ID}"/></p:ext></p:extLst></p:cSld>`,
+    ),
+  );
   const append = async (path: string, end: string, xml: string) =>
     zip.file(
       path,
@@ -836,6 +845,9 @@ function findSharedParts(parts: Map<string, string>): string[] {
 
 const FULL_SLIDE = "ppt/slides/slide1.xml";
 const EMPTY_SLIDE = "ppt/slides/slide2.xml";
+
+const readCreationId = (slide: string) =>
+  /<p14:creationId [^>]*val="(\d+)"/.exec(slide)![1];
 
 describe("copied parts", () => {
   const paste =
@@ -936,7 +948,30 @@ describe("copied parts", () => {
     for (const id of ids)
       expect(id).toMatch(/^\{[\dA-F]{8}(-[\dA-F]{4}){3}-[\dA-F]{12}\}$/);
     expect(modern.split(`authorId="${AUTHOR_ID}"`)).toHaveLength(3);
-    expect(modern).toContain('cId="7" sldId="258"');
+    const creationId = readCreationId(parts.get(createdSlideId!)!);
+    expect(modern).toContain(`cId="${creationId}" sldId="258"`);
+  });
+
+  it("go on a slide with a creation id of its own, which the original keeps", async () => {
+    const pres = await openFullDeck();
+    const before = await savedParts(pres);
+    const ids = new Set([CREATION_ID]);
+    for (let i = 1; i <= 2; i++) {
+      const { createdSlideId } = await duplicateSlide(pres, 1);
+      const parts = await savedParts(pres);
+      const id = readCreationId(parts.get(createdSlideId!)!);
+      expect(Number(id)).toBeLessThan(2 ** 32);
+      ids.add(id);
+      const copy = parts
+        .get(createdSlideId!)!
+        .replace(`val="${id}"`, `val="${CREATION_ID}"`);
+      expect(normalizeParts(new Map([[FULL_SLIDE, copy]]))).toEqual(
+        normalizeParts(new Map([[FULL_SLIDE, before.get(FULL_SLIDE)!]])),
+      );
+      for (const path of [FULL_SLIDE, "ppt/comments/modernComment_100_0.xml"])
+        expect(parts.get(path)).toBe(before.get(path));
+    }
+    expect(ids.size).toBe(3);
   });
 
   it("give each copied chart data of its own", async () => {
