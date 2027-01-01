@@ -2886,7 +2886,7 @@ const COPIED_PART_REL_TYPE =
   /\/(?:chart|chartEx|diagram[A-Z]\w*|package|oleObject|tags)$/;
 
 const SHARED_PART_REL_TYPE =
-  /\/(?:image|video|audio|media|hdphoto|model3d|font|theme|slide|slideLayout|(?:slide|notes|handout)Master)$/;
+  /\/(?:hyperlink|image|video|audio|media|hdphoto|model3d|font|theme|slide|slideLayout|(?:slide|notes|handout)Master)$/;
 
 async function copyRelationship(
   source: {

@@ -734,6 +734,7 @@ async function openFullDeck() {
           "../webextensions/webextension1.xml",
         ],
         ["rId24", "urn:future", "../future/future1.xml"],
+        ["rId25", "hyperlink", "slide2.xml"],
       ),
       "ppt/charts/_rels/chart1.xml.rels": relsXml(
         ["rId1", "package", "../embeddings/book1.xlsx"],
