@@ -3,7 +3,8 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 
-import { applyEdit } from "../../edit/operation";
+import type { EditOperation } from "../../edit/operation";
+import { applyEdit, copyNodes } from "../../edit/operation";
 import { removeChild } from "../../edit/xml-mutation";
 import { buildPresentation } from "../../model/presentation";
 import {
@@ -16,6 +17,11 @@ import { parseXml } from "../../ooxml/xml";
 import { readPptx } from "../../ooxml/zip";
 import { CHART_GRAPHIC_FRAME, BAR_CHART_XML } from "../fixtures/chart-pptx";
 import { buildCustomPptx, fakePngBytes } from "../fixtures/fixture-extras";
+import {
+  chartFrame,
+  sheetFrame,
+  smartArtFrame,
+} from "../fixtures/graphic-frames-pptx";
 
 const REL_BASE =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -143,7 +149,7 @@ async function openReferencedDeck() {
   await rewrite("[Content_Types].xml", (xml) =>
     xml.replace(
       "</Types>",
-      '<Override PartName="/ppt/notesSlides/notesSlide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/><Override PartName="/ppt/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>',
+      '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/><Override PartName="/ppt/notesSlides/notesSlide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/><Override PartName="/ppt/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>',
     ),
   );
   const buffer = await zip.generateAsync({ type: "arraybuffer" });
@@ -305,7 +311,7 @@ describe("duplicateSlide notes", () => {
     const before = await savedParts(pres);
     const result = await duplicateSlide(pres, 2);
     const duplicated = await savedParts(pres);
-    expect(duplicated.size).toBe(before.size + 4);
+    expect(duplicated.size).toBe(before.size + 8);
     result.undo();
     expect(await savedParts(pres)).toEqual(before);
     await duplicateSlide(pres, 2);
@@ -618,5 +624,332 @@ describe("deleteSlide references", () => {
     expect(pres.diagramDrawings!.get(path)).not.toContain("hlinkClick");
     result.undo();
     expect(pres.diagramDrawings!.get(path)).toContain("hlinkClick");
+  });
+});
+
+const MS_REL = "http://schemas.microsoft.com/office";
+const COMMENT_ID = "{58E48DB1-C255-42C5-833E-26BE17624FE5}";
+const REPLY_ID = "{A7499343-5459-44E1-B54D-4071EFDBBD66}";
+const AUTHOR_ID = "{720ED06B-9B19-35B8-20A1-29290B871DB7}";
+
+// One slide that uses every kind of part, and an empty one.
+async function openFullDeck() {
+  const files: Record<string, [content: string | Uint8Array, type?: string]> = {
+    "ppt/charts/chart1.xml": [BAR_CHART_XML, "chart"],
+    "ppt/charts/style1.xml": ["<style/>", "chartstyle"],
+    "ppt/charts/colors1.xml": ["<colors/>", "chartcolorstyle"],
+    "ppt/theme/themeOverride1.xml": ["<override/>", "themeOverride"],
+    "ppt/drawings/drawing1.xml": ["<shapes/>", "chartshapes"],
+    "ppt/charts/chartEx1.xml": ["<chart/>", "chartex"],
+    "ppt/embeddings/book1.xlsx": ["workbook of the chart"],
+    "ppt/embeddings/book2.xlsx": ["workbook of the newer chart"],
+    "ppt/embeddings/book3.xlsx": ["sheet"],
+    "ppt/diagrams/data1.xml": [
+      '<dataModel><dataModelExt relId="rId7"/></dataModel>',
+      "diagramData",
+    ],
+    "ppt/diagrams/layout1.xml": ["<layout/>", "diagramLayout"],
+    "ppt/diagrams/quickStyle1.xml": ["<style/>", "diagramStyle"],
+    "ppt/diagrams/colors1.xml": ["<colors/>", "diagramColors"],
+    "ppt/diagrams/drawing1.xml": [
+      `<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" ${NAMESPACES}><dsp:spTree/></dsp:drawing>`,
+      "diagramDrawing",
+    ],
+    "ppt/comments/comment1.xml": [
+      `<p:cmLst ${NAMESPACES}><p:cm authorId="1" idx="1"/><p:cm authorId="2" idx="4"><p:extLst><p:ext><p15:threadingInfo xmlns:p15="urn:p15"><p15:parentCm authorId="1" idx="1"/></p15:threadingInfo></p:ext></p:extLst></p:cm></p:cmLst>`,
+      "comments",
+    ],
+    "ppt/comments/modernComment_100_0.xml": [
+      `<p188:cmLst xmlns:p188="urn:p188"><p188:cm id="${COMMENT_ID}" authorId="${AUTHOR_ID}"><pc:sldMk xmlns:pc="urn:pc" cId="7" sldId="256"/><p188:replyLst><p188:reply id="${REPLY_ID}" authorId="${AUTHOR_ID}"/></p188:replyLst></p188:cm></p188:cmLst>`,
+      "comments",
+    ],
+    "ppt/commentAuthors.xml": [
+      `<p:cmAuthorLst ${NAMESPACES}><p:cmAuthor id="1" lastIdx="3"/><p:cmAuthor id="2" lastIdx="4"/></p:cmAuthorLst>`,
+      "commentAuthors",
+    ],
+    "ppt/authors.xml": [
+      `<p188:authorLst xmlns:p188="urn:p188"><p188:author id="${AUTHOR_ID}" name="Reviewer" initials="R" userId="Reviewer" providerId="None"/></p188:authorLst>`,
+      "authors",
+    ],
+    "ppt/drawings/vmlDrawing1.vml": ["<xml/>"],
+    "ppt/activeX/activeX1.xml": ["<ocx/>", "activeX"],
+    "ppt/activeX/activeX1.bin": ["control"],
+    "ppt/ink/ink1.xml": ["<ink/>", "inkml"],
+    "customXml/item1.xml": ["<data/>"],
+    "customXml/itemProps1.xml": [
+      `<ds:datastoreItem xmlns:ds="urn:ds" ds:itemID="${COMMENT_ID}"/>`,
+      "customXmlProperties",
+    ],
+    "ppt/tags/tag1.xml": ["<tags/>", "tags"],
+    "ppt/slideUpdateInfo/slideUpdateInfo1.xml": ["<info/>", "slideUpdateInfo"],
+    "ppt/webextensions/webextension1.xml": ["<extension/>", "webextension"],
+    "ppt/future/future1.xml": ["<future/>", "future"],
+    "ppt/notesSlides/notesSlide1.xml": [notesXml(), "notesSlide"],
+    "ppt/media/image1.png": [fakePngBytes(64)],
+    "ppt/media/movie1.mp4": ["movie"],
+  };
+  const base = await buildCustomPptx({
+    slides: [
+      chartFrame(2) + smartArtFrame(3) + sheetFrame(4) + picture(5, "rId9"),
+      "",
+    ],
+    extraFiles: {
+      ...Object.fromEntries(
+        Object.entries(files).map(([path, [content]]) => [path, content]),
+      ),
+      "ppt/slides/_rels/slide1.xml.rels": relsXml(
+        ["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"],
+        ["rId2", "chart", "../charts/chart1.xml"],
+        ["rId3", "diagramData", "../diagrams/data1.xml"],
+        ["rId4", "diagramLayout", "../diagrams/layout1.xml"],
+        ["rId5", "diagramQuickStyle", "../diagrams/quickStyle1.xml"],
+        ["rId6", "diagramColors", "../diagrams/colors1.xml"],
+        [
+          "rId7",
+          `${MS_REL}/2007/relationships/diagramDrawing`,
+          "../diagrams/drawing1.xml",
+        ],
+        ["rId8", "package", "../embeddings/book3.xlsx"],
+        ["rId9", "image", "../media/image1.png"],
+        ["rId10", "slide", "slide2.xml"],
+        ["rId11", "notesSlide", "../notesSlides/notesSlide1.xml"],
+        ["rId12", "comments", "../comments/comment1.xml"],
+        [
+          "rId13",
+          `${MS_REL}/2018/10/relationships/comments`,
+          "../comments/modernComment_100_0.xml",
+        ],
+        ["rId14", "vmlDrawing", "../drawings/vmlDrawing1.vml"],
+        ["rId15", "control", "../activeX/activeX1.xml"],
+        ["rId16", "customXml", "../ink/ink1.xml"],
+        ["rId17", "customXml", "../../customXml/item1.xml"],
+        ["rId18", "tags", "../tags/tag1.xml"],
+        ["rId19", "slideUpdateInfo", "../slideUpdateInfo/slideUpdateInfo1.xml"],
+        [
+          "rId20",
+          `${MS_REL}/2014/relationships/chartEx`,
+          "../charts/chartEx1.xml",
+        ],
+        ["rId21", `${MS_REL}/2007/relationships/media`, "../media/movie1.mp4"],
+        ["rId22", "video", "../media/movie1.mp4"],
+        [
+          "rId23",
+          `${MS_REL}/2011/relationships/webextension`,
+          "../webextensions/webextension1.xml",
+        ],
+        ["rId24", "urn:future", "../future/future1.xml"],
+        ["rId25", "hyperlink", "slide2.xml"],
+      ),
+      "ppt/charts/_rels/chart1.xml.rels": relsXml(
+        ["rId1", "package", "../embeddings/book1.xlsx"],
+        ["rId2", `${MS_REL}/2011/relationships/chartStyle`, "style1.xml"],
+        ["rId3", `${MS_REL}/2011/relationships/chartColorStyle`, "colors1.xml"],
+        ["rId4", "themeOverride", "../theme/themeOverride1.xml"],
+        ["rId5", "chartUserShapes", "../drawings/drawing1.xml"],
+      ),
+      "ppt/drawings/_rels/drawing1.xml.rels": relsXml([
+        "rId1",
+        "image",
+        "../media/image1.png",
+      ]),
+      "ppt/charts/_rels/chartEx1.xml.rels": relsXml([
+        "rId1",
+        "package",
+        "../embeddings/book2.xlsx",
+      ]),
+      "ppt/drawings/_rels/vmlDrawing1.vml.rels": relsXml([
+        "rId1",
+        "image",
+        "../media/image1.png",
+      ]),
+      "ppt/activeX/_rels/activeX1.xml.rels": relsXml([
+        "rId1",
+        `${MS_REL}/2006/relationships/activeXControlBinary`,
+        "activeX1.bin",
+      ]),
+      "customXml/_rels/item1.xml.rels": relsXml([
+        "rId1",
+        "customXmlProps",
+        "itemProps1.xml",
+      ]),
+      "ppt/notesSlides/_rels/notesSlide1.xml.rels": relsXml([
+        "rId1",
+        "slide",
+        "../slides/slide1.xml",
+      ]),
+    },
+  });
+  const zip = await JSZip.loadAsync(base);
+  const append = async (path: string, end: string, xml: string) =>
+    zip.file(
+      path,
+      (await zip.file(path)!.async("string")).replace(end, xml + end),
+    );
+  await append(
+    "ppt/_rels/presentation.xml.rels",
+    "</Relationships>",
+    `<Relationship Id="rId20" Type="${REL_BASE}/commentAuthors" Target="commentAuthors.xml"/><Relationship Id="rId21" Type="${MS_REL}/2018/10/relationships/authors" Target="authors.xml"/>`,
+  );
+  await append(
+    "[Content_Types].xml",
+    "</Types>",
+    ["xlsx", "vml", "bin", "mp4"]
+      .map(
+        (extension) =>
+          `<Default Extension="${extension}" ContentType="application/${extension}"/>`,
+      )
+      .join("") +
+      Object.entries(files)
+        .flatMap(([path, [, type]]) =>
+          type
+            ? `<Override PartName="/${path}" ContentType="application/vnd.test.${type}+xml"/>`
+            : [],
+        )
+        .join(""),
+  );
+  const buffer = await zip.generateAsync({ type: "arraybuffer" });
+  return buildPresentation(await readPptx(buffer, { keepSourcePackage: true }));
+}
+
+// A part may be used twice only when PowerPoint itself shares it between slides.
+function findSharedParts(parts: Map<string, string>): string[] {
+  const seen = new Set<string>();
+  const shared: string[] = [];
+  for (const [path, text] of parts) {
+    if (!path.endsWith(".rels")) continue;
+    const base = path.replace(/_rels\/[^/]+$/, "");
+    for (const { target, targetMode } of parseRels(text).values()) {
+      const part = resolveRelTarget(base, target);
+      if (
+        isExternalTargetMode(targetMode) ||
+        /^ppt\/(media|slides|slideLayouts|slideMasters|theme\/theme\d)/.test(
+          part,
+        )
+      )
+        continue;
+      if (seen.has(part)) shared.push(part);
+      seen.add(part);
+    }
+  }
+  return shared;
+}
+
+const FULL_SLIDE = "ppt/slides/slide1.xml";
+const EMPTY_SLIDE = "ppt/slides/slide2.xml";
+
+describe("copied parts", () => {
+  const paste =
+    (slideId: string, isCut = false) =>
+    async (pres: Deck): Promise<EditOperation> => {
+      const nodeIds = ["2", "3", "4", "5"];
+      const clipboard = await copyNodes(pres, FULL_SLIDE, nodeIds);
+      expect(clipboard.omittedNodeIds).toEqual([]);
+      const pasted: EditOperation = { type: "pasteNodes", slideId, clipboard };
+      if (!isCut) return pasted;
+      return {
+        type: "batch",
+        operations: [
+          ...nodeIds.map((nodeId) => ({
+            type: "deleteNode" as const,
+            slideId: FULL_SLIDE,
+            nodeId,
+          })),
+          pasted,
+        ],
+      };
+    };
+  const duplicateNode = (nodeId: string) => (): EditOperation => ({
+    type: "duplicateNode",
+    slideId: FULL_SLIDE,
+    nodeId,
+  });
+
+  it.each<
+    [string, number, (pres: Deck) => EditOperation | Promise<EditOperation>]
+  >([
+    [
+      "duplicating a slide",
+      36,
+      () => ({ type: "duplicateSlide", slideId: FULL_SLIDE }),
+    ],
+    ["duplicating a chart", 8, duplicateNode("2")],
+    ["duplicating SmartArt", 5, duplicateNode("3")],
+    ["duplicating a sheet", 1, duplicateNode("4")],
+    ["duplicating a picture", 0, duplicateNode("5")],
+    ["pasting on the same slide", 14, paste(FULL_SLIDE)],
+    ["pasting on another slide", 14, paste(EMPTY_SLIDE)],
+    ["cutting and pasting", 14, paste(EMPTY_SLIDE, true)],
+  ])("aren't shared after %s", async (_, addedCount, createOperation) => {
+    const pres = await openFullDeck();
+    const before = await savedParts(pres);
+    expect(findSharedParts(before)).toEqual([]);
+    const operation = await createOperation(pres);
+
+    const result = await applyEdit(pres, operation);
+    const after = await savedParts(pres);
+    expect(findSharedParts(after)).toEqual([]);
+    expect(findDangling(after)).toEqual([]);
+    expect(after.size - before.size).toBe(addedCount);
+
+    result.undo();
+    expect(normalizeParts(await savedParts(pres))).toEqual(
+      normalizeParts(before),
+    );
+    await applyEdit(pres, operation);
+    expect([...(await savedParts(pres)).keys()]).toEqual([...after.keys()]);
+  });
+
+  it("stay whole when the original or the copy is deleted", async () => {
+    for (const isCopyDeleted of [true, false]) {
+      const pres = await openFullDeck();
+      const before = await savedParts(pres);
+      const { createdSlideId } = await duplicateSlide(pres, 1);
+      await applyEdit(pres, {
+        type: "deleteSlide",
+        slideId: isCopyDeleted ? createdSlideId! : FULL_SLIDE,
+      });
+      const parts = await savedParts(pres);
+      expect(findDangling(parts)).toEqual([]);
+      expect(parts.size).toBe(before.size);
+    }
+  });
+
+  it("come with new comment ids, and replies that still follow their comment", async () => {
+    const pres = await openFullDeck();
+    const { createdSlideId } = await duplicateSlide(pres, 1);
+    const parts = await savedParts(pres);
+    const [legacy, modern] = relTargets(parts, createdSlideId!, "comments").map(
+      (path) => parts.get(path)!,
+    );
+
+    expect(legacy.match(/authorId="\d" idx="\d"/g)).toEqual([
+      'authorId="1" idx="4"',
+      'authorId="2" idx="5"',
+      'authorId="1" idx="4"',
+    ]);
+    expect(parts.get("ppt/commentAuthors.xml")!.match(/lastIdx="\d"/g)).toEqual(
+      ['lastIdx="4"', 'lastIdx="5"'],
+    );
+
+    const ids = [...modern.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
+    expect(new Set([COMMENT_ID, REPLY_ID, ...ids]).size).toBe(4);
+    for (const id of ids)
+      expect(id).toMatch(/^\{[\dA-F]{8}(-[\dA-F]{4}){3}-[\dA-F]{12}\}$/);
+    expect(modern.split(`authorId="${AUTHOR_ID}"`)).toHaveLength(3);
+    expect(modern).toContain('cId="7" sldId="258"');
+  });
+
+  it("give each copied chart data of its own", async () => {
+    const pres = await openFullDeck();
+    const { createdSlideId } = await duplicateSlide(pres, 1);
+    const [chart] = relTargets(
+      await savedParts(pres),
+      createdSlideId!,
+      "chart",
+    );
+    expect(pres.charts.get(chart)).toBeDefined();
+    expect(pres.charts.get(chart)).not.toBe(
+      pres.charts.get("ppt/charts/chart1.xml"),
+    );
   });
 });

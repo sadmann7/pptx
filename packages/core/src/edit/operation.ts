@@ -808,8 +808,6 @@ const CONTENT_TYPES_PATH = "[Content_Types].xml";
 const EMPTY_RELS = `${XML_DECLARATION}<Relationships xmlns="${RELS_NS}"/>`;
 const SLIDE_REL_TYPE =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
-const NOTES_CONTENT_TYPE =
-  "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml";
 const SLIDE_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 
@@ -2214,6 +2212,24 @@ async function applyDuplicateNode(
   }
 
   const copy = element.cloneNode(true) as Element;
+  if (!descendantsNamed(copy, "graphicFrame").some(getIsDrawnBySlide))
+    for (const object of descendantsNamed(copy, "oleObj"))
+      object.removeAttribute("spid");
+  const partChanges: PartChange[] = [];
+  const relIds = new Set([
+    ...relationshipIdsIn(copy),
+    ...diagramDrawingIdsIn(pres, slide, copy),
+  ]);
+  const owned = await copyOwnedParts(
+    pres,
+    slide.id,
+    new Map([...slide.rels].filter(([id]) => relIds.has(id))),
+  );
+  if (Object.keys(owned.relationships).length > 0)
+    replaceRelIds(
+      copy,
+      await addClipboardRels(pres, slide, owned, partChanges),
+    );
   renumberShapes(copy, nextShapeId(requireSpTree(pres, slide)));
   insertChild(parentElement, copy, element.nextElementSibling);
 
@@ -2243,6 +2259,7 @@ async function applyDuplicateNode(
       transform.undo();
       undoModel();
       removeChild(copy);
+      for (const change of partChanges.reverse()) change.undo();
       sourcePackage.markDirty(slide.id);
     },
   };
@@ -2868,8 +2885,15 @@ function contentTypeOf(
 const COPIED_PART_REL_TYPE =
   /\/(?:chart|chartEx|diagram[A-Z]\w*|package|oleObject|tags)$/;
 
+const SHARED_PART_REL_TYPE =
+  /\/(?:hyperlink|image|video|audio|media|hdphoto|model3d|font|theme|slide|slideLayout|(?:slide|notes|handout)Master)$/;
+
 async function copyRelationship(
-  source: { files: PptxPackage; media: Map<string, Uint8Array> },
+  source: {
+    files: PptxPackage;
+    media: Map<string, Uint8Array>;
+    isSameDeck?: boolean;
+  },
   ctRoot: SafeXmlNode,
   rel: RelEntry,
   dir: string,
@@ -2877,13 +2901,17 @@ async function copyRelationship(
 ): Promise<ClipboardRelationship | undefined> {
   const { type, target, targetMode } = rel;
   if (isExternalTargetMode(targetMode)) return { type, target, targetMode };
+  const path = resolveRelTarget(dir, target);
+  const shared = source.isSameDeck
+    ? { type, target: encodeURI(`/${path}`) }
+    : undefined;
+  if (shared && SHARED_PART_REL_TYPE.test(type)) return shared;
   if (type.endsWith("/slide")) return undefined;
 
-  const path = resolveRelTarget(dir, target);
   if (parts[path]) return { type, target, part: path };
   const data = source.media.get(path) ?? (await source.files.readBytes(path));
   const contentType = contentTypeOf(ctRoot, path);
-  if (!data || !contentType) return undefined;
+  if (!data || !contentType) return shared;
   if (type === IMAGE_REL_TYPE) {
     const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
     return { type, target, media: { data, contentType, extension } };
@@ -2906,6 +2934,31 @@ async function copyRelationship(
     part.relationships[id] = copied;
   }
   return { type, target, part: path };
+}
+
+type ClipboardParts = Pick<NodeClipboard, "parts" | "relationships">;
+type CopiedParts = Required<ClipboardParts>;
+
+async function copyOwnedParts(
+  pres: PresentationData,
+  slideId: string,
+  rels: Map<string, RelEntry>,
+): Promise<CopiedParts> {
+  const files = requirePkg(pres);
+  const ctRoot = parseXml((await files.readText(CONTENT_TYPES_PATH)) ?? "");
+  const source = { files, media: pres.media, isSameDeck: true };
+  const copied: CopiedParts = { parts: {}, relationships: {} };
+  for (const [id, rel] of rels) {
+    const relationship = await copyRelationship(
+      source,
+      ctRoot,
+      rel,
+      containingDir(slideId),
+      copied.parts,
+    );
+    if (relationship?.part) copied.relationships[id] = relationship;
+  }
+  return copied;
 }
 
 // An old embedded object has no picture of its own, only a shape in the slide's VML drawing.
@@ -3144,7 +3197,7 @@ async function pasteRelationship(
 
 async function addParts(
   pres: PresentationData,
-  { parts = {}, relationships }: NodeClipboard,
+  { parts = {}, relationships }: ClipboardParts,
   partPaths: Map<string, string>,
   slideRelIds: Map<string, string>,
   changes: PartChange[],
@@ -3244,6 +3297,41 @@ async function addParts(
   });
 }
 
+async function addClipboardRels(
+  pres: PresentationData,
+  slide: SlideData,
+  clipboard: ClipboardParts,
+  changes: PartChange[],
+): Promise<Map<string, string>> {
+  const oldIds = Object.keys(clipboard.relationships);
+  const partPaths = nextPartPaths(pres, Object.keys(clipboard.parts ?? {}));
+  const entries: RelEntry[] = [];
+  for (const id of oldIds) {
+    entries.push(
+      await pasteRelationship(
+        pres,
+        clipboard.relationships[id],
+        partPaths,
+        changes,
+      ),
+    );
+  }
+  const rels = await addSlideRels(pres, slide, entries);
+  changes.push(rels);
+  const newIds = new Map(oldIds.map((id, index) => [id, rels.ids[index]]));
+  if (partPaths.size > 0)
+    await addParts(pres, clipboard, partPaths, newIds, changes);
+  return newIds;
+}
+
+function replaceRelIds(element: Element, newIds: Map<string, string>): void {
+  for (const attr of Array.from(element.attributes)) {
+    if (attr.namespaceURI === R_NS)
+      attr.value = newIds.get(attr.value) ?? attr.value;
+  }
+  for (const child of element.children) replaceRelIds(child, newIds);
+}
+
 async function applyPasteNodes(
   pres: PresentationData,
   op: PasteNodesOperation,
@@ -3255,24 +3343,7 @@ async function applyPasteNodes(
   const partChanges: PartChange[] = [];
   const transformChanges: PartChange[] = [];
 
-  const oldIds = Object.keys(op.clipboard.relationships);
-  const partPaths = nextPartPaths(pres, Object.keys(op.clipboard.parts ?? {}));
-  const entries: RelEntry[] = [];
-  for (const id of oldIds) {
-    entries.push(
-      await pasteRelationship(
-        pres,
-        op.clipboard.relationships[id],
-        partPaths,
-        partChanges,
-      ),
-    );
-  }
-  const rels = await addSlideRels(pres, slide, entries);
-  partChanges.push(rels);
-  const newIds = new Map(oldIds.map((id, index) => [id, rels.ids[index]]));
-  if (partPaths.size > 0)
-    await addParts(pres, op.clipboard, partPaths, newIds, partChanges);
+  const newIds = await addClipboardRels(pres, slide, op.clipboard, partChanges);
 
   const extLst = childNamed(spTree, "extLst");
   let nextId = nextShapeId(spTree);
@@ -3282,14 +3353,7 @@ async function applyPasteNodes(
       requireElement(parseXml(xml), "node"),
       true,
     ) as Element;
-    const visit = (current: Element) => {
-      for (const attr of Array.from(current.attributes)) {
-        if (attr.namespaceURI === R_NS)
-          attr.value = newIds.get(attr.value) ?? attr.value;
-      }
-      for (const child of current.children) visit(child);
-    };
-    visit(element);
+    replaceRelIds(element, newIds);
     nextId = renumberShapes(element, nextId);
     insertChild(spTree, element, extLst);
     const node = parseAddedNode(pres, slide, element);
@@ -4544,65 +4608,138 @@ async function applyDuplicateSlide(
   }
   let slideRelsText = await sourcePackage.readText(relsPathFor(source.id));
 
-  const slideRels = parseXml(slideRelsText ?? EMPTY_RELS);
-  const notesRel = slideRels
-    .children("Relationship")
-    .find((rel) => rel.attr("Type")?.endsWith("/notesSlide"));
-  const notesPath = resolveRelTarget(
-    containingDir(source.id),
-    notesRel?.attr("Target") ?? "",
+  const changes: PartChange[] = [];
+  const copied = await copyOwnedParts(
+    pres,
+    source.id,
+    parseRels(slideRelsText ?? ""),
   );
-  const notesText = notesRel && (await sourcePackage.readText(notesPath));
-  const notesRoot = notesText ? parseXml(notesText).element : null;
-  let notes: InsertSlidePartOptions["notes"];
-  if (slideRelsText && notesText && notesRoot) {
-    const path = nextPartPaths(pres, [notesPath]).get(notesPath)!;
-    notesRel.element!.setAttribute("Target", `/${path}`);
-    slideRelsText = serializePartText(slideRels.element!, slideRelsText);
+  if (slideRelsText && Object.keys(copied.relationships).length > 0) {
+    renameNotesOwner(copied, source.id, nextSlidePartPath(sourcePackage));
+    await renewPartIds(ctx, copied, changes);
+    const partPaths = nextPartPaths(pres, Object.keys(copied.parts));
+    await addParts(pres, copied, partPaths, new Map(), changes);
 
-    const relsText =
-      (await sourcePackage.readText(relsPathFor(notesPath))) ?? EMPTY_RELS;
-    const relsRoot = parseXml(relsText);
-    const linkIds = relationshipIdsIn(notesRoot);
-    for (const rel of relsRoot.children("Relationship")) {
-      const target = resolveRelTarget(
-        containingDir(notesPath),
-        rel.attr("Target") ?? "",
-      );
-      // Notes shared by several slides name only one of them.
-      if (
-        rel.attr("Type")?.endsWith("/slide") &&
-        (target === source.id || !linkIds.includes(rel.attr("Id") ?? ""))
-      )
-        rel.element!.setAttribute(
-          "Target",
-          `/${nextSlidePartPath(sourcePackage)}`,
-        );
+    const slideRels = parseXml(slideRelsText);
+    for (const rel of slideRels.children("Relationship")) {
+      const part = copied.relationships[rel.attr("Id") ?? ""]?.part;
+      if (part) rel.element!.setAttribute("Target", `/${partPaths.get(part)}`);
     }
-    notes = {
-      path,
-      text: notesText,
-      relsText: serializePartText(
-        requireElement(relsRoot, "notes rels root"),
-        relsText,
-      ),
-    };
+    slideRelsText = serializePartText(slideRels.element!, slideRelsText);
   }
 
-  return insertSlidePart(pres, ctx, {
+  const result = await insertSlidePart(pres, ctx, {
     slideText,
     slideRelsText,
-    notes,
     contentTypeFrom: source.id,
     afterSldIdElement: sourceSldIdElement,
     index: sourceIndex + 1,
+  });
+  return {
+    ...result,
+    undo: undoAll([...changes.map(({ undo }) => undo), result.undo]),
+  };
+}
+
+function renameNotesOwner(
+  { parts, relationships }: CopiedParts,
+  sourceId: string,
+  copyId: string,
+): void {
+  for (const { type, part } of Object.values(relationships)) {
+    if (!part || !type.endsWith("/notesSlide")) continue;
+    const { data, relationships: rels } = parts[part];
+    const root = parseXml(new TextDecoder().decode(data)).element;
+    const linkIds = root ? relationshipIdsIn(root) : [];
+    for (const [id, rel] of Object.entries(rels)) {
+      // Notes shared by several slides name only one of them.
+      if (
+        rel.type.endsWith("/slide") &&
+        (resolveRelTarget("", rel.target) === sourceId || !linkIds.includes(id))
+      )
+        rel.target = `/${copyId}`;
+    }
+  }
+}
+
+const GUID = /^\{[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\}$/i;
+
+// `crypto.randomUUID` is missing on pages served over plain HTTP.
+function createGuid(): string {
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return hex
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.*)$/, "{$1-$2-$3-$4-$5}")
+    .toUpperCase();
+}
+
+async function renewPartIds(
+  ctx: SlideListContext,
+  { parts }: CopiedParts,
+  changes: PartChange[],
+): Promise<void> {
+  const { sourcePackage } = ctx;
+  const authorsRel = [...ctx.rels.values()].find(({ type }) =>
+    type.endsWith("/commentAuthors"),
+  );
+  const authorsPath = resolveRelTarget("ppt", authorsRel?.target ?? "");
+  const authorsText = await sourcePackage.readText(authorsPath);
+  const authors = authorsText ? parseXml(authorsText) : undefined;
+  const indexes = new Map<string, string>();
+  const guids = new Map<string, string>();
+
+  for (const part of Object.values(parts)) {
+    if (!/\.(?:comments|customXmlProperties)\+xml$/.test(part.contentType))
+      continue;
+    const text = new TextDecoder().decode(part.data);
+    const root = parseXml(text).element;
+    if (!root) continue;
+
+    for (const comment of descendantsNamed(root, "cm")) {
+      const authorId = comment.getAttribute("authorId");
+      const author = authors
+        ?.children("cmAuthor")
+        .find((entry) => entry.attr("id") === authorId)?.element;
+      if (!author) continue;
+      const index = String(Number(author.getAttribute("lastIdx")) + 1);
+      author.setAttribute("lastIdx", index);
+      indexes.set(`${authorId}:${comment.getAttribute("idx")}`, index);
+      comment.setAttribute("idx", index);
+    }
+    for (const parent of descendantsNamed(root, "parentCm")) {
+      const index = indexes.get(
+        `${parent.getAttribute("authorId")}:${parent.getAttribute("idx")}`,
+      );
+      if (index) parent.setAttribute("idx", index);
+    }
+    for (const moniker of descendantsNamed(root, "sldMk"))
+      moniker.setAttribute("sldId", String(nextSldIdNumber(ctx)));
+    for (const element of [root, ...root.getElementsByTagName("*")]) {
+      for (const attr of Array.from(element.attributes)) {
+        if (!/^(?:id|itemID)$/.test(attr.localName) || !GUID.test(attr.value))
+          continue;
+        const guid = guids.get(attr.value) ?? createGuid();
+        guids.set(attr.value, guid);
+        attr.value = guid;
+      }
+    }
+    part.data = new TextEncoder().encode(serializePartText(root, text));
+  }
+
+  if (!authors?.element || !authorsText || indexes.size === 0) return;
+  sourcePackage.setEntry(
+    authorsPath,
+    serializePartText(authors.element, authorsText),
+  );
+  changes.push({
+    undo: () => sourcePackage.setEntry(authorsPath, authorsText),
   });
 }
 
 interface InsertSlidePartOptions {
   slideText: string;
   slideRelsText: string | undefined;
-  notes?: { path: string; text: string; relsText: string };
   contentTypeFrom?: string;
   afterSldIdElement: Element | null; // `null` appends.
   index: number;
@@ -4617,7 +4754,6 @@ async function insertSlidePart(
   const {
     slideText,
     slideRelsText,
-    notes,
     contentTypeFrom,
     afterSldIdElement,
     index,
@@ -4630,10 +4766,6 @@ async function insertSlidePart(
   sourcePackage.setEntry(newPath, slideText);
   if (slideRelsText !== undefined) {
     sourcePackage.setEntry(newRelsPath, slideRelsText);
-  }
-  if (notes) {
-    sourcePackage.setEntry(notes.path, notes.text);
-    sourcePackage.setEntry(relsPathFor(notes.path), notes.relsText);
   }
 
   const ctRoot = parseXml(ctText);
@@ -4653,12 +4785,6 @@ async function insertSlidePart(
     sourceOverride?.attr("ContentType") ?? SLIDE_CONTENT_TYPE,
   );
   insertChild(ctRootElement, overrideElement, null);
-  if (notes) {
-    const notesOverride = overrideElement.cloneNode() as Element;
-    notesOverride.setAttribute("PartName", `/${notes.path}`);
-    notesOverride.setAttribute("ContentType", NOTES_CONTENT_TYPE);
-    insertChild(ctRootElement, notesOverride, null);
-  }
   sourcePackage.setEntry(
     CONTENT_TYPES_PATH,
     serializePartText(ctRootElement, ctText),
@@ -4731,10 +4857,6 @@ async function insertSlidePart(
     undo: () => {
       sourcePackage.deleteEntry(newPath);
       if (slideRelsText !== undefined) sourcePackage.deleteEntry(newRelsPath);
-      if (notes) {
-        sourcePackage.deleteEntry(notes.path);
-        sourcePackage.deleteEntry(relsPathFor(notes.path));
-      }
       sourcePackage.setEntry(CONTENT_TYPES_PATH, ctText);
       sourcePackage.setEntry(PRESENTATION_RELS_PATH, ctx.relsText);
       removeChild(sldIdElement);
