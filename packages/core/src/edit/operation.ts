@@ -4600,11 +4600,25 @@ async function applyDuplicateSlide(
   const sourceIndex = pres.slides.indexOf(source);
   const { element: sourceSldIdElement } = findSldIdEntry(ctx, op.slideId);
 
-  const slideText = await sourcePackage.readText(source.id);
+  let slideText = await sourcePackage.readText(source.id);
   if (slideText === undefined) {
     throw new Error(
       `applyEdit: slide part "${source.id}" is missing from the package.`,
     );
+  }
+  const slideRoot = parseXml(slideText);
+  const creationIdElement = slideRoot
+    .child("cSld")
+    .child("extLst")
+    .children("ext")
+    .map((ext) => ext.child("creationId").element)
+    .find(Boolean);
+  const creationId = creationIdElement
+    ? String(crypto.getRandomValues(new Uint32Array(1))[0])
+    : undefined;
+  if (creationIdElement && creationId) {
+    creationIdElement.setAttribute("val", creationId);
+    slideText = serializePartText(slideRoot.element!, slideText);
   }
   let slideRelsText = await sourcePackage.readText(relsPathFor(source.id));
 
@@ -4616,7 +4630,7 @@ async function applyDuplicateSlide(
   );
   if (slideRelsText && Object.keys(copied.relationships).length > 0) {
     renameNotesOwner(copied, source.id, nextSlidePartPath(sourcePackage));
-    await renewPartIds(ctx, copied, changes);
+    await renewPartIds(ctx, copied, creationId, changes);
     const partPaths = nextPartPaths(pres, Object.keys(copied.parts));
     await addParts(pres, copied, partPaths, new Map(), changes);
 
@@ -4677,6 +4691,7 @@ function createGuid(): string {
 async function renewPartIds(
   ctx: SlideListContext,
   { parts }: CopiedParts,
+  creationId: string | undefined,
   changes: PartChange[],
 ): Promise<void> {
   const { sourcePackage } = ctx;
@@ -4713,8 +4728,10 @@ async function renewPartIds(
       );
       if (index) parent.setAttribute("idx", index);
     }
-    for (const moniker of descendantsNamed(root, "sldMk"))
+    for (const moniker of descendantsNamed(root, "sldMk")) {
       moniker.setAttribute("sldId", String(nextSldIdNumber(ctx)));
+      if (creationId) moniker.setAttribute("cId", creationId);
+    }
     for (const element of [root, ...root.getElementsByTagName("*")]) {
       for (const attr of Array.from(element.attributes)) {
         if (!/^(?:id|itemID)$/.test(attr.localName) || !GUID.test(attr.value))
