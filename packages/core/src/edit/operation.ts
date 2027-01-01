@@ -4556,9 +4556,15 @@ async function applyMoveSlide(
   };
 }
 
+// Apps key state by slide id, so a new slide must not take a deleted one's.
+const deletedSlideIds = new WeakMap<PptxPackage, Set<string>>();
+
 function nextSlidePartPath(sourcePackage: PptxPackage): string {
   let max = 0;
-  for (const path of sourcePackage.paths()) {
+  for (const path of [
+    ...sourcePackage.paths(),
+    ...(deletedSlideIds.get(sourcePackage) ?? []),
+  ]) {
     const match = /^ppt\/slides\/slide(\d+)\.xml$/.exec(path);
     if (match) max = Math.max(max, Number(match[1]));
   }
@@ -5500,9 +5506,12 @@ async function applyDeleteSlide(
     undos.push(sourcePackage.detachEntry(relsPathFor(id)));
   }
 
+  const deletedIds = deletedSlideIds.get(sourcePackage) ?? new Set();
+  deletedSlideIds.set(sourcePackage, deletedIds.add(slide.id));
   pres.slides.splice(slideIndex, 1);
   reindexSlides(pres);
   undos.push(() => {
+    deletedIds.delete(slide.id);
     pres.slides.splice(slideIndex, 0, slide);
     reindexSlides(pres);
   });
