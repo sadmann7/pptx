@@ -195,16 +195,32 @@ describe("a link drawn before the slides change", () => {
     expect(onNavigate.mock.calls).toEqual([[{ slideIndex: 1 }]]);
   });
 
-  it("opens the next slide from where its own slide is now", async () => {
-    const { presentation, follow } = await renderLink("shape", NEXT_SLIDE);
-    expect(follow()).toEqual([1]);
-    await applyEdit(presentation, {
-      type: "moveSlide",
-      slideId: "ppt/slides/slide1.xml",
-      toIndex: 2,
-    });
-    expect(follow()).toEqual([3]);
-  });
+  it.each(["slides", "layoutShapesXml", "masterShapesXml"] as const)(
+    "opens the next slide from where its own slide is now, with the link in %s",
+    async (place) => {
+      const link = linkTo.shape(NEXT_SLIDE);
+      const slides = ["", "", "", ""];
+      const buffer = await buildCustomPptx(
+        place === "slides"
+          ? { slides: [link, ...slides.slice(1)] }
+          : { slides, [place]: link },
+      );
+      const presentation = buildPresentation(
+        await readPptx(buffer, { keepSourcePackage: true }),
+      );
+      const onNavigate = vi.fn();
+      const { element } = renderSlide(presentation, presentation.slides[0], {
+        onNavigate,
+      });
+      await applyEdit(presentation, {
+        type: "moveSlide",
+        slideId: "ppt/slides/slide1.xml",
+        toIndex: 2,
+      });
+      element.querySelector<HTMLElement>('[title="Go to slide 2"]')!.click();
+      expect(onNavigate.mock.calls).toEqual([[{ slideIndex: 3 }]]);
+    },
+  );
 });
 
 describe("resolveSlideNavigationIndex", () => {
