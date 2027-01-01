@@ -1,5 +1,8 @@
+// @vitest-environment jsdom
+// jsdom, since happy-dom's XML parser drops namespaced attributes like `r:id` on `p:sldId`.
 import { describe, expect, it, vi } from "vitest";
 
+import { applyEdit } from "../../edit/operation";
 import { buildPresentation } from "../../model/presentation";
 import { readPptx } from "../../ooxml/zip";
 import type { RenderContext } from "../../renderer/context";
@@ -9,7 +12,7 @@ import {
   slideJumpTitle,
 } from "../../renderer/navigation";
 import { renderSlide } from "../../renderer/slide";
-import { buildCustomPptx } from "../fixtures/fixture-extras";
+import { buildCustomPptx, fakePngBytes } from "../fixtures/fixture-extras";
 
 // Navigation only reads the slide and presentation.slides.
 function ctxAt(currentIndex: number, slideCount = 4): RenderContext {
@@ -102,6 +105,122 @@ describe("a link to a missing slide", () => {
 
     expect(onNavigate).toHaveBeenCalledWith({ slideIndex: 2 });
   });
+});
+
+describe("a link drawn before the slides change", () => {
+  const SLIDE_JUMP = 'r:id="rId9" action="ppaction://hlinksldjump"';
+  const NEXT_SLIDE = 'action="ppaction://hlinkshowjump?jump=nextslide"';
+  const frame = `<a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`;
+  const linkTo = {
+    shape: (link: string) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Link"><a:hlinkClick ${link}/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${frame}</p:spPr></p:sp>`,
+    picture: (link: string) =>
+      `<p:pic><p:nvPicPr><p:cNvPr id="2" name="Link"><a:hlinkClick ${link}/></p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId5"/></p:blipFill><p:spPr>${frame}</p:spPr></p:pic>`,
+    text: (link: string) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Link"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${frame}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr><a:hlinkClick ${link}/></a:rPr><a:t>Go</a:t></a:r></a:p></p:txBody></p:sp>`,
+  };
+
+  async function renderLink(kind: keyof typeof linkTo, link: string) {
+    const buffer = await buildCustomPptx({
+      slides: [linkTo[kind](link), "", "", ""],
+      extraFiles: {
+        "ppt/media/image1.png": fakePngBytes(64),
+        "ppt/slides/_rels/slide1.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>
+<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide3.xml"/>
+</Relationships>`,
+      },
+    });
+    const presentation = buildPresentation(
+      await readPptx(buffer, { keepSourcePackage: true }),
+    );
+    const onNavigate = vi.fn();
+    const { element } = renderSlide(presentation, presentation.slides[0], {
+      onNavigate,
+      mediaUrlCache: new Map([["ppt/media/image1.png", "blob:image"]]),
+    });
+    const node = element.querySelector<HTMLElement>('[data-pptx-node-id="2"]')!;
+    const target =
+      kind === "text"
+        ? node.querySelector<HTMLElement>('[role="link"]')!
+        : node;
+    const follow = () => {
+      onNavigate.mockClear();
+      target.click();
+      return onNavigate.mock.calls.map(([{ slideIndex }]) => slideIndex);
+    };
+    return { presentation, target, onNavigate, follow };
+  }
+
+  it.each(["shape", "picture", "text"] as const)(
+    "opens the same slide from a %s",
+    async (kind) => {
+      const { presentation, follow } = await renderLink(kind, SLIDE_JUMP);
+      expect(follow()).toEqual([2]);
+
+      await applyEdit(presentation, {
+        type: "moveSlide",
+        slideId: "ppt/slides/slide3.xml",
+        toIndex: 3,
+      });
+      expect(follow()).toEqual([3]);
+
+      await applyEdit(presentation, {
+        type: "deleteSlide",
+        slideId: "ppt/slides/slide2.xml",
+      });
+      expect(follow()).toEqual([2]);
+
+      const { undo } = await applyEdit(presentation, {
+        type: "deleteSlide",
+        slideId: "ppt/slides/slide3.xml",
+      });
+      expect(follow()).toEqual([]);
+      undo();
+      expect(follow()).toEqual([2]);
+    },
+  );
+
+  it("opens the same slide from the keyboard", async () => {
+    const { presentation, target, onNavigate } = await renderLink(
+      "text",
+      SLIDE_JUMP,
+    );
+    await applyEdit(presentation, {
+      type: "deleteSlide",
+      slideId: "ppt/slides/slide2.xml",
+    });
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(onNavigate.mock.calls).toEqual([[{ slideIndex: 1 }]]);
+  });
+
+  it.each(["slides", "layoutShapesXml", "masterShapesXml"] as const)(
+    "opens the next slide from where its own slide is now, with the link in %s",
+    async (place) => {
+      const link = linkTo.shape(NEXT_SLIDE);
+      const slides = ["", "", "", ""];
+      const buffer = await buildCustomPptx(
+        place === "slides"
+          ? { slides: [link, ...slides.slice(1)] }
+          : { slides, [place]: link },
+      );
+      const presentation = buildPresentation(
+        await readPptx(buffer, { keepSourcePackage: true }),
+      );
+      const onNavigate = vi.fn();
+      const { element } = renderSlide(presentation, presentation.slides[0], {
+        onNavigate,
+      });
+      await applyEdit(presentation, {
+        type: "moveSlide",
+        slideId: "ppt/slides/slide1.xml",
+        toIndex: 2,
+      });
+      element.querySelector<HTMLElement>('[title="Go to slide 2"]')!.click();
+      expect(onNavigate.mock.calls).toEqual([[{ slideIndex: 3 }]]);
+    },
+  );
 });
 
 describe("resolveSlideNavigationIndex", () => {

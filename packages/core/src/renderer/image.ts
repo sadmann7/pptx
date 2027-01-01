@@ -20,7 +20,11 @@ import { SafeXmlNode } from "../ooxml/xml";
 import { hexToRgb } from "../utils/color";
 import { isAllowedExternalMediaUrl, isAllowedExternalUrl } from "../utils/url";
 import { RenderContext } from "./context";
-import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
+import {
+  followSlideLink,
+  resolveSlideNavigationIndex,
+  slideJumpTitle,
+} from "./navigation";
 import {
   faceShades,
   resolveColor,
@@ -732,7 +736,7 @@ function applyPictureHyperlink(
     wrapper.title = node.hlinkClick.tooltip || slideJumpTitle(slideIndex);
     wrapper.addEventListener("click", (e) => {
       e.stopPropagation();
-      ctx.onNavigate!({ slideIndex });
+      followSlideLink(ctx, action, rel);
     });
     return;
   }

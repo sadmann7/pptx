@@ -32,7 +32,11 @@ import { RenderContext } from "./context";
 import { PPTX_ATTRS } from "./dom-attributes";
 import { cssFontFamilyStack, resolveThemeFontStack } from "./font";
 import { resolveBlipOpacity } from "./image";
-import { resolveSlideNavigationIndex, slideJumpTitle } from "./navigation";
+import {
+  followSlideLink,
+  resolveSlideNavigationIndex,
+  slideJumpTitle,
+} from "./navigation";
 import {
   faceShades,
   getFocusedGradientStops,
@@ -3469,7 +3473,7 @@ export function renderShape(
       wrapper.title = node.hlinkClick.tooltip || slideJumpTitle(slideIndex);
       wrapper.addEventListener("click", (e) => {
         e.stopPropagation();
-        ctx.onNavigate!({ slideIndex });
+        followSlideLink(ctx, action, rel);
       });
     } else if (rId) {
       if (

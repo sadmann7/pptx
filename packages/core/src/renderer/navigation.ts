@@ -39,14 +39,15 @@ export function resolveSlideJumpIndex(
 }
 
 function currentSlideIndex(ctx: RenderContext): number {
-  const byIndex = ctx.slide.index;
-  if (byIndex >= 0 && byIndex < ctx.presentation.slides.length) return byIndex;
-
+  // Layout and master shapes render with a copy of the slide, whose index can be stale.
   const currentPath = normalizePackagePath(ctx.slide.id || "");
   const byPath = ctx.presentation.slides.findIndex(
     (slide) => normalizePackagePath(slide.id || "") === currentPath,
   );
-  return byPath >= 0 ? byPath : 0;
+  if (byPath >= 0) return byPath;
+
+  const byIndex = ctx.slide.index;
+  return byIndex >= 0 && byIndex < ctx.presentation.slides.length ? byIndex : 0;
 }
 
 function decodeQueryComponent(value: string): string {
@@ -112,6 +113,16 @@ export function resolveSlideNavigationIndex(
     return resolveShowJumpIndex(ctx, action);
   }
   return undefined;
+}
+
+// Resolved on use, since moving or deleting a slide doesn't redraw the links to it.
+export function followSlideLink(
+  ctx: RenderContext,
+  action: string | undefined,
+  rel?: RelEntry,
+): void {
+  const slideIndex = resolveSlideNavigationIndex(ctx, action, rel);
+  if (slideIndex !== undefined) ctx.onNavigate?.({ slideIndex });
 }
 
 export function slideJumpTitle(slideIndex: number): string {
