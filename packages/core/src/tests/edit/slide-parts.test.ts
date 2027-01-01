@@ -667,6 +667,10 @@ async function openFullDeck() {
       `<p:cmAuthorLst ${NAMESPACES}><p:cmAuthor id="1" lastIdx="3"/><p:cmAuthor id="2" lastIdx="4"/></p:cmAuthorLst>`,
       "commentAuthors",
     ],
+    "ppt/authors.xml": [
+      `<p188:authorLst xmlns:p188="urn:p188"><p188:author id="${AUTHOR_ID}" name="Reviewer" initials="R" userId="Reviewer" providerId="None"/></p188:authorLst>`,
+      "authors",
+    ],
     "ppt/drawings/vmlDrawing1.vml": ["<xml/>"],
     "ppt/activeX/activeX1.xml": ["<ocx/>", "activeX"],
     "ppt/activeX/activeX1.bin": ["control"],
@@ -784,7 +788,7 @@ async function openFullDeck() {
   await append(
     "ppt/_rels/presentation.xml.rels",
     "</Relationships>",
-    `<Relationship Id="rId20" Type="${REL_BASE}/commentAuthors" Target="commentAuthors.xml"/>`,
+    `<Relationship Id="rId20" Type="${REL_BASE}/commentAuthors" Target="commentAuthors.xml"/><Relationship Id="rId21" Type="${MS_REL}/2018/10/relationships/authors" Target="authors.xml"/>`,
   );
   await append(
     "[Content_Types].xml",
