@@ -205,6 +205,10 @@ function composeRenderProps<Tag extends IntrinsicTag, S, E extends Element>(
     outProps.style = { ...(outProps.style as object | undefined), ...style };
   }
 
+  // React 18 drops a boolean `inert`.
+  if (outProps.inert === true && Number.parseInt(React.version, 10) < 19)
+    outProps.inert = "";
+
   const elementRef = React.isValidElement(render)
     ? getElementRef(render)
     : null;
