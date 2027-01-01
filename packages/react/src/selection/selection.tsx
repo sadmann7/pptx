@@ -4595,7 +4595,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       // Firefox targets the element holding the caret, which can be outside the focused one.
       const target =
         activeElement?.hasAttribute("data-presentation-selection") ||
-        getIsControlsTarget(activeElement)
+        (getIsControlsTarget(activeElement) &&
+          !getIsNativeUndoTarget(event.target))
           ? activeElement
           : event.target;
       if (getIsNativeUndoTarget(target)) return false;

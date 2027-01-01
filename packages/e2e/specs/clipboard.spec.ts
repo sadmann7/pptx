@@ -262,3 +262,31 @@ test("copies a shape from a toolbar button after Escape ends editing its text", 
   await page.keyboard.press("ControlOrMeta+v");
   await expect.poll(() => readNodes(page)).toHaveLength(edited.length + 1);
 });
+
+test("leaves text selected in another editor to the browser with a toolbar button focused", async ({
+  page,
+}) => {
+  await open(page);
+  const all = await readNodes(page);
+  await select(page, [RECTANGLE]);
+  await page.evaluate(() => {
+    const editor = document.createElement("div");
+    editor.contentEditable = "true";
+    editor.textContent = "Notes";
+    document.body.append(editor);
+    editor.focus();
+    getSelection()!.selectAllChildren(editor);
+  });
+  await page.getByTestId("italic").focus();
+  const isPrevented = page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        window.addEventListener("cut", (event) =>
+          resolve(event.defaultPrevented),
+        );
+      }),
+  );
+  await page.keyboard.press("ControlOrMeta+x");
+  expect(await isPrevented).toBe(false);
+  expect(await readNodes(page)).toEqual(all);
+});
