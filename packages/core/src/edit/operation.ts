@@ -4392,6 +4392,27 @@ function sldIdElements(ctx: SlideListContext): Element[] {
     .map((n) => requireElement(n, "sldId element"));
 }
 
+function getSectionEntries(ctx: SlideListContext): Element[] {
+  return descendantsNamed(
+    ctx.lstElement.ownerDocument.documentElement,
+    "sldId",
+  ).filter((el) => el.parentElement?.parentElement?.localName === "section");
+}
+
+function findNearestSectionEntry(
+  sectionEntries: Element[],
+  sldId: Element | null,
+  direction: "previousElementSibling" | "nextElementSibling",
+): Element | undefined {
+  // Slides added by earlier versions can be in no section.
+  for (let el = sldId; el; el = el[direction]) {
+    const id = el.getAttribute("id");
+    const entry = sectionEntries.find((e) => e.getAttribute("id") === id);
+    if (entry) return entry;
+  }
+  return undefined;
+}
+
 async function applyMoveSlide(
   pres: PresentationData,
   op: MoveSlideOperation,
@@ -4415,6 +4436,46 @@ async function applyMoveSlide(
   };
 
   moveTo(toIndex);
+
+  const sectionEntries = getSectionEntries(ctx);
+  const id = element.getAttribute("id")!;
+  const currentEntry = sectionEntries.find((e) => e.getAttribute("id") === id);
+  const previousEntry = findNearestSectionEntry(
+    sectionEntries,
+    element.previousElementSibling,
+    "previousElementSibling",
+  );
+  const nextEntry = findNearestSectionEntry(
+    sectionEntries,
+    element.nextElementSibling,
+    "nextElementSibling",
+  );
+  const section = currentEntry?.parentElement;
+  const isFirstInSection =
+    !previousEntry ||
+    (section !== undefined &&
+      section !== previousEntry.parentElement &&
+      section === nextEntry?.parentElement);
+  const neighborEntry = isFirstInSection ? nextEntry : previousEntry;
+  const entryOrder = [previousEntry, currentEntry, nextEntry].flatMap((entry) =>
+    entry ? [sectionEntries.indexOf(entry)] : [],
+  );
+  const isInPlace =
+    currentEntry &&
+    entryOrder.every((value, i) => i === 0 || value > entryOrder[i - 1]);
+  const sectionUndos: (() => void)[] = [];
+  if (neighborEntry && !isInPlace) {
+    if (currentEntry) sectionUndos.push(detachElement(currentEntry));
+    const entry = currentEntry ?? (neighborEntry.cloneNode() as Element);
+    entry.setAttribute("id", id);
+    insertChild(
+      neighborEntry.parentElement!,
+      entry,
+      isFirstInSection ? neighborEntry : neighborEntry.nextElementSibling,
+    );
+    sectionUndos.push(() => removeChild(entry));
+  }
+
   pres.slides.splice(fromIndex, 1);
   pres.slides.splice(toIndex, 0, slide);
   reindexSlides(pres);
@@ -4422,6 +4483,7 @@ async function applyMoveSlide(
   return {
     affectedSlideIds: [slide.id],
     undo: () => {
+      undoAll(sectionUndos)();
       moveTo(fromIndex);
       pres.slides.splice(toIndex, 1);
       pres.slides.splice(fromIndex, 0, slide);
@@ -4630,20 +4692,11 @@ async function insertSlidePart(
     afterSldIdElement?.nextElementSibling ?? null,
   );
 
-  const sectionEntries = descendantsNamed(
-    ctx.lstElement.ownerDocument.documentElement,
-    "sldId",
-  ).filter((el) => el.parentElement?.parentElement?.localName === "section");
-  let previousEntry: Element | undefined;
-  // Slides added by earlier versions can be in no section.
-  for (
-    let el = afterSldIdElement;
-    el && !previousEntry;
-    el = el.previousElementSibling
-  ) {
-    const id = el.getAttribute("id");
-    previousEntry = sectionEntries.find((e) => e.getAttribute("id") === id);
-  }
+  const previousEntry = findNearestSectionEntry(
+    getSectionEntries(ctx),
+    afterSldIdElement,
+    "previousElementSibling",
+  );
   const sectionEntry = previousEntry?.cloneNode() as Element | undefined;
   if (previousEntry && sectionEntry) {
     sectionEntry.setAttribute("id", sldIdElement.getAttribute("id")!);
