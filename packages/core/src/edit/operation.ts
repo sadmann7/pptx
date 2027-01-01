@@ -808,6 +808,8 @@ const CONTENT_TYPES_PATH = "[Content_Types].xml";
 const EMPTY_RELS = `${XML_DECLARATION}<Relationships xmlns="${RELS_NS}"/>`;
 const SLIDE_REL_TYPE =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
+const NOTES_CONTENT_TYPE =
+  "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml";
 const SLIDE_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 
@@ -4474,11 +4476,57 @@ async function applyDuplicateSlide(
       `applyEdit: slide part "${source.id}" is missing from the package.`,
     );
   }
-  const slideRelsText = await sourcePackage.readText(relsPathFor(source.id));
+  let slideRelsText = await sourcePackage.readText(relsPathFor(source.id));
+
+  const slideRels = parseXml(slideRelsText ?? EMPTY_RELS);
+  const notesRel = slideRels
+    .children("Relationship")
+    .find((rel) => rel.attr("Type")?.endsWith("/notesSlide"));
+  const notesPath = resolveRelTarget(
+    containingDir(source.id),
+    notesRel?.attr("Target") ?? "",
+  );
+  const notesText = notesRel && (await sourcePackage.readText(notesPath));
+  const notesRoot = notesText ? parseXml(notesText).element : null;
+  let notes: InsertSlidePartOptions["notes"];
+  if (slideRelsText && notesText && notesRoot) {
+    const path = nextPartPaths(pres, [notesPath]).get(notesPath)!;
+    notesRel.element!.setAttribute("Target", `/${path}`);
+    slideRelsText = serializePartText(slideRels.element!, slideRelsText);
+
+    const relsText =
+      (await sourcePackage.readText(relsPathFor(notesPath))) ?? EMPTY_RELS;
+    const relsRoot = parseXml(relsText);
+    const linkIds = relationshipIdsIn(notesRoot);
+    for (const rel of relsRoot.children("Relationship")) {
+      const target = resolveRelTarget(
+        containingDir(notesPath),
+        rel.attr("Target") ?? "",
+      );
+      // Notes shared by several slides name only one of them.
+      if (
+        rel.attr("Type")?.endsWith("/slide") &&
+        (target === source.id || !linkIds.includes(rel.attr("Id") ?? ""))
+      )
+        rel.element!.setAttribute(
+          "Target",
+          `/${nextSlidePartPath(sourcePackage)}`,
+        );
+    }
+    notes = {
+      path,
+      text: notesText,
+      relsText: serializePartText(
+        requireElement(relsRoot, "notes rels root"),
+        relsText,
+      ),
+    };
+  }
 
   return insertSlidePart(pres, ctx, {
     slideText,
     slideRelsText,
+    notes,
     contentTypeFrom: source.id,
     afterSldIdElement: sourceSldIdElement,
     index: sourceIndex + 1,
@@ -4488,6 +4536,7 @@ async function applyDuplicateSlide(
 interface InsertSlidePartOptions {
   slideText: string;
   slideRelsText: string | undefined;
+  notes?: { path: string; text: string; relsText: string };
   contentTypeFrom?: string;
   afterSldIdElement: Element | null; // `null` appends.
   index: number;
@@ -4502,6 +4551,7 @@ async function insertSlidePart(
   const {
     slideText,
     slideRelsText,
+    notes,
     contentTypeFrom,
     afterSldIdElement,
     index,
@@ -4514,6 +4564,10 @@ async function insertSlidePart(
   sourcePackage.setEntry(newPath, slideText);
   if (slideRelsText !== undefined) {
     sourcePackage.setEntry(newRelsPath, slideRelsText);
+  }
+  if (notes) {
+    sourcePackage.setEntry(notes.path, notes.text);
+    sourcePackage.setEntry(relsPathFor(notes.path), notes.relsText);
   }
 
   const ctRoot = parseXml(ctText);
@@ -4533,6 +4587,12 @@ async function insertSlidePart(
     sourceOverride?.attr("ContentType") ?? SLIDE_CONTENT_TYPE,
   );
   insertChild(ctRootElement, overrideElement, null);
+  if (notes) {
+    const notesOverride = overrideElement.cloneNode() as Element;
+    notesOverride.setAttribute("PartName", `/${notes.path}`);
+    notesOverride.setAttribute("ContentType", NOTES_CONTENT_TYPE);
+    insertChild(ctRootElement, notesOverride, null);
+  }
   sourcePackage.setEntry(
     CONTENT_TYPES_PATH,
     serializePartText(ctRootElement, ctText),
@@ -4590,6 +4650,10 @@ async function insertSlidePart(
     undo: () => {
       sourcePackage.deleteEntry(newPath);
       if (slideRelsText !== undefined) sourcePackage.deleteEntry(newRelsPath);
+      if (notes) {
+        sourcePackage.deleteEntry(notes.path);
+        sourcePackage.deleteEntry(relsPathFor(notes.path));
+      }
       sourcePackage.setEntry(CONTENT_TYPES_PATH, ctText);
       sourcePackage.setEntry(PRESENTATION_RELS_PATH, ctx.relsText);
       removeChild(sldIdElement);
