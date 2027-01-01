@@ -263,30 +263,52 @@ test("copies a shape from a toolbar button after Escape ends editing its text", 
   await expect.poll(() => readNodes(page)).toHaveLength(edited.length + 1);
 });
 
-test("leaves text selected in another editor to the browser with a toolbar button focused", async ({
+test("copies a shape after Escape leaves its text selected", async ({
   page,
 }) => {
   await open(page);
-  const all = await readNodes(page);
-  await select(page, [RECTANGLE]);
-  await page.evaluate(() => {
-    const editor = document.createElement("div");
-    editor.contentEditable = "true";
-    editor.textContent = "Notes";
-    document.body.append(editor);
-    editor.focus();
-    getSelection()!.selectAllChildren(editor);
-  });
-  await page.getByTestId("italic").focus();
-  const isPrevented = page.evaluate(
-    () =>
-      new Promise<boolean>((resolve) => {
-        window.addEventListener("cut", (event) =>
-          resolve(event.defaultPrevented),
-        );
-      }),
-  );
-  await page.keyboard.press("ControlOrMeta+x");
-  expect(await isPrevented).toBe(false);
-  expect(await readNodes(page)).toEqual(all);
+  await page.getByTestId("text-box").click();
+  await expect(overlay(page)).toHaveAttribute("data-mode", "text");
+  await page.keyboard.type("Text");
+  await page.keyboard.press("Escape");
+  await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+  const edited = await readNodes(page);
+  await page.keyboard.press("Enter");
+  await expect(overlay(page)).toHaveAttribute("data-mode", "text");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Escape");
+  await expect(overlay(page)).toHaveAttribute("data-mode", "selected");
+
+  await page.keyboard.press("ControlOrMeta+c");
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect.poll(() => readNodes(page)).toHaveLength(edited.length + 1);
 });
+
+for (const contentEditable of ["true", "false"]) {
+  test(`leaves selected page text to the browser with a toolbar button focused, contenteditable ${contentEditable}`, async ({
+    page,
+  }) => {
+    await open(page);
+    const all = await readNodes(page);
+    await select(page, [RECTANGLE]);
+    await page.evaluate((contentEditable) => {
+      const notes = document.createElement("div");
+      notes.id = "notes";
+      notes.contentEditable = contentEditable;
+      notes.textContent = "Notes";
+      document.body.append(notes);
+      notes.focus();
+      getSelection()!.selectAllChildren(notes);
+      window.addEventListener("cut", (event) => {
+        notes.dataset.prevented = String(event.defaultPrevented);
+      });
+    }, contentEditable);
+    await page.getByTestId("italic").focus();
+    await page.keyboard.press("ControlOrMeta+x");
+    await expect(page.locator("#notes")).toHaveAttribute(
+      "data-prevented",
+      "false",
+    );
+    expect(await readNodes(page)).toEqual(all);
+  });
+}

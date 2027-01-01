@@ -4592,11 +4592,17 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function getIsDeckClipboardEvent(event: ClipboardEvent): boolean {
       const { activeElement } = document;
+      const slideElement = rootRef.current?.closest(
+        "[data-presentation-slide]",
+      );
+      const hasTextSelectedElsewhere =
+        window.getSelection()?.isCollapsed === false &&
+        !slideElement?.contains(event.target as Node);
       // Firefox targets the element holding the caret, which can be outside the focused one.
       const target =
-        activeElement?.hasAttribute("data-presentation-selection") ||
-        (getIsControlsTarget(activeElement) &&
-          !getIsNativeUndoTarget(event.target))
+        !hasTextSelectedElsewhere &&
+        (activeElement?.hasAttribute("data-presentation-selection") ||
+          getIsControlsTarget(activeElement))
           ? activeElement
           : event.target;
       if (getIsNativeUndoTarget(target)) return false;
