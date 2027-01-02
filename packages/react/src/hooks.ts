@@ -7,7 +7,8 @@ function useLazyRef<T>(fn: () => T): React.RefObject<T> {
 
 function useLatestRef<T>(value: T): React.RefObject<T> {
   const ref = React.useRef<T>(value);
-  React.useLayoutEffect(() => {
+  // Layout effects don't run for updates to a tree `<Activity>` hides.
+  React.useInsertionEffect(() => {
     ref.current = value;
   });
   return ref as React.RefObject<T>;

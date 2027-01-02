@@ -297,7 +297,13 @@ test.describe("mid-interaction", () => {
     });
     await expect(overlay(page)).toHaveAttribute("data-mode", "move");
 
-    await setHidden(page, true);
+    // In one call, so the release comes before the hidden editor re-renders.
+    await overlay(page).evaluate((element) => {
+      window.__activity!.update(0, { hidden: true });
+      element.dispatchEvent(
+        new PointerEvent("pointerup", { bubbles: true, isPrimary: true }),
+      );
+    });
     await page.mouse.up();
     await setHidden(page, false);
     await expect(overlay(page)).toHaveAttribute("data-mode", "selected");

@@ -81,6 +81,7 @@ export function useStoreEvent<E extends keyof StoreEventMap>(
   callback: ((payload: StoreEventMap[E]) => void) | undefined,
 ): void {
   const callbackRef = useLatestRef(callback);
+  const storeRef = useLatestRef(store);
 
   const subscriptionRef = React.useRef<{
     store: Store;
@@ -93,9 +94,11 @@ export function useStoreEvent<E extends keyof StoreEventMap>(
     subscriptionRef.current?.unsubscribe();
     subscriptionRef.current = {
       store,
-      unsubscribe: store.on(event, (payload) => callbackRef.current?.(payload)),
+      unsubscribe: store.on(event, (payload) => {
+        if (storeRef.current === store) callbackRef.current?.(payload);
+      }),
     };
-  }, [store, event, callbackRef]);
+  }, [store, event, callbackRef, storeRef]);
 
   useTeardown(() => {
     subscriptionRef.current?.unsubscribe();
