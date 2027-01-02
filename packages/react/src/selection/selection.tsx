@@ -43,7 +43,7 @@ import {
   useStoreContext,
   useStoreSelector,
 } from "../context";
-import { useLatestRef } from "../hooks";
+import { useLatestRef, useTeardown } from "../hooks";
 import type { PrimitiveProps } from "../render";
 import { mergeRefs, renderElement } from "../render";
 import type { ActiveTextBoxStyle, DrawTool, TableChange } from "./channel";
@@ -2947,6 +2947,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const clearCellRangeRef = useLatestRef(clearCellRange);
     const pasteIntoCellsRef = useLatestRef(pasteIntoCells);
     const latestDragRef = React.useRef<InternalState | null>(null);
+    // The pointer can be released before a canceled drag re-renders.
+    const canceledStateRef = React.useRef<InternalState | null>(null);
     const cellDragRef = React.useRef<{
       nodeId: string;
       anchor: TableCellAddress;
@@ -4297,9 +4299,18 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     // Moves can outrun renders, so `state` may not have the last of them yet.
     function getLatestDragState(): InternalState {
+      if (canceledStateRef.current === state) return { mode: "idle" };
       const latest = latestDragRef.current;
       return latest?.mode === state.mode ? latest : state;
     }
+
+    // A drag can't finish on a hidden slide, and text typed into it isn't in the deck yet.
+    useTeardown(undefined, () => {
+      tableBorderDragRef.current = null;
+      dropTap();
+      if (state.mode === "text") doExitTextMode(state);
+      else cancelDrag();
+    });
 
     function setDragState(next: InternalState): void {
       latestDragRef.current = next;
@@ -4510,6 +4521,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function cancelDrag(): void {
       latestDragRef.current = null;
+      canceledStateRef.current = state;
       if (state.mode === "move") {
         for (const node of selectedNodes) {
           offsetShape(node, getShapeElement(node.id), 0, 0);

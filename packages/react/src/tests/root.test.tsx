@@ -1,3 +1,4 @@
+import * as React from "react";
 import { act } from "react";
 
 import { render, waitFor } from "@testing-library/react";
@@ -171,5 +172,34 @@ describe("Presentation.Root file prop", () => {
     );
     await waitFor(() => expect(store.getState().status).toBe("ready"));
     expect(store.getState().presentation?.slides).toHaveLength(3);
+  });
+
+  it("calls the latest handler, for the current store only, while hidden", () => {
+    const first = createStore();
+    const second = createStore();
+    const calls: string[] = [];
+    const tree = (mode: "visible" | "hidden", name: string, store: Store) => (
+      <React.Activity mode={mode}>
+        <Presentation.Provider store={store}>
+          <Presentation.Root
+            onStatusChange={({ status }) => calls.push(`${name}:${status}`)}
+          />
+        </Presentation.Provider>
+      </React.Activity>
+    );
+    const { rerender } = render(tree("visible", "a", first));
+    rerender(tree("hidden", "a", first));
+    rerender(tree("hidden", "b", first));
+    act(() => void first.load(new Blob()).catch(() => undefined));
+    expect(calls).toEqual(["b:loading"]);
+
+    rerender(tree("hidden", "b", second));
+    act(() => first.reset());
+    expect(calls).toEqual(["b:loading"]);
+
+    rerender(tree("visible", "b", second));
+    act(() => void second.load(new Blob()).catch(() => undefined));
+    expect(calls).toEqual(["b:loading", "b:loading"]);
+    second.reset();
   });
 });

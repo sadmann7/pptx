@@ -11,6 +11,15 @@ declare global {
 
   type ViewerStore = "root" | "hook";
 
+  interface ActivityEditor {
+    hidden: boolean;
+    file?: Blob;
+    unmounted?: boolean;
+    store?: PresentationStore;
+    loads: number;
+    events: string[];
+  }
+
   interface BrokenFontPart {
     path: string;
     kind: "missing" | "empty" | "undecodable" | "unregisterable";
@@ -44,6 +53,14 @@ declare global {
     __unmountViewer?: () => void;
     __viewerLoaded?: boolean;
     __viewerStore?: PresentationStore;
+    __activity?: {
+      editors: ActivityEditor[];
+      update: (
+        index: number,
+        patch: Partial<Pick<ActivityEditor, "hidden" | "file" | "unmounted">>,
+      ) => void;
+    };
+    __liveUrls?: Set<string>;
     __fontsReady?: boolean;
     __fontParts?: number;
     __fontBytes?: number;

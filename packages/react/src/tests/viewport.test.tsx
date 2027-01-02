@@ -1,4 +1,6 @@
-import { act, screen } from "@testing-library/react";
+import * as React from "react";
+
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Presentation } from "../index";
@@ -49,6 +51,26 @@ describe("Presentation.Viewport", () => {
       previousZoom: 2,
       reason: "zoom",
     });
+  });
+
+  it("brings back its own fit mode when shown, over one store", async () => {
+    const store = await loadedStore();
+    const tabs = (isFirst: boolean) => (
+      <Presentation.Provider store={store}>
+        <React.Activity mode={isFirst ? "visible" : "hidden"}>
+          <Presentation.Viewport autoFit />
+        </React.Activity>
+        <React.Activity mode={isFirst ? "hidden" : "visible"}>
+          <Presentation.Viewport />
+        </React.Activity>
+      </Presentation.Provider>
+    );
+
+    const { rerender } = render(tabs(true));
+    rerender(tabs(false));
+    expect(store.getState().isAutoFit).toBe(false);
+    rerender(tabs(true));
+    expect(store.getState().isAutoFit).toBe(true);
   });
 
   describe("autoFit", () => {

@@ -3,7 +3,7 @@ import * as React from "react";
 import type { PresentationData, SlideData } from "@diceui/pptx-core";
 
 import { DEFAULT_STORE_STATE } from "./constant";
-import { useLatestRef, useLazyRef } from "./hooks";
+import { useLatestRef, useLazyRef, useTeardown } from "./hooks";
 import type { AutoFitPadding, Store, StoreEventMap, StoreState } from "./store";
 import { createStore } from "./store";
 
@@ -42,7 +42,7 @@ export namespace Provider {
  */
 export function useCreateStore(): Store {
   const store = useLazyRef(createStore).current;
-  React.useEffect(() => () => store.reset(), [store]);
+  useTeardown(store.reset);
   return store;
 }
 
@@ -81,11 +81,29 @@ export function useStoreEvent<E extends keyof StoreEventMap>(
   callback: ((payload: StoreEventMap[E]) => void) | undefined,
 ): void {
   const callbackRef = useLatestRef(callback);
+  const storeRef = useLatestRef(store);
 
-  React.useEffect(
-    () => store.on(event, (payload) => callbackRef.current?.(payload)),
-    [store, event, callbackRef],
-  );
+  const subscriptionRef = React.useRef<{
+    store: Store;
+    unsubscribe: () => void;
+  } | null>(null);
+
+  // Kept while `<Activity>` hides the tree, since a load or an edit can finish there.
+  React.useEffect(() => {
+    if (subscriptionRef.current?.store === store) return;
+    subscriptionRef.current?.unsubscribe();
+    subscriptionRef.current = {
+      store,
+      unsubscribe: store.on(event, (payload) => {
+        if (storeRef.current === store) callbackRef.current?.(payload);
+      }),
+    };
+  }, [store, event, callbackRef, storeRef]);
+
+  useTeardown(() => {
+    subscriptionRef.current?.unsubscribe();
+    subscriptionRef.current = null;
+  });
 }
 
 export function useStoreSelector<T>(
