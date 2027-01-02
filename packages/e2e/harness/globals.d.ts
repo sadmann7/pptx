@@ -17,6 +17,7 @@ declare global {
     unmounted?: boolean;
     store?: PresentationStore;
     loads: number;
+    events: string[];
   }
 
   interface BrokenFontPart {

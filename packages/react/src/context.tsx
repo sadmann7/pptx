@@ -82,10 +82,25 @@ export function useStoreEvent<E extends keyof StoreEventMap>(
 ): void {
   const callbackRef = useLatestRef(callback);
 
-  React.useEffect(
-    () => store.on(event, (payload) => callbackRef.current?.(payload)),
-    [store, event, callbackRef],
-  );
+  const subscriptionRef = React.useRef<{
+    store: Store;
+    unsubscribe: () => void;
+  } | null>(null);
+
+  // Kept while `<Activity>` hides the tree, since a load or an edit can finish there.
+  React.useEffect(() => {
+    if (subscriptionRef.current?.store === store) return;
+    subscriptionRef.current?.unsubscribe();
+    subscriptionRef.current = {
+      store,
+      unsubscribe: store.on(event, (payload) => callbackRef.current?.(payload)),
+    };
+  }, [store, event, callbackRef]);
+
+  useTeardown(() => {
+    subscriptionRef.current?.unsubscribe();
+    subscriptionRef.current = null;
+  });
 }
 
 export function useStoreSelector<T>(

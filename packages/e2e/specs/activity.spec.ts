@@ -193,12 +193,17 @@ function getHeld(page: Page) {
   }));
 }
 
+function getEvents(page: Page): Promise<string[]> {
+  return page.evaluate(() => window.__activity!.editors[0].events);
+}
+
 test("finishes a load while hidden, once", async ({ page }) => {
   await page.goto("/activity.html");
   await page.waitForFunction(() => window.__activity?.editors[0].store);
   await setFile(page, DECK);
   await setHidden(page, true);
   await waitForDeck(page);
+  expect(await getEvents(page)).toEqual(["loading", "ready"]);
   await setHidden(page, false);
   await expect(page.locator("[data-pptx-node-id]").first()).toBeVisible();
   await waitForDeck(page);
@@ -271,6 +276,7 @@ test.describe("mid-interaction", () => {
     await expect
       .poll(async () => (await getShape(page)).text)
       .toContain("Typed ");
+    expect((await getEvents(page)).slice(-2)).toEqual(["setTextBody", "dirty"]);
 
     await setHidden(page, false);
     await expect(overlay(page)).toHaveAttribute("data-mode", "selected");

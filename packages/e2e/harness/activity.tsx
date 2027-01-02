@@ -29,7 +29,7 @@ const Wrapper = params.has("strict") ? React.StrictMode : React.Fragment;
 const root = createRoot(document.getElementById("activity-root")!);
 const editors: ActivityEditor[] = Array.from(
   { length: Number(params.get("editors") ?? 1) },
-  () => ({ hidden: false, loads: 0 }),
+  () => ({ hidden: false, loads: 0, events: [] }),
 );
 
 function Deck({ index }: { index: number }) {
@@ -59,6 +59,11 @@ function RootEditor({ index, file }: EditorProps) {
       onLoad={() => {
         editors[index].loads += 1;
       }}
+      onStatusChange={({ status }) => editors[index].events.push(status)}
+      onEdit={({ operation }) => editors[index].events.push(operation.type)}
+      onHistoryChange={({ isDirty }) =>
+        editors[index].events.push(isDirty ? "dirty" : "clean")
+      }
       onError={(error) => {
         window.__renderError = String(error);
       }}

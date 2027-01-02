@@ -119,16 +119,21 @@ export const Viewport = React.forwardRef<HTMLDivElement, ViewportProps>(
 
     useStoreEvent(store, "zoomChange", onZoomChange);
 
-    const seededRef = React.useRef<{ store: Store; autoFit: boolean } | null>(
-      null,
-    );
+    const savedFitRef = React.useRef<{
+      store: Store;
+      autoFit: boolean;
+      isAutoFit: boolean;
+    } | null>(null);
 
     // The prop seeds the store's fit mode rather than owning it, so it never fights a `setAutoFit` call.
     React.useEffect(() => {
-      const seeded = seededRef.current;
-      if (seeded?.store === store && seeded.autoFit === autoFit) return;
-      seededRef.current = { store, autoFit };
-      store.setAutoFit(autoFit);
+      const saved = savedFitRef.current;
+      const isSaved = saved?.store === store && saved.autoFit === autoFit;
+      store.setAutoFit(isSaved ? saved.isAutoFit : autoFit);
+      return () => {
+        const { isAutoFit } = store.getState();
+        savedFitRef.current = { store, autoFit, isAutoFit };
+      };
     }, [autoFit, store]);
 
     React.useEffect(() => {

@@ -2947,6 +2947,8 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
     const clearCellRangeRef = useLatestRef(clearCellRange);
     const pasteIntoCellsRef = useLatestRef(pasteIntoCells);
     const latestDragRef = React.useRef<InternalState | null>(null);
+    // The pointer can be released before a canceled drag re-renders.
+    const canceledStateRef = React.useRef<InternalState | null>(null);
     const cellDragRef = React.useRef<{
       nodeId: string;
       anchor: TableCellAddress;
@@ -4297,6 +4299,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     // Moves can outrun renders, so `state` may not have the last of them yet.
     function getLatestDragState(): InternalState {
+      if (canceledStateRef.current === state) return { mode: "idle" };
       const latest = latestDragRef.current;
       return latest?.mode === state.mode ? latest : state;
     }
@@ -4518,6 +4521,7 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
 
     function cancelDrag(): void {
       latestDragRef.current = null;
+      canceledStateRef.current = state;
       if (state.mode === "move") {
         for (const node of selectedNodes) {
           offsetShape(node, getShapeElement(node.id), 0, 0);
