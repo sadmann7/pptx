@@ -3,7 +3,7 @@ import * as React from "react";
 import { useStoreContext, useStoreEvent, useStoreSelector } from "./context";
 import type { PrimitiveProps } from "./render";
 import { renderElement } from "./render";
-import type { AutoFitPadding, ZoomChangeEvent } from "./store";
+import type { AutoFitPadding, Store, ZoomChangeEvent } from "./store";
 import { MAX_ZOOM, MIN_ZOOM } from "./store";
 import { clamp } from "./utils";
 
@@ -119,8 +119,15 @@ export const Viewport = React.forwardRef<HTMLDivElement, ViewportProps>(
 
     useStoreEvent(store, "zoomChange", onZoomChange);
 
+    const seededRef = React.useRef<{ store: Store; autoFit: boolean } | null>(
+      null,
+    );
+
     // The prop seeds the store's fit mode rather than owning it, so it never fights a `setAutoFit` call.
     React.useEffect(() => {
+      const seeded = seededRef.current;
+      if (seeded?.store === store && seeded.autoFit === autoFit) return;
+      seededRef.current = { store, autoFit };
       store.setAutoFit(autoFit);
     }, [autoFit, store]);
 

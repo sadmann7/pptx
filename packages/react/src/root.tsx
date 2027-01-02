@@ -3,7 +3,7 @@ import * as React from "react";
 import type { SlideData } from "@diceui/pptx-core";
 
 import { Context, RootContext, useStoreEvent } from "./context";
-import { useLatestRef } from "./hooks";
+import { hasActivity, useLatestRef, useTeardown } from "./hooks";
 import type { PrimitiveProps } from "./render";
 import { renderElement } from "./render";
 import type {
@@ -172,12 +172,25 @@ export const Root = React.forwardRef<HTMLDivElement, RootProps>(function Root(
   useStoreEvent(store, "edit", onEdit);
   useStoreEvent(store, "historyChange", onHistoryChange);
 
-  React.useEffect(() => {
-    if (store !== internalStoreRef.current) return;
-    return () => store.reset();
-  }, [store]);
+  useTeardown(() => internalStoreRef.current?.reset());
+
+  const appliedFileRef = React.useRef<{
+    store: Store;
+    file: RootProps["file"];
+    readOnly: boolean | undefined;
+  } | null>(null);
 
   React.useEffect(() => {
+    const applied = appliedFileRef.current;
+    appliedFileRef.current = { store, file, readOnly };
+    // The effect runs again when `<Activity>` shows the tree, with the file already open.
+    if (
+      hasActivity &&
+      applied?.store === store &&
+      applied.file === file &&
+      applied.readOnly === readOnly
+    )
+      return;
     if (file === undefined) return;
     if (file === null) {
       store.reset();

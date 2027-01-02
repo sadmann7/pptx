@@ -45,6 +45,10 @@ const store = useCreatePresentationStore();
 </Presentation.Provider>;
 ```
 
+### Hidden editors
+
+An editor inside React's `<Activity mode="hidden">` keeps its deck, edits, and undo history, and unmounting it frees them. `<Activity>` runs your own effects again when it shows the editor, so pass `file` or call `store.load()` from an event handler; a `store.load()` inside an effect would replace the edited deck.
+
 ## State
 
 ```ts

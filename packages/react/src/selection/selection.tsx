@@ -43,7 +43,7 @@ import {
   useStoreContext,
   useStoreSelector,
 } from "../context";
-import { useLatestRef } from "../hooks";
+import { useLatestRef, useTeardown } from "../hooks";
 import type { PrimitiveProps } from "../render";
 import { mergeRefs, renderElement } from "../render";
 import type { ActiveTextBoxStyle, DrawTool, TableChange } from "./channel";
@@ -4300,6 +4300,14 @@ const SelectionImpl = React.forwardRef<HTMLDivElement, SelectionProps>(
       const latest = latestDragRef.current;
       return latest?.mode === state.mode ? latest : state;
     }
+
+    // A drag can't finish on a hidden slide, and text typed into it isn't in the deck yet.
+    useTeardown(undefined, () => {
+      tableBorderDragRef.current = null;
+      dropTap();
+      if (state.mode === "text") doExitTextMode(state);
+      else cancelDrag();
+    });
 
     function setDragState(next: InternalState): void {
       latestDragRef.current = next;

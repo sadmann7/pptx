@@ -3,7 +3,7 @@ import * as React from "react";
 import type { PresentationData, SlideData } from "@diceui/pptx-core";
 
 import { DEFAULT_STORE_STATE } from "./constant";
-import { useLatestRef, useLazyRef } from "./hooks";
+import { useLatestRef, useLazyRef, useTeardown } from "./hooks";
 import type { AutoFitPadding, Store, StoreEventMap, StoreState } from "./store";
 import { createStore } from "./store";
 
@@ -42,7 +42,7 @@ export namespace Provider {
  */
 export function useCreateStore(): Store {
   const store = useLazyRef(createStore).current;
-  React.useEffect(() => () => store.reset(), [store]);
+  useTeardown(store.reset);
   return store;
 }
 

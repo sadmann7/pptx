@@ -13,4 +13,38 @@ function useLatestRef<T>(value: T): React.RefObject<T> {
   return ref as React.RefObject<T>;
 }
 
-export { useLatestRef, useLazyRef };
+// Without `<Activity>`, every effect cleanup outside Strict Mode is an unmount.
+const hasActivity = "Activity" in React;
+
+// `<Activity>` runs passive cleanups when it hides a tree, but insertion ones only when the
+// tree unmounts, even while hidden.
+function useTeardown(onUnmount?: () => void, onHide?: () => void): void {
+  const onUnmountRef = useLatestRef(onUnmount);
+  const onHideRef = useLatestRef(onHide);
+  const isVisibleRef = React.useRef(false);
+  const isUnmountedRef = React.useRef(false);
+
+  React.useInsertionEffect(() => {
+    isUnmountedRef.current = false;
+    return () => {
+      isUnmountedRef.current = true;
+      if (isVisibleRef.current) return;
+      // React forbids updates during insertion effects.
+      queueMicrotask(() => {
+        if (isUnmountedRef.current) onUnmountRef.current?.();
+      });
+    };
+  }, [onUnmountRef]);
+
+  React.useEffect(() => {
+    isVisibleRef.current = true;
+    return () => {
+      isVisibleRef.current = false;
+      const isUnmount = isUnmountedRef.current || !hasActivity;
+      const callbackRef = isUnmount ? onUnmountRef : onHideRef;
+      callbackRef.current?.();
+    };
+  }, [onUnmountRef, onHideRef]);
+}
+
+export { hasActivity, useLatestRef, useLazyRef, useTeardown };
